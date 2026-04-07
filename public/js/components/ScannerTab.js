@@ -52,26 +52,31 @@ function ScannerTab({
   }
 
   return (
-    <div className="search-tab">
-      <div className="search-container">
-        <div className="scanner-section">
-          <h2>Card Scanner</h2>
-          <p className="scanner-description">Upload a card image to search across all TCGs</p>
+    <div className="scanner-tab">
+      <div className="scanner-shell">
+        <div className="scanner-hero">
+          <p className="scanner-kicker">Universal Scanner</p>
+          <h2>Scan Any Card Across All TCGs</h2>
+          <p className="scanner-description">Upload one photo. We search all supported games and rank the best matches.</p>
+        </div>
 
-          <div className="scanner-controls">
-            <div className="list-selector">
-              <label>Add to list:</label>
-              <select value={targetList} onChange={e => setTargetList(e.target.value)}>
-                <option value="">Select a list...</option>
-                {lists.map(list => (
-                  <option key={list.id} value={list.id}>
-                    {list.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+        <div className="scanner-controls-grid">
+          <div className="scanner-field">
+            <label>Add to list</label>
+            <select value={targetList} onChange={e => setTargetList(e.target.value)}>
+              <option value="">Select a list...</option>
+              {lists.map(list => (
+                <option key={list.id} value={list.id}>
+                  {list.name}
+                </option>
+              ))}
+            </select>
+          </div>
 
-            <div className="file-input-wrapper">
+          <div className="scanner-field scanner-upload-field">
+            <label>Card image</label>
+            <label className="scanner-upload-btn">
+              Choose Image
               <input
                 type="file"
                 accept="image/*"
@@ -82,23 +87,24 @@ function ScannerTab({
                 disabled={scanLoading}
                 className="file-input"
               />
-              <span className="file-label">
-                {scanFile ? scanFile.name : 'Choose card image...'}
-              </span>
-            </div>
-
-            <button
-              onClick={runScan}
-              disabled={!scanFile || !targetList || scanLoading}
-              className="scan-button"
-            >
-              {scanLoading ? 'Scanning...' : 'Scan Card'}
-            </button>
+            </label>
+            <span className="file-label">{scanFile ? scanFile.name : 'No file selected'}</span>
           </div>
-
-          {scanInfo && <div className="scan-info">{scanInfo}</div>}
-          {scanError && <div className="scan-error">{scanError}</div>}
         </div>
+
+        <div className="scanner-actions-row">
+          <button
+            onClick={runScan}
+            disabled={!scanFile || !targetList || scanLoading}
+            className="scan-button"
+          >
+            {scanLoading ? 'Scanning...' : 'Scan Card'}
+          </button>
+          <span className="scanner-helper">Search scope: all TCGs</span>
+        </div>
+
+        {scanInfo && <div className="scan-info">{scanInfo}</div>}
+        {scanError && <div className="scan-error">{scanError}</div>}
       </div>
 
       {scanResults.length > 0 && (

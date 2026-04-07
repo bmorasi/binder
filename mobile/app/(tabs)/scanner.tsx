@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useMemo, useState } from 'react';
+import { Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 
 import { BinderApi } from '@/lib/api';
@@ -17,6 +17,22 @@ export default function ScannerScreen() {
   const [scanBestConfidencePct, setScanBestConfidencePct] = useState(0);
   const [scanOcrText, setScanOcrText] = useState('');
   const [scanResults, setScanResults] = useState<any[]>([]);
+
+  function promptStartCamera() {
+    if (Platform.OS === 'web') {
+      setScanError('Camera capture is only available on mobile. Use Upload Image on web.');
+      return;
+    }
+
+    Alert.alert(
+      'Start Camera',
+      'Open your phone camera to take a card photo?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Start Camera', onPress: () => { void runScan('camera'); } },
+      ]
+    );
+  }
 
   async function runScan(source: 'camera' | 'library') {
     try {
@@ -90,11 +106,11 @@ export default function ScannerScreen() {
         <Text style={styles.scanTitle}>Upload Card Image</Text>
         <Text style={styles.scanSubtitle}>Use camera or image file to find card matches across all TCGs.</Text>
         <View style={styles.scanActions}>
-          <Pressable style={styles.scanBtn} onPress={() => runScan('camera')} disabled={scanLoading}>
-            <Text style={styles.scanBtnText}>{scanLoading ? 'Scanning...' : Platform.OS === 'web' ? 'Use Image' : '📷 Camera'}</Text>
+          <Pressable style={styles.scanBtn} onPress={promptStartCamera} disabled={scanLoading}>
+            <Text style={styles.scanBtnText}>{scanLoading ? 'Scanning...' : 'Start Camera'}</Text>
           </Pressable>
           <Pressable style={styles.scanBtnSecondary} onPress={() => runScan('library')} disabled={scanLoading}>
-            <Text style={styles.scanBtnSecondaryText}>📁 Upload</Text>
+            <Text style={styles.scanBtnSecondaryText}>Upload Image</Text>
           </Pressable>
         </View>
         {scanQuery ? <Text style={styles.scanMeta}>Best OCR query: {scanQuery}</Text> : null}

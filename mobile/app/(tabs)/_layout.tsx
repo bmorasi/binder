@@ -75,13 +75,14 @@ export default function TabLayout() {
         options={{
           title: 'Search',
           tabBarIcon: ({ color }) => <TabBarIcon name="search" color={color} />,
-              <Tabs.Screen
-                name="scanner"
-                options={{
-                  title: 'Scanner',
-                  tabBarIcon: ({ color }) => <TabBarIcon name="camera" color={color} />,
-                }}
-              />
+        }}
+      />
+      <Tabs.Screen
+        name="scanner"
+        options={{
+          title: 'Scanner',
+          tabBarLabel: '',
+          tabBarIcon: ({ color }) => <TabBarIcon name="camera" color={color} />,
         }}
       />
       <Tabs.Screen

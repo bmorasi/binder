@@ -1,9 +1,8 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import * as ImagePicker from 'expo-image-picker';
+import { ActivityIndicator, FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { BinderApi, BinderCard, BinderSet } from '@/lib/api';
+import { BinderApi, BinderSet } from '@/lib/api';
 import { getCachedSets, setCachedSets } from '@/lib/offline';
 import { Theme } from '@/lib/theme';
 import { useTheme } from '@/lib/useTheme';
@@ -23,12 +22,6 @@ export default function SearchScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [sets, setSets] = useState<BinderSet[]>([]);
-  const [scanLoading, setScanLoading] = useState(false);
-  const [scanError, setScanError] = useState('');
-  const [scanQuery, setScanQuery] = useState('');
-  const [scanBestConfidencePct, setScanBestConfidencePct] = useState(0);
-  const [scanOcrText, setScanOcrText] = useState('');
-  const [scanResults, setScanResults] = useState<Array<BinderCard & { confidencePct?: number }>>([]);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   async function loadSets(nextGame = game, nextLang = lang) {
@@ -73,58 +66,6 @@ export default function SearchScreen() {
     setPage(Math.max(1, Math.min(totalPages, nextPage)));
   }
 
-  async function runScan(source: 'camera' | 'library') {
-    try {
-      setScanLoading(true);
-      setScanError('');
-
-      if (source === 'camera' && Platform.OS !== 'web') {
-        const cameraPermission = await ImagePicker.requestCameraPermissionsAsync();
-        if (!cameraPermission.granted) {
-          setScanError('Camera permission is required to take a photo.');
-          return;
-        }
-      }
-
-      const picker = source === 'camera' && Platform.OS !== 'web'
-        ? ImagePicker.launchCameraAsync
-        : ImagePicker.launchImageLibraryAsync;
-
-      const result = await picker({
-        mediaTypes: ['images'],
-        quality: 0.85,
-        allowsEditing: false,
-      });
-
-      if (result.canceled || !result.assets?.[0]?.uri) return;
-
-      const asset = result.assets[0];
-      const form = new FormData();
-      form.append('game', game);
-      form.append('lang', lang);
-      form.append('image', {
-        uri: asset.uri,
-        name: asset.fileName || `scan-${Date.now()}.jpg`,
-        type: asset.mimeType || 'image/jpeg',
-      } as any);
-
-      const response = await BinderApi.scanCard(form);
-      const matches = Array.isArray(response.matches) ? response.matches : [];
-      setScanResults(matches);
-      setScanQuery(response.queryUsed || '');
-      setScanBestConfidencePct(Number(response.bestConfidencePct || 0));
-      setScanOcrText(String(response.ocrText || ''));
-      if (!matches.length) {
-        setScanError('No close matches found. Try a clearer image with only one card visible.');
-      }
-    } catch (err) {
-      setScanError(err instanceof Error ? err.message : 'Could not scan image.');
-      setScanResults([]);
-    } finally {
-      setScanLoading(false);
-    }
-  }
-
   return (
     <View style={styles.screen}>
       <View style={styles.heroCard}>
@@ -142,65 +83,6 @@ export default function SearchScreen() {
           <View style={styles.summaryChip}><Text style={styles.summaryChipText}>{query.trim() ? `"${query.trim()}"` : 'All sets'}</Text></View>
         </View>
       </View>
-
-      <View style={styles.scanCard}>
-        <Text style={styles.scanTitle}>Card Scanner (Phase 1)</Text>
-        <Text style={styles.scanSubtitle}>Use camera or image file to find likely card matches.</Text>
-        <View style={styles.scanActions}>
-          <Pressable style={styles.scanBtn} onPress={() => runScan('camera')} disabled={scanLoading}>
-            <Text style={styles.scanBtnText}>{scanLoading ? 'Scanning...' : Platform.OS === 'web' ? 'Use Image' : 'Camera'}</Text>
-          </Pressable>
-          <Pressable style={styles.scanBtnSecondary} onPress={() => runScan('library')} disabled={scanLoading}>
-            <Text style={styles.scanBtnSecondaryText}>Upload</Text>
-          </Pressable>
-        </View>
-        {scanQuery ? <Text style={styles.scanMeta}>Best OCR query: {scanQuery}</Text> : null}
-        {!!scanBestConfidencePct ? <Text style={styles.scanMeta}>Top confidence: {scanBestConfidencePct}%</Text> : null}
-        {scanError ? <Text style={styles.errorText}>{scanError}</Text> : null}
-      </View>
-
-      {scanResults.length ? (
-        <View style={styles.scanResultsWrap}>
-          <Text style={styles.scanResultsTitle}>Scanner Matches ({scanResults.length})</Text>
-          <FlatList
-            data={scanResults}
-            horizontal
-            keyExtractor={(item, idx) => item.apiId || `${item.name}-${idx}`}
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 8, paddingVertical: 4 }}
-            renderItem={({ item }) => (
-              <Pressable
-                style={styles.scanResultCard}
-                onPress={() => {
-                  BinderApi.scanFeedback({
-                    source: 'mobile-search-tab',
-                    game,
-                    lang,
-                    queryUsed: scanQuery,
-                    selectedApiId: item.apiId || '',
-                    selectedName: item.name || '',
-                    ocrText: scanOcrText,
-                    candidates: scanResults.map((candidate) => ({
-                      apiId: candidate.apiId,
-                      name: candidate.name,
-                      setCode: candidate.setCode,
-                      confidencePct: candidate.confidencePct,
-                    })),
-                  }).catch(() => {});
-
-                  router.push({ pathname: '/card-details', params: {
-                    name: item.name || '', game: item.game || game, set: item.set || '', setCode: item.setCode || '', number: item.number || '', rarity: item.rarity || '', typeLine: item.typeLine || '', language: item.language || lang, description: item.description || '', imageUrl: item.imageUrl || ''
-                  } });
-                }}
-              >
-                <Text style={styles.scanResultName} numberOfLines={2}>{item.name || 'Unknown card'}</Text>
-                <Text style={styles.scanResultMeta} numberOfLines={1}>{[item.set, item.setCode].filter(Boolean).join(' • ') || 'No metadata'}</Text>
-                {typeof item.confidencePct === 'number' ? <Text style={styles.scanConfidence}>{item.confidencePct}% confidence</Text> : null}
-              </Pressable>
-            )}
-          />
-        </View>
-      ) : null}
 
       {loading ? <ActivityIndicator style={{ marginTop: 12 }} /> : null}
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -325,21 +207,6 @@ function createStyles(theme: Theme) {
     setName: { color: theme.text, fontSize: 14, fontWeight: '700' },
     setMeta: { color: theme.text3, marginTop: 4, fontSize: 12 },
     countText: { color: theme.text3, fontSize: 12, marginBottom: 8, marginLeft: 2 },
-    scanCard: { backgroundColor: theme.bg2, borderWidth: 1, borderColor: theme.border, borderRadius: 12, padding: 12, marginBottom: 8 },
-    scanTitle: { color: theme.text, fontSize: 14, fontWeight: '700' },
-    scanSubtitle: { color: theme.text3, fontSize: 12, marginTop: 4 },
-    scanActions: { flexDirection: 'row', gap: 8, marginTop: 10 },
-    scanBtn: { borderRadius: 10, borderWidth: 1, borderColor: theme.green, backgroundColor: theme.bg4, paddingHorizontal: 12, paddingVertical: 8 },
-    scanBtnText: { color: theme.green, fontSize: 12, fontWeight: '700' },
-    scanBtnSecondary: { borderRadius: 10, borderWidth: 1, borderColor: theme.border2, backgroundColor: theme.bg, paddingHorizontal: 12, paddingVertical: 8 },
-    scanBtnSecondaryText: { color: theme.text2, fontSize: 12, fontWeight: '700' },
-    scanMeta: { color: theme.text3, fontSize: 11, marginTop: 8 },
-    scanResultsWrap: { marginBottom: 8 },
-    scanResultsTitle: { color: theme.text2, fontSize: 12, marginBottom: 6 },
-    scanResultCard: { width: 180, backgroundColor: theme.bg2, borderWidth: 1, borderColor: theme.border, borderRadius: 10, padding: 10 },
-    scanResultName: { color: theme.text, fontSize: 13, fontWeight: '700' },
-    scanResultMeta: { color: theme.text3, fontSize: 11, marginTop: 4 },
-    scanConfidence: { color: theme.gold2, fontSize: 11, marginTop: 6, fontWeight: '700' },
     paginationRow: { marginTop: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
     pageBtn: { borderRadius: 999, borderWidth: 1, borderColor: theme.border2, backgroundColor: theme.bg2, paddingHorizontal: 12, paddingVertical: 7 },
     pageBtnDisabled: { opacity: 0.45 },
