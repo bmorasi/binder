@@ -140,25 +140,54 @@ async function searchCardsByGame(q, game = "MTG") {
 
     // ── Pokémon — pokemontcg.io ───────────────────────────────────────────────
     else if (game === "Pokémon") {
-      const r = await fetch(
-        `https://api.pokemontcg.io/v2/cards?q=name:"${encodeURIComponent(q)}*"`
-      );
-      if (r.ok) {
-        const data = await r.json();
-        results = (data.data || []).map((c) => normalizeCardItem({
-          id: c.id,
-          name: c.name,
-          set: c.set?.name,
-          setCode: c.set?.id,
-          tcgplayer: c.tcgplayer,
-          cardmarket: c.cardmarket,
-          imageUrl: c.images?.large || c.images?.small || "",
-          types: c.types,
-          rarity: c.rarity,
-          flavorText: c.flavorText,
-          attacks: c.attacks,
-        }, game, "EN"));
+      const rawQuery = String(q || "").trim().replace(/"/g, "");
+      const queryTokens = normalizeScoreText(rawQuery).split(" ").filter(Boolean);
+
+      // Use progressive fallback queries so combined input like
+      // "Pikachu Base Set 2" still resolves by name + set hints.
+      const pokemonApiQueries = [];
+      pokemonApiQueries.push(`name:"${rawQuery}*"`);
+      pokemonApiQueries.push(`name:"${rawQuery}"`);
+
+      if (queryTokens.length > 1) {
+        const nameToken = queryTokens[0];
+        const setPhrase = queryTokens.slice(1).join(" ");
+        const twoWordName = queryTokens.slice(0, 2).join(" ");
+        pokemonApiQueries.push(`name:"${twoWordName}*"`);
+        pokemonApiQueries.push(`name:"${nameToken}*"`);
+        pokemonApiQueries.push(`name:"${nameToken}*" set.name:"${setPhrase}"`);
       }
+
+      const deduped = new Map();
+      for (const apiQuery of pokemonApiQueries) {
+        const r = await fetch(
+          `https://api.pokemontcg.io/v2/cards?q=${encodeURIComponent(apiQuery)}&pageSize=50`
+        );
+        if (!r.ok) continue;
+
+        const data = await r.json();
+        for (const c of data.data || []) {
+          const normalized = normalizeCardItem({
+            id: c.id,
+            name: c.name,
+            set: c.set?.name,
+            setCode: c.set?.id,
+            tcgplayer: c.tcgplayer,
+            cardmarket: c.cardmarket,
+            imageUrl: c.images?.large || c.images?.small || "",
+            types: c.types,
+            rarity: c.rarity,
+            flavorText: c.flavorText,
+            attacks: c.attacks,
+          }, game, "EN");
+
+          const key = String(normalized.apiId || `${normalized.name}-${normalized.setCode}`);
+          if (!deduped.has(key)) deduped.set(key, normalized);
+        }
+        if (deduped.size >= 60) break;
+      }
+
+      results = Array.from(deduped.values());
     }
 
     // ── Yu-Gi-Oh! — YGOProDeck ───────────────────────────────────────────────
@@ -374,6 +403,62 @@ function scoreCandidate(card, { queries = [], hints = { setCodes: [], numbers: [
   };
 }
 
+function scoreSearchCardResult(card, query = "") {
+  const q = String(query || "").trim();
+  if (!q) return 0;
+
+  const qNorm = normalizeScoreText(q);
+  const cardName = String(card?.name || "");
+  const setName = String(card?.set || "");
+  const setCode = String(card?.setCode || "");
+  const combined = `${cardName} ${setName} ${setCode}`.trim();
+  const combinedNorm = normalizeScoreText(combined);
+
+  let score = 0;
+  score = Math.max(score, tokenSimilarity(cardName, q) * 1.0);
+  score = Math.max(score, tokenSimilarity(setName, q) * 0.92);
+  score = Math.max(score, tokenSimilarity(combined, q) * 1.08);
+
+  if (combinedNorm.includes(qNorm)) score += 0.18;
+  if (normalizeScoreText(cardName).startsWith(qNorm)) score += 0.12;
+
+  const qTokens = qNorm.split(" ").filter(Boolean);
+  if (qTokens.length) {
+    const overlap = qTokens.filter((token) => combinedNorm.includes(token)).length;
+    score += (overlap / qTokens.length) * 0.25;
+  }
+
+  return score;
+}
+
+function isStrongSearchCardMatch(card, query = "", score = 0) {
+  const qNorm = normalizeScoreText(query);
+  if (!qNorm) return false;
+
+  const nameNorm = normalizeScoreText(card?.name || "");
+  const setNorm = normalizeScoreText(card?.set || "");
+  const setCodeNorm = normalizeScoreText(card?.setCode || "");
+  const combinedNorm = `${nameNorm} ${setNorm} ${setCodeNorm}`.trim();
+
+  if (nameNorm.includes(qNorm) || setNorm.includes(qNorm) || setCodeNorm === qNorm) return true;
+
+  const tokens = qNorm.split(" ").filter((token) => token.length >= 2);
+  const nameOverlap = tokens.filter((token) => nameNorm.includes(token)).length;
+  const combinedOverlap = tokens.filter((token) => combinedNorm.includes(token)).length;
+
+  // Multi-token queries (e.g. "pikachu base") should include card-name evidence
+  // so set-only matches from unrelated games don't leak into results.
+  if (tokens.length >= 2) {
+    if (nameOverlap === 0) return false;
+    if (combinedOverlap >= 2 && score >= 0.32) return true;
+    return score >= 0.68 && nameOverlap >= 1;
+  }
+
+  if (tokens.length === 1 && combinedOverlap >= 1 && score >= 0.42) return true;
+
+  return score >= 0.55;
+}
+
 async function appendScanFeedback(payload) {
   const entry = `${JSON.stringify(payload)}\n`;
   await fs.appendFile(SCAN_FEEDBACK_FILE, entry, "utf8");
@@ -439,12 +524,40 @@ async function resolvePokemonByHints({ setCodes = [], numbers = [], lang = "EN" 
 }
 
 app.get("/api/search-card", async (req, res) => {
-  const { q = "", game = "MTG" } = req.query;
+  const { q = "", game = "MTG", allGames = "false" } = req.query;
   if (!q.trim()) return res.json([]);
 
   try {
+    if (String(allGames).toLowerCase() === "true") {
+      const gamesToSearch = ["MTG", "Pokémon", "Yu-Gi-Oh!", "Lorcana", "Riftbound", "One Piece"];
+      const merged = new Map();
+
+      for (const g of gamesToSearch) {
+        const result = await searchCardsByGame(q, g);
+        for (const card of result || []) {
+          const key = String(card?.apiId || `${card?.name}-${card?.setCode}-${card?.game || g}`);
+          if (!merged.has(key)) merged.set(key, card);
+        }
+      }
+
+      const ranked = Array.from(merged.values())
+        .map((card) => ({ card, score: scoreSearchCardResult(card, q) }))
+        .filter((item) => isStrongSearchCardMatch(item.card, q, item.score))
+        .sort((a, b) => b.score - a.score)
+        .map((item) => item.card)
+        .slice(0, 120);
+
+      return res.json(ranked);
+    }
+
     const results = await searchCardsByGame(q, game);
-    res.json(results);
+    const ranked = (results || [])
+      .map((card) => ({ card, score: scoreSearchCardResult(card, q) }))
+      .filter((item) => isStrongSearchCardMatch(item.card, q, item.score))
+      .sort((a, b) => b.score - a.score)
+      .map((item) => item.card)
+      .slice(0, 120);
+    res.json(ranked);
   } catch (err) {
     console.error("Card search proxy error:", err.message);
     res.status(502).json({ error: "Card search failed", detail: err.message });
