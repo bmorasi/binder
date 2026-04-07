@@ -26,7 +26,9 @@ export default function SearchScreen() {
   const [scanLoading, setScanLoading] = useState(false);
   const [scanError, setScanError] = useState('');
   const [scanQuery, setScanQuery] = useState('');
-  const [scanResults, setScanResults] = useState<BinderCard[]>([]);
+  const [scanBestConfidencePct, setScanBestConfidencePct] = useState(0);
+  const [scanOcrText, setScanOcrText] = useState('');
+  const [scanResults, setScanResults] = useState<Array<BinderCard & { confidencePct?: number }>>([]);
 
   async function loadSets(nextGame = game, nextLang = lang) {
     try {
@@ -111,6 +113,8 @@ export default function SearchScreen() {
       const matches = Array.isArray(response.matches) ? response.matches : [];
       setScanResults(matches);
       setScanQuery(response.queryUsed || '');
+      setScanBestConfidencePct(Number(response.bestConfidencePct || 0));
+      setScanOcrText(String(response.ocrText || ''));
       if (!matches.length) {
         setScanError('No close matches found. Try a clearer image with only one card visible.');
       }
@@ -141,6 +145,7 @@ export default function SearchScreen() {
           </Pressable>
         </View>
         {scanQuery ? <Text style={styles.scanMeta}>Best OCR query: {scanQuery}</Text> : null}
+        {!!scanBestConfidencePct ? <Text style={styles.scanMeta}>Top confidence: {scanBestConfidencePct}%</Text> : null}
         {scanError ? <Text style={styles.errorText}>{scanError}</Text> : null}
       </View>
 
@@ -156,12 +161,31 @@ export default function SearchScreen() {
             renderItem={({ item }) => (
               <Pressable
                 style={styles.scanResultCard}
-                onPress={() => router.push({ pathname: '/card-details', params: {
-                  name: item.name || '', game: item.game || game, set: item.set || '', setCode: item.setCode || '', number: item.number || '', rarity: item.rarity || '', typeLine: item.typeLine || '', language: item.language || lang, description: item.description || '', imageUrl: item.imageUrl || ''
-                } })}
+                onPress={() => {
+                  BinderApi.scanFeedback({
+                    source: 'mobile-search-tab',
+                    game,
+                    lang,
+                    queryUsed: scanQuery,
+                    selectedApiId: item.apiId || '',
+                    selectedName: item.name || '',
+                    ocrText: scanOcrText,
+                    candidates: scanResults.map((candidate) => ({
+                      apiId: candidate.apiId,
+                      name: candidate.name,
+                      setCode: candidate.setCode,
+                      confidencePct: candidate.confidencePct,
+                    })),
+                  }).catch(() => {});
+
+                  router.push({ pathname: '/card-details', params: {
+                    name: item.name || '', game: item.game || game, set: item.set || '', setCode: item.setCode || '', number: item.number || '', rarity: item.rarity || '', typeLine: item.typeLine || '', language: item.language || lang, description: item.description || '', imageUrl: item.imageUrl || ''
+                  } });
+                }}
               >
                 <Text style={styles.scanResultName} numberOfLines={2}>{item.name || 'Unknown card'}</Text>
                 <Text style={styles.scanResultMeta} numberOfLines={1}>{[item.set, item.setCode].filter(Boolean).join(' • ') || 'No metadata'}</Text>
+                {typeof item.confidencePct === 'number' ? <Text style={styles.scanConfidence}>{item.confidencePct}% confidence</Text> : null}
               </Pressable>
             )}
           />
@@ -267,6 +291,7 @@ function createStyles(theme: Theme) {
     scanResultCard: { width: 180, backgroundColor: theme.bg2, borderWidth: 1, borderColor: theme.border, borderRadius: 10, padding: 10 },
     scanResultName: { color: theme.text, fontSize: 13, fontWeight: '700' },
     scanResultMeta: { color: theme.text3, fontSize: 11, marginTop: 4 },
+    scanConfidence: { color: theme.gold2, fontSize: 11, marginTop: 6, fontWeight: '700' },
     paginationRow: { marginTop: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
     pageBtn: { borderRadius: 999, borderWidth: 1, borderColor: theme.border2, backgroundColor: theme.bg2, paddingHorizontal: 12, paddingVertical: 7 },
     pageBtnDisabled: { opacity: 0.45 },

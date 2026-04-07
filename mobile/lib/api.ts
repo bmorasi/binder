@@ -52,7 +52,13 @@ export type ScanCardResponse = {
   game: string;
   queryUsed: string;
   queries: string[];
-  matches: BinderCard[];
+  matches: Array<BinderCard & {
+    confidence?: number;
+    confidencePct?: number;
+    confidenceReason?: string;
+  }>;
+  bestConfidence?: number;
+  bestConfidencePct?: number;
   ocrText?: string;
 };
 
@@ -135,4 +141,10 @@ export const BinderApi = {
     }
     return data as ScanCardResponse;
   },
+  scanFeedback: (payload: Record<string, any>) =>
+    requestJson<{ ok: boolean }>('/api/scan-feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {}),
+    }),
 };

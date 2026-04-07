@@ -47,6 +47,7 @@ function SearchTab({
   const [scanError, setScanError] = useState('');
   const [scanInfo, setScanInfo] = useState(null);
   const [scanResults, setScanResults] = useState([]);
+  const [scanOcrText, setScanOcrText] = useState('');
 
   async function runScan() {
     if (!scanFile) return;
@@ -57,6 +58,7 @@ function SearchTab({
       const matches = Array.isArray(data?.matches) ? data.matches : [];
       setScanResults(matches);
       setScanInfo({ queryUsed: data?.queryUsed || '', queries: data?.queries || [] });
+      setScanOcrText(String(data?.ocrText || ''));
       if (!matches.length) {
         setScanError('No close matches found. Try a clearer photo, stronger lighting, or crop tighter to the card name.');
       }
@@ -73,6 +75,25 @@ function SearchTab({
     setScanError('');
     setScanInfo(null);
     setScanResults([]);
+    setScanOcrText('');
+  }
+
+  function submitScanFeedback(card) {
+    API.scanFeedback({
+      source: 'web-search-tab',
+      game: searchGame,
+      lang: searchSetLanguage,
+      queryUsed: scanInfo?.queryUsed || '',
+      selectedApiId: card?.apiId || '',
+      selectedName: card?.name || '',
+      ocrText: scanOcrText,
+      candidates: scanResults.map(item => ({
+        apiId: item.apiId,
+        name: item.name,
+        setCode: item.setCode,
+        confidencePct: item.confidencePct,
+      })),
+    }).catch(() => {});
   }
 
   function changeSetsPage(nextPage) {
@@ -149,7 +170,10 @@ function SearchTab({
                     listName={lists.find(l => l.id === targetList)?.name || ''}
                     onAdd={addCardToList}
                     onRemove={removeCardFromList}
-                    onPreview={onPreviewCard}
+                      onPreview={(nextCard) => {
+                        submitScanFeedback(nextCard);
+                        onPreviewCard && onPreviewCard(nextCard);
+                      }}
                   />
                 ))}
               </div>

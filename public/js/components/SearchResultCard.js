@@ -8,6 +8,7 @@ function SearchResultCard({ card, inList, listId, listName, onAdd, onRemove, onP
         <div className="card-name">{card.name}</div>
         <div className="card-set">{formatCardSet(card)}</div>
         <div className="card-tags">
+          {typeof card.confidencePct === 'number' && <span className="tag tag-price">{card.confidencePct}%</span>}
           {card.language && card.language !== 'EN' && <span className="tag tag-lang">{card.language}</span>}
           {card.imageFallbackUsed && <span className="tag tag-img-fallback">Img {card.imageLanguage || 'EN'}</span>}
           {card.foil && <span className="tag tag-foil">✦ Foil</span>}

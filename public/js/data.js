@@ -54,6 +54,11 @@ const API = {
     form.append('lang', lang);
     return requestJson('/api/scan-card', { method: 'POST', body: form });
   },
+  scanFeedback: (payload) => requestJson('/api/scan-feedback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {}),
+  }),
   getSets:      (game, lang='EN') => requestJson(`/api/sets?game=${encodeURIComponent(game)}&lang=${encodeURIComponent(lang)}`),
   getSetCards:  (game, setCode, lang='EN', setName='') => requestJson(`/api/set-cards?game=${encodeURIComponent(game)}&setCode=${encodeURIComponent(setCode || '')}&setName=${encodeURIComponent(setName || '')}&lang=${encodeURIComponent(lang)}`),
 };

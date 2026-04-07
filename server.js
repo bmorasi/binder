@@ -6,6 +6,7 @@ const mongoose   = require("mongoose");
 const cors       = require("cors");
 const { v4: uuidv4 } = require("uuid");
 const path       = require("path");
+const fs         = require("fs/promises");
 const multer     = require("multer");
 const Tesseract  = require("tesseract.js");
 
@@ -23,6 +24,7 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 8 * 1024 * 1024 },
 });
+const SCAN_FEEDBACK_FILE = path.join(__dirname, "scan-feedback.jsonl");
 
 // ─── MongoDB Schemas ──────────────────────────────────────────────────────────
 const cardSchema = new mongoose.Schema(
@@ -292,6 +294,72 @@ function extractPokemonHints(ocrText = "") {
   return { setCodes: normalizedSetCodes, numbers: normalizedNumbers };
 }
 
+function normalizeScoreText(value = "") {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function tokenSimilarity(a = "", b = "") {
+  const na = normalizeScoreText(a);
+  const nb = normalizeScoreText(b);
+  if (!na || !nb) return 0;
+
+  if (na === nb) return 1;
+  if (na.includes(nb) || nb.includes(na)) return 0.92;
+
+  const sa = new Set(na.split(" ").filter(Boolean));
+  const sb = new Set(nb.split(" ").filter(Boolean));
+  if (!sa.size || !sb.size) return 0;
+  let inter = 0;
+  for (const token of sa) if (sb.has(token)) inter += 1;
+  return inter / Math.max(sa.size, sb.size);
+}
+
+function scoreCandidate(card, { queries = [], hints = { setCodes: [], numbers: [] }, game = "MTG" } = {}) {
+  const name = String(card?.name || "");
+  const setCode = String(card?.setCode || "").toLowerCase();
+  const number = String(card?.number || "").toLowerCase().replace(/\s+/g, "");
+
+  let nameScore = 0;
+  for (const q of queries) {
+    nameScore = Math.max(nameScore, tokenSimilarity(name, q));
+  }
+
+  let bonus = 0;
+  const reason = [];
+
+  if (game === "Pokémon") {
+    if (hints.setCodes?.some((value) => String(value).toLowerCase() === setCode)) {
+      bonus += 0.18;
+      reason.push("set");
+    }
+    if (hints.numbers?.some((value) => {
+      const v = String(value).toLowerCase();
+      if (v === number) return true;
+      const left = v.split("/")[0] || "";
+      return !!left && left === number;
+    })) {
+      bonus += 0.24;
+      reason.push("number");
+    }
+  }
+
+  const confidence = Math.max(0.01, Math.min(0.99, (nameScore * 0.78) + bonus));
+  return {
+    confidence,
+    confidencePct: Math.round(confidence * 100),
+    confidenceReason: reason.join("+") || "name",
+  };
+}
+
+async function appendScanFeedback(payload) {
+  const entry = `${JSON.stringify(payload)}\n`;
+  await fs.appendFile(SCAN_FEEDBACK_FILE, entry, "utf8");
+}
+
 async function resolvePokemonByHints({ setCodes = [], numbers = [], lang = "EN" }) {
   if (!setCodes.length || !numbers.length) return [];
 
@@ -375,18 +443,25 @@ app.post("/api/scan-card", upload.single("image"), async (req, res) => {
     const langUpper = String(lang || "EN").toUpperCase();
     const pokemonHints = game === "Pokémon" ? extractPokemonHints(ocrText) : { setCodes: [], numbers: [] };
 
-    const merged = [];
-    const seen = new Set();
+    const mergedMap = new Map();
+
+    function upsertScoredCard(card) {
+      const key = String(card?.apiId || `${card?.name}-${card?.setCode}-${card?.game}`);
+      const score = scoreCandidate(card, { queries, hints: pokemonHints, game });
+      const enriched = { ...card, ...score };
+      const existing = mergedMap.get(key);
+      if (!existing || enriched.confidence > existing.confidence) {
+        mergedMap.set(key, enriched);
+      }
+    }
+
     if (queries.length) {
       for (const q of queries) {
         const result = await searchCardsByGame(q, game);
         for (const card of result || []) {
-          const key = String(card.apiId || `${card.name}-${card.setCode}-${card.game}`);
-          if (seen.has(key)) continue;
-          seen.add(key);
-          merged.push(card);
+          upsertScoredCard(card);
         }
-        if (merged.length >= 12) break;
+        if (mergedMap.size >= 12) break;
       }
     }
 
@@ -398,26 +473,72 @@ app.post("/api/scan-card", upload.single("image"), async (req, res) => {
         lang: langUpper,
       });
       for (const card of hinted) {
-        const key = String(card.apiId || `${card.name}-${card.setCode}-${card.game}`);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        merged.push(card);
-        if (merged.length >= 12) break;
+        upsertScoredCard(card);
+        if (mergedMap.size >= 12) break;
       }
     }
+
+    const rankedMatches = Array.from(mergedMap.values())
+      .sort((a, b) => b.confidence - a.confidence)
+      .slice(0, 12);
 
     res.json({
       source: "ocr",
       game,
       queryUsed: queries[0] || "",
       queries,
-      matches: merged.slice(0, 12),
+      matches: rankedMatches,
+      bestConfidence: rankedMatches[0]?.confidence || 0,
+      bestConfidencePct: rankedMatches[0]?.confidencePct || 0,
       hints: pokemonHints,
       ocrText,
     });
   } catch (err) {
     console.error("Card scan failed:", err.message);
     res.status(500).json({ error: "Card scan failed", detail: err.message });
+  }
+});
+
+app.post("/api/scan-feedback", async (req, res) => {
+  try {
+    const {
+      game = "MTG",
+      lang = "EN",
+      queryUsed = "",
+      selectedApiId = "",
+      selectedName = "",
+      candidates = [],
+      ocrText = "",
+      userId = "",
+      source = "unknown",
+    } = req.body || {};
+
+    const safeCandidates = Array.isArray(candidates)
+      ? candidates.slice(0, 20).map((item) => ({
+          apiId: String(item?.apiId || ""),
+          name: String(item?.name || ""),
+          setCode: String(item?.setCode || ""),
+          confidencePct: Number(item?.confidencePct || 0),
+        }))
+      : [];
+
+    await appendScanFeedback({
+      ts: new Date().toISOString(),
+      game: String(game || "MTG"),
+      lang: String(lang || "EN"),
+      queryUsed: String(queryUsed || ""),
+      selectedApiId: String(selectedApiId || ""),
+      selectedName: String(selectedName || ""),
+      source: String(source || "unknown"),
+      userId: String(userId || ""),
+      ocrText: String(ocrText || "").slice(0, 12000),
+      candidates: safeCandidates,
+    });
+
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("scan feedback failed:", err.message);
+    res.status(500).json({ error: "Could not store scan feedback" });
   }
 });
 
