@@ -109,6 +109,12 @@ export const BinderApi = {
   getSets: (game: string, lang = 'EN') => requestJson<BinderSet[]>(appendQuery('/api/sets', { game, lang })),
   getSetCards: (game: string, setCode: string, lang = 'EN', setName = '') =>
     requestJson<BinderCard[]>(appendQuery('/api/set-cards', { game, setCode, setName, lang })),
+  searchCards: (q: string, game = 'MTG', allGames = false, init?: RequestInit) =>
+    requestJson<BinderCard[]>(appendQuery('/api/search-card', {
+      q,
+      game,
+      allGames: allGames ? 'true' : '',
+    }), init),
   addCard: (payload: AddCardPayload) =>
     requestJson<BinderCard>('/api/cards', {
       method: 'POST',
