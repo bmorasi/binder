@@ -44,60 +44,8 @@ function SearchTab({
   onBackToSets,
   onPreviewCard,
 }) {
-  const [scanFile, setScanFile] = useState(null);
-  const [scanLoading, setScanLoading] = useState(false);
-  const [scanError, setScanError] = useState('');
-  const [scanInfo, setScanInfo] = useState(null);
-  const [scanResults, setScanResults] = useState([]);
-  const [scanOcrText, setScanOcrText] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
 
-  async function runScan() {
-    if (!scanFile) return;
-    setScanLoading(true);
-    setScanError('');
-    try {
-      const data = await API.scanCard(scanFile, searchGame, searchSetLanguage);
-      const matches = Array.isArray(data?.matches) ? data.matches : [];
-      setScanResults(matches);
-      setScanInfo({ queryUsed: data?.queryUsed || '', queries: data?.queries || [] });
-      setScanOcrText(String(data?.ocrText || ''));
-      if (!matches.length) {
-        setScanError('No close matches found. Try a clearer photo, stronger lighting, or crop tighter to the card name.');
-      }
-    } catch (err) {
-      setScanError(err?.message || 'Could not scan card image.');
-      setScanResults([]);
-    } finally {
-      setScanLoading(false);
-    }
-  }
-
-  function clearScan() {
-    setScanFile(null);
-    setScanError('');
-    setScanInfo(null);
-    setScanResults([]);
-    setScanOcrText('');
-  }
-
-  function submitScanFeedback(card) {
-    API.scanFeedback({
-      source: 'web-search-tab',
-      game: searchGame,
-      lang: searchSetLanguage,
-      queryUsed: scanInfo?.queryUsed || '',
-      selectedApiId: card?.apiId || '',
-      selectedName: card?.name || '',
-      ocrText: scanOcrText,
-      candidates: scanResults.map(item => ({
-        apiId: item.apiId,
-        name: item.name,
-        setCode: item.setCode,
-        confidencePct: item.confidencePct,
-      })),
-    }).catch(() => {});
-  }
 
   function changeSetsPage(nextPage) {
     if (typeof onSearchSetsPageChange === 'function') {
@@ -136,50 +84,6 @@ function SearchTab({
         </div>
       </div>
 
-      <div className="folder-block" style={{ marginBottom: 12 }}>
-        <div className="folder-content">
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input type="file" accept="image/*" onChange={(e) => setScanFile(e.target.files?.[0] || null)} />
-            <button className="add-btn" type="button" disabled={!scanFile || scanLoading} onClick={runScan}>
-              {scanLoading ? 'Scanning…' : 'Scan card image'}
-            </button>
-            <button className="btn-cancel" type="button" onClick={clearScan} disabled={scanLoading}>Clear</button>
-          </div>
-          <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text3)' }}>
-            Upload a card photo. OCR extracts the name, then searches {searchGame} cards.
-          </div>
-          {scanInfo?.queryUsed ? (
-            <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text2)' }}>
-              Best OCR query: <span className="mono">{scanInfo.queryUsed}</span>
-            </div>
-          ) : null}
-          {scanError ? <div className="error-msg" style={{ marginTop: 8 }}>{scanError}</div> : null}
-          {scanResults.length ? (
-            <div style={{ marginTop: 12 }}>
-              <div style={{ marginBottom: 8, color: 'var(--text2)', fontSize: 12 }}>
-                Scanner matches ({scanResults.length})
-              </div>
-              <div className="card-grid">
-                {scanResults.map(card => (
-                  <SearchResultCard
-                    key={`scan-${card.apiId || `${card.name}-${card.setCode}`}`}
-                    card={card}
-                    inList={isInList(card, targetList)}
-                    listId={targetList}
-                    listName={lists.find(l => l.id === targetList)?.name || ''}
-                    onAdd={addCardToList}
-                    onRemove={removeCardFromList}
-                      onPreview={(nextCard) => {
-                        submitScanFeedback(nextCard);
-                        onPreviewCard && onPreviewCard(nextCard);
-                      }}
-                  />
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </div>
-      </div>
 
       {!selectedSearchSet ? (
         <>
@@ -327,6 +231,7 @@ function SearchTab({
           </div>
         </div>
       ) : null}
+
     </>
   );
 }

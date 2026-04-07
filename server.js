@@ -452,7 +452,7 @@ app.get("/api/search-card", async (req, res) => {
 });
 
 app.post("/api/scan-card", upload.single("image"), async (req, res) => {
-  const { game = "MTG", lang = "EN" } = req.body || {};
+  const { game = "MTG", lang = "EN", allGames = false } = req.body || {};
   if (!req.file?.buffer) {
     return res.status(400).json({ error: "Missing image file" });
   }
@@ -462,9 +462,53 @@ app.post("/api/scan-card", upload.single("image"), async (req, res) => {
     const ocrText = String(ocr?.data?.text || "").trim();
     const queries = extractScanQueries(ocrText);
     const langUpper = String(lang || "EN").toUpperCase();
-    const pokemonHints = game === "Pokémon" ? extractPokemonHints(ocrText) : { setCodes: [], numbers: [] };
 
+    if (allGames) {
+      // Search across all TCGs
+      const mergedMap = new Map();
+      const gamesToSearch = ["MTG", "Pokémon", "Yu-Gi-Oh!", "Lorcana", "Riftbound", "One Piece"];
+
+      function upsertScoredCard(card) {
+        const key = String(card?.apiId || `${card?.name}-${card?.setCode}-${card?.game}`);
+        const score = scoreCandidate(card, { queries, hints: {}, game: card.game });
+        const enriched = { ...card, ...score };
+        const existing = mergedMap.get(key);
+        if (!existing || enriched.confidence > existing.confidence) {
+          mergedMap.set(key, enriched);
+        }
+      }
+
+      if (queries.length) {
+        for (const q of queries) {
+          for (const g of gamesToSearch) {
+            const result = await searchCardsByGame(q, g);
+            for (const card of result || []) {
+              upsertScoredCard(card);
+            }
+          }
+          if (mergedMap.size >= 50) break;
+        }
+      }
+
+      const rankedMatches = Array.from(mergedMap.values())
+        .sort((a, b) => b.confidence - a.confidence)
+        .slice(0, 50);
+
+      return res.json({
+        source: "ocr",
+        game: "all",
+        queryUsed: queries[0] || "",
+        queries,
+        matches: rankedMatches,
+        bestConfidence: rankedMatches[0]?.confidence || 0,
+        bestConfidencePct: rankedMatches[0]?.confidencePct || 0,
+        ocrText,
+      });
+    }
+
+    // Single game scan (original behavior)
     const mergedMap = new Map();
+    const pokemonHints = game === "Pokémon" ? extractPokemonHints(ocrText) : { setCodes: [], numbers: [] };
 
     function upsertScoredCard(card) {
       const key = String(card?.apiId || `${card?.name}-${card?.setCode}-${card?.game}`);

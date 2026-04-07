@@ -410,6 +410,19 @@ function App() {
         />
       )}
 
+      {tab === 'scanner' && (
+        <ScannerTab
+          targetList={targetList}
+          setTargetList={setTargetList}
+          lists={lists}
+          setManualLists={setManualLists}
+          isInList={isInList}
+          addCardToList={addCardToList}
+          removeCardFromList={removeCardFromList}
+          onPreviewCard={setPreviewCard}
+        />
+      )}
+
       {tab === 'lists' && (
         <ListsTab
           stats={stats}
