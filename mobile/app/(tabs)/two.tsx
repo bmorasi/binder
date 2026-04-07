@@ -105,6 +105,7 @@ export default function SearchScreen() {
     setNameLoading(true);
     setNameError('');
     setNameViewOpen(true);
+    setNameResults([]);
     try {
       const allGames = nameGame === 'All';
       const results = await BinderApi.searchCards(q, allGames ? 'MTG' : nameGame, allGames, { signal: controller.signal });
@@ -211,44 +212,52 @@ export default function SearchScreen() {
             </Pressable>
             <Text style={styles.nameResultsTitle}>Card results ({nameResults.length})</Text>
           </View>
-          {nameResults.length ? (
-            nameResults.map((item, idx) => (
-              <Pressable
-                key={item.apiId || `${item.name}-${item.setCode}-${idx}`}
-                style={styles.nameResultRow}
-                onPress={() => {
-                  router.push({
-                    pathname: '/card-details',
-                    params: {
-                      name: item.name || '',
-                      game: item.game || 'MTG',
-                      set: item.set || '',
-                      setCode: item.setCode || '',
-                      number: item.number || '',
-                      rarity: item.rarity || '',
-                      typeLine: item.typeLine || '',
-                      language: item.language || lang,
-                      description: item.description || '',
-                      imageUrl: item.imageUrl || '',
-                    },
-                  });
-                }}
-              >
-                <View style={styles.nameResultThumbWrap}>
-                  {item.imageUrl ? (
-                    <Image source={{ uri: item.imageUrl }} style={styles.nameResultThumb} resizeMode="cover" />
-                  ) : (
-                    <View style={styles.nameResultThumbFallback}>
-                      <Text style={styles.nameResultThumbFallbackText}>CARD</Text>
-                    </View>
-                  )}
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.nameResultName} numberOfLines={1}>{item.name || 'Unknown card'}</Text>
-                  <Text style={styles.nameResultMeta} numberOfLines={1}>{[item.game, item.set, item.setCode].filter(Boolean).join(' • ') || 'No metadata'}</Text>
-                </View>
-              </Pressable>
-            ))
+          {nameLoading ? (
+            <View style={styles.nameLoadingWrap}>
+              <ActivityIndicator />
+            </View>
+          ) : nameResults.length ? (
+            <FlatList
+              data={nameResults}
+              keyExtractor={(item, idx) => item.apiId || `${item.name}-${item.setCode}-${idx}`}
+              contentContainerStyle={styles.nameResultsList}
+              renderItem={({ item }) => (
+                <Pressable
+                  style={styles.nameResultRow}
+                  onPress={() => {
+                    router.push({
+                      pathname: '/card-details',
+                      params: {
+                        name: item.name || '',
+                        game: item.game || 'MTG',
+                        set: item.set || '',
+                        setCode: item.setCode || '',
+                        number: item.number || '',
+                        rarity: item.rarity || '',
+                        typeLine: item.typeLine || '',
+                        language: item.language || lang,
+                        description: item.description || '',
+                        imageUrl: item.imageUrl || '',
+                      },
+                    });
+                  }}
+                >
+                  <View style={styles.nameResultThumbWrap}>
+                    {item.imageUrl ? (
+                      <Image source={{ uri: item.imageUrl }} style={styles.nameResultThumb} resizeMode="cover" />
+                    ) : (
+                      <View style={styles.nameResultThumbFallback}>
+                        <Text style={styles.nameResultThumbFallbackText}>CARD</Text>
+                      </View>
+                    )}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.nameResultName} numberOfLines={1}>{item.name || 'Unknown card'}</Text>
+                    <Text style={styles.nameResultMeta} numberOfLines={1}>{[item.game, item.set, item.setCode].filter(Boolean).join(' • ') || 'No metadata'}</Text>
+                  </View>
+                </Pressable>
+              )}
+            />
           ) : (
             <Text style={styles.emptyText}>No cards found for that query.</Text>
           )}
@@ -373,7 +382,9 @@ function createStyles(theme: Theme) {
     nameSearchBtnText: { color: '#111', fontSize: 12, fontWeight: '800' },
     nameClearBtn: { borderRadius: 10, borderWidth: 1, borderColor: theme.border2, backgroundColor: theme.bg, paddingHorizontal: 14, justifyContent: 'center' },
     nameClearBtnText: { color: theme.text2, fontSize: 12, fontWeight: '700' },
-    nameResultsWrap: { marginBottom: 8 },
+    nameResultsWrap: { marginBottom: 8, flex: 1 },
+    nameLoadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 24 },
+    nameResultsList: { paddingBottom: 20 },
     nameResultsHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' },
     backToSetsBtn: { borderRadius: 999, borderWidth: 1, borderColor: theme.border2, backgroundColor: theme.bg2, paddingHorizontal: 10, paddingVertical: 6 },
     backToSetsBtnText: { color: theme.text2, fontSize: 11, fontWeight: '700' },
