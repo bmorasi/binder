@@ -5,6 +5,51 @@ const crypto = require('crypto');
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, 'data', 'public-tcg-dataset');
 const DEFAULT_GAMES = ['MTG', 'Pokémon', 'Yu-Gi-Oh!', 'Lorcana', 'One Piece', 'Riftbound'];
+const RATE_LIMIT_STATE = new Map();
+
+function getThrottleMs(url) {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    const pathName = parsed.pathname || '/';
+
+    if (host === 'api.scryfall.com') {
+      const strictPaths = new Set([
+        '/cards/search',
+        '/cards/named',
+        '/cards/random',
+        '/cards/collection',
+      ]);
+      return strictPaths.has(pathName) ? 500 : 100;
+    }
+  } catch {
+    return 0;
+  }
+
+  return 0;
+}
+
+async function throttleRequest(url) {
+  const throttleMs = getThrottleMs(url);
+  if (!throttleMs) return;
+
+  const key = (() => {
+    try {
+      const parsed = new URL(url);
+      return `${parsed.hostname.toLowerCase()}${parsed.pathname}`;
+    } catch {
+      return url;
+    }
+  })();
+
+  const now = Date.now();
+  const lastAt = RATE_LIMIT_STATE.get(key) || 0;
+  const waitMs = lastAt + throttleMs - now;
+  if (waitMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  }
+  RATE_LIMIT_STATE.set(key, Date.now());
+}
 
 function parseArgs(argv) {
   const args = {
@@ -16,7 +61,11 @@ function parseArgs(argv) {
 
   for (const arg of argv.slice(2)) {
     if (arg.startsWith('--games=')) {
-      args.games = arg.replace('--games=', '').split(',').map((v) => v.trim()).filter(Boolean);
+      args.games = arg
+        .replace('--games=', '')
+        .split(',')
+        .map((v) => v.trim().replace(/^['\"]|['\"]$/g, ''))
+        .filter(Boolean);
     } else if (arg.startsWith('--max-sets-per-game=')) {
       args.maxSetsPerGame = Math.max(1, Number(arg.replace('--max-sets-per-game=', '')) || args.maxSetsPerGame);
     } else if (arg.startsWith('--max-cards-per-set=')) {
@@ -75,12 +124,24 @@ async function writeJsonl(filePath, rows) {
   await fs.writeFile(filePath, text ? `${text}\n` : '', 'utf8');
 }
 
-async function fetchJson(url, retries = 2) {
+async function fetchJson(url, retries = 5) {
   let lastErr = null;
   for (let i = 0; i <= retries; i += 1) {
     try {
+      await throttleRequest(url);
       const res = await fetch(url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${url}`);
+      if (!res.ok) {
+        if (res.status === 429 && i < retries) {
+          const retryAfterHeader = res.headers.get('retry-after');
+          const retryAfterSeconds = Number(retryAfterHeader);
+          const waitMs = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+            ? retryAfterSeconds * 1000
+            : 1000 * (i + 1);
+          await new Promise((r) => setTimeout(r, waitMs));
+          continue;
+        }
+        throw new Error(`HTTP ${res.status}: ${url}`);
+      }
       return await res.json();
     } catch (err) {
       lastErr = err;
@@ -138,29 +199,41 @@ async function collectMtg(maxSets, maxCards) {
     .map((s) => ({ code: s.code, name: s.name, releaseDate: s.released_at }));
 
   const cards = [];
-  for (const set of sets) {
-    let url = `https://api.scryfall.com/cards/search?order=name&q=${encodeURIComponent(`set:${set.code}`)}&unique=prints`;
-    while (url && cards.length < maxSets * maxCards) {
-      const page = await fetchJson(url);
-      for (const c of page.data || []) {
-        cards.push(normalizeCard({
-          apiId: c.id,
-          name: c.name,
-          set: c.set_name,
-          setCode: String(c.set || '').toUpperCase(),
-          language: c.lang,
-          image_uris: c.image_uris,
-          card_faces: c.card_faces,
-          type_line: c.type_line,
-          rarity: c.rarity,
-          collector_number: c.collector_number,
-          oracle_text: c.oracle_text,
-          releaseDate: c.released_at,
-        }, 'MTG', 'scryfall', c.lang || 'EN', { setCode: set.code, setName: set.name }));
-        if (cards.length >= maxSets * maxCards) break;
+  console.log(`[MTG] sets discovered: ${sets.length}`);
+  for (let setIndex = 0; setIndex < sets.length; setIndex += 1) {
+    const set = sets[setIndex];
+    console.log(`[MTG] (${setIndex + 1}/${sets.length}) ${set.code || set.name}`);
+    try {
+      let url = `https://api.scryfall.com/cards/search?order=name&q=${encodeURIComponent(`set:${set.code}`)}&unique=prints`;
+      let pageNumber = 0;
+      while (url && cards.length < maxSets * maxCards) {
+        pageNumber += 1;
+        const page = await fetchJson(url, 6);
+        const before = cards.length;
+        for (const c of page.data || []) {
+          cards.push(normalizeCard({
+            apiId: c.id,
+            name: c.name,
+            set: c.set_name,
+            setCode: String(c.set || '').toUpperCase(),
+            language: c.lang,
+            image_uris: c.image_uris,
+            card_faces: c.card_faces,
+            type_line: c.type_line,
+            rarity: c.rarity,
+            collector_number: c.collector_number,
+            oracle_text: c.oracle_text,
+            releaseDate: c.released_at,
+          }, 'MTG', 'scryfall', c.lang || 'EN', { setCode: set.code, setName: set.name }));
+          if (cards.length >= maxSets * maxCards) break;
+        }
+        const added = cards.length - before;
+        console.log(`[MTG] ${set.code || set.name} page ${pageNumber}: +${added}, total ${cards.length}`);
+        if (!page.has_more || cards.length >= maxSets * maxCards) break;
+        url = page.next_page;
       }
-      if (!page.has_more || cards.length >= maxSets * maxCards) break;
-      url = page.next_page;
+    } catch (err) {
+      console.warn(`Skipping MTG set ${set.code}: ${err.message}`);
     }
   }
   return { sets, cards };
@@ -171,20 +244,30 @@ async function collectPokemon(maxSets) {
   const sets = (setsData || []).slice(0, maxSets).map((s) => ({ code: s.id, name: s.name, releaseDate: s.releaseDate }));
 
   const cards = [];
-  for (const set of sets) {
-    const details = await fetchJson(`https://api.tcgdex.net/v2/en/sets/${encodeURIComponent(set.code)}`);
-    for (const c of details.cards || []) {
-      cards.push(normalizeCard({
-        id: c.id,
-        name: c.name,
-        set: c.set?.name,
-        setCode: c.set?.id,
-        image: c.image,
-        types: c.types,
-        rarity: c.rarity,
-        localId: c.localId,
-        flavorText: c.flavorText,
-      }, 'Pokémon', 'tcgdex', 'EN', { setCode: set.code, setName: set.name }));
+  console.log(`[Pokémon] sets discovered: ${sets.length}`);
+  for (let i = 0; i < sets.length; i += 1) {
+    const set = sets[i];
+    console.log(`[Pokémon] (${i + 1}/${sets.length}) ${set.code || set.name}`);
+    try {
+      const details = await fetchJson(`https://api.tcgdex.net/v2/en/sets/${encodeURIComponent(set.code)}`);
+      const before = cards.length;
+      for (const c of details.cards || []) {
+        cards.push(normalizeCard({
+          id: c.id,
+          name: c.name,
+          set: c.set?.name,
+          setCode: c.set?.id,
+          image: c.image,
+          types: c.types,
+          rarity: c.rarity,
+          localId: c.localId,
+          flavorText: c.flavorText,
+        }, 'Pokémon', 'tcgdex', 'EN', { setCode: set.code, setName: set.name }));
+      }
+      const added = cards.length - before;
+      console.log(`[Pokémon] Added ${added} cards from ${set.code || set.name}; running total ${cards.length}`);
+    } catch (err) {
+      console.warn(`[Pokémon] Skipping ${set.code || set.name}: ${err.message}`);
     }
   }
   return { sets, cards };
@@ -195,9 +278,13 @@ async function collectYgo(maxSets) {
   const sets = (setsData || []).slice(0, maxSets).map((s) => ({ code: s.set_code, name: s.set_name, releaseDate: s.tcg_date }));
 
   const cards = [];
-  for (const set of sets) {
+  console.log(`[Yu-Gi-Oh!] sets discovered: ${sets.length}`);
+  for (let i = 0; i < sets.length; i += 1) {
+    const set = sets[i];
+    console.log(`[Yu-Gi-Oh!] (${i + 1}/${sets.length}) ${set.code || set.name}`);
     try {
       const data = await fetchJson(`https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(set.name)}`);
+      const before = cards.length;
       for (const c of data.data || []) {
         const printing = (Array.isArray(c.card_sets) ? c.card_sets.find((p) => p.set_name === set.name) : null) || (c.card_sets || [])[0] || {};
         cards.push(normalizeCard({
@@ -212,8 +299,10 @@ async function collectYgo(maxSets) {
           desc: c.desc,
         }, 'Yu-Gi-Oh!', 'ygoprodeck', 'EN', { setCode: set.code, setName: set.name }));
       }
-    } catch {
-      // Some sets are not queryable by name.
+      const added = cards.length - before;
+      console.log(`[Yu-Gi-Oh!] Added ${added} cards from ${set.code || set.name}; running total ${cards.length}`);
+    } catch (err) {
+      console.warn(`[Yu-Gi-Oh!] Skipping ${set.code || set.name}: ${err.message}`);
     }
   }
   return { sets, cards };
@@ -222,6 +311,7 @@ async function collectYgo(maxSets) {
 async function collectLorcana(maxSets) {
   const setsData = await fetchJson('https://api.lorcana-api.com/bulk/sets');
   const sets = (setsData || []).slice(0, maxSets).map((s) => ({ code: String(s.Set_ID || s.set_id || s.set_num || ''), name: s.Name, releaseDate: s.Release_Date }));
+  console.log(`[Lorcana] sets discovered: ${sets.length}`);
 
   let allCards = [];
   try {
@@ -232,18 +322,29 @@ async function collectLorcana(maxSets) {
   }
 
   const setCodes = new Set(sets.map((s) => String(s.code)));
-  const cards = allCards
-    .filter((c) => setCodes.has(String(c.Set_ID || c.set_id || c.set_num || '')))
-    .map((c) => normalizeCard({
-      id: String(c.Set_Num || c.id || ''),
-      Name: c.Name,
-      Set_Name: c.Set_Name,
-      Set_ID: c.Set_ID,
-      Image: c.Image,
-      Type: c.Type,
-      Rarity: c.Rarity,
-      description: c.Text || c.text,
-    }, 'Lorcana', 'lorcana-api', 'EN'));
+  const cards = [];
+  for (let i = 0; i < sets.length; i += 1) {
+    const set = sets[i];
+    const setCode = String(set.code || '');
+    const before = cards.length;
+    console.log(`[Lorcana] (${i + 1}/${sets.length}) ${setCode || set.name}`);
+    for (const c of allCards) {
+      const cardSetCode = String(c.Set_ID || c.set_id || c.set_num || '');
+      if (cardSetCode !== setCode) continue;
+      cards.push(normalizeCard({
+        id: String(c.Set_Num || c.id || ''),
+        Name: c.Name,
+        Set_Name: c.Set_Name,
+        Set_ID: c.Set_ID,
+        Image: c.Image,
+        Type: c.Type,
+        Rarity: c.Rarity,
+        description: c.Text || c.text,
+      }, 'Lorcana', 'lorcana-api', 'EN'));
+    }
+    const added = cards.length - before;
+    console.log(`[Lorcana] Added ${added} cards from ${setCode || set.name}; running total ${cards.length}`);
+  }
 
   return { sets, cards };
 }
@@ -258,32 +359,69 @@ async function collectOnePiece(maxSets) {
   }));
 
   const cards = [];
-  for (const set of sets) {
-    try {
-      const data = await fetchJson(`https://www.optcgapi.com/api/sets/filtered/?set_id=${encodeURIComponent(set.code)}`);
-      const cardList = Array.isArray(data) ? data : (data.data || []);
-      for (const c of cardList) {
-        cards.push(normalizeCard({
-          id: c.id,
-          card_id: c.card_id,
-          card_set_id: c.card_set_id,
-          name: c.name,
-          set: c.set,
-          setName: c.setName,
-          set_id: c.set_id,
-          setId: c.setId,
-          image_url: c.image_url,
-          imageUrl: c.imageUrl,
-          card_type: c.card_type,
-          type: c.type,
-          rarity: c.rarity,
-          number: c.card_set_id ? parseInt(String(c.card_set_id).split('-')[1], 10) || '' : '',
-          description: c.effect || c.text || c.card_effect,
-        }, 'One Piece', 'optcgapi', 'EN', { setCode: set.code, setName: set.name }));
-      }
-    } catch {
-      // Skip set fetch failure.
+  console.log(`[One Piece] sets discovered: ${sets.length}`);
+
+  async function fetchOnePieceSetCards(setCode) {
+    const compactCode = String(setCode || '').replace(/[^A-Za-z0-9]/g, '');
+    const possibleCodes = [...new Set([String(setCode || ''), compactCode].filter(Boolean))];
+    const urls = [];
+
+    for (const code of possibleCodes) {
+      urls.push(`https://optcgapi.com/api/sets/filtered/?set_id=${encodeURIComponent(code)}`);
+      urls.push(`https://optcgapi.com/api/sets/filtered?set_id=${encodeURIComponent(code)}`);
+      urls.push(`https://optcgapi.com/api/sets/${encodeURIComponent(code)}`);
+      urls.push(`https://www.optcgapi.com/api/sets/filtered/?set_id=${encodeURIComponent(code)}`);
+      urls.push(`https://www.optcgapi.com/api/sets/${encodeURIComponent(code)}`);
     }
+
+    for (const url of urls) {
+      try {
+        const data = await fetchJson(url, 3);
+        const list = Array.isArray(data) ? data : (data.data || []);
+        if (list.length) return { list, url };
+      } catch {
+        // Try the next fallback URL.
+      }
+    }
+
+    return { list: [], url: '' };
+  }
+
+  for (let i = 0; i < sets.length; i += 1) {
+    const set = sets[i];
+    const setLabel = firstNonEmpty(set.code, set.name, `set-${i + 1}`);
+    console.log(`[One Piece] (${i + 1}/${sets.length}) ${setLabel}`);
+
+    const { list: cardList, url } = await fetchOnePieceSetCards(set.code);
+    if (!cardList.length) {
+      console.warn(`[One Piece] No cards returned for ${setLabel}`);
+      continue;
+    }
+
+    for (const c of cardList) {
+      cards.push(normalizeCard({
+        id: c.id,
+        card_id: c.card_id,
+        card_set_id: c.card_set_id,
+        name: c.name,
+        card_name: c.card_name,
+        set: c.set,
+        setName: c.setName,
+        set_name: c.set_name,
+        set_id: c.set_id,
+        setId: c.setId,
+        image_url: c.image_url,
+        imageUrl: c.imageUrl,
+        card_image: c.card_image,
+        card_type: c.card_type,
+        type: c.type,
+        rarity: c.rarity,
+        number: c.card_set_id ? parseInt(String(c.card_set_id).split('-')[1], 10) || '' : '',
+        description: c.effect || c.text || c.card_effect || c.card_text,
+      }, 'One Piece', 'optcgapi', 'EN', { setCode: set.code, setName: set.name }));
+    }
+
+    console.log(`[One Piece] Added ${cardList.length} cards from ${setLabel}${url ? ` via ${url}` : ''}; running total ${cards.length}`);
   }
   return { sets, cards };
 }
@@ -293,9 +431,13 @@ async function collectRiftbound(maxSets) {
   const sets = (setsData.items || []).slice(0, maxSets).map((s) => ({ code: s.set_id, name: s.name, releaseDate: s.published_on }));
 
   const cards = [];
-  for (const set of sets) {
+  console.log(`[Riftbound] sets discovered: ${sets.length}`);
+  for (let i = 0; i < sets.length; i += 1) {
+    const set = sets[i];
+    console.log(`[Riftbound] (${i + 1}/${sets.length}) ${set.code || set.name}`);
     try {
       const data = await fetchJson(`https://api.riftcodex.com/cards?set_id=${encodeURIComponent(set.code)}`);
+      const before = cards.length;
       for (const c of data.items || []) {
         cards.push(normalizeCard({
           id: c.id,
@@ -310,8 +452,10 @@ async function collectRiftbound(maxSets) {
           releaseDate: c.published_on,
         }, 'Riftbound', 'riftcodex', 'EN', { setCode: set.code, setName: set.name }));
       }
-    } catch {
-      // Skip set fetch failure.
+      const added = cards.length - before;
+      console.log(`[Riftbound] Added ${added} cards from ${set.code || set.name}; running total ${cards.length}`);
+    } catch (err) {
+      console.warn(`[Riftbound] Skipping ${set.code || set.name}: ${err.message}`);
     }
   }
   return { sets, cards };
