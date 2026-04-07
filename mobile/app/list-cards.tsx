@@ -1,0 +1,200 @@
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+
+import { BinderApi, BinderCard } from '@/lib/api';
+import { getSessionState } from '@/lib/session';
+import { Theme } from '@/lib/theme';
+import { useTheme } from '@/lib/useTheme';
+
+type ListCardParams = {
+  listId?: string;
+  listName?: string;
+};
+
+export default function ListCardsScreen() {
+  const router = useRouter();
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+  const params = useLocalSearchParams<ListCardParams>();
+  const listId = String(params.listId || '');
+  const listName = String(params.listName || 'List');
+
+  const [cards, setCards] = useState<BinderCard[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+
+  async function loadCards(refresh = false) {
+    try {
+      if (refresh) setRefreshing(true);
+      else { setLoading(true); setCards([]); }
+      setError('');
+
+      const session = await getSessionState();
+      const allCards = await BinderApi.getCards(session.userId);
+      const nextCards = (Array.isArray(allCards) ? allCards : []).filter((card) => {
+        const cardListId = String(card.listId || card.list || '');
+        if (listId) return cardListId === listId;
+        return String(card.list || '').toLowerCase() === listName.toLowerCase();
+      });
+      setCards(nextCards);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load list cards.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }
+
+  useEffect(() => {
+    loadCards();
+  }, [listId, listName]);
+
+  const filteredCards = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const byName = cards.filter((card) => {
+      if (!q) return true;
+      return String(card.name || '').toLowerCase().includes(q)
+        || String(card.set || '').toLowerCase().includes(q)
+        || String(card.game || '').toLowerCase().includes(q)
+        || String(card.number || '').toLowerCase().includes(q);
+    });
+    return byName.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  }, [cards, query]);
+
+  return (
+    <View style={styles.screen}>
+      <View style={styles.heroCard}>
+        <Text style={styles.eyebrow}>List Details</Text>
+        <Text style={styles.title}>{listName}</Text>
+        <Text style={styles.subtitle}>{filteredCards.length} card{filteredCards.length === 1 ? '' : 's'}</Text>
+      </View>
+
+      <TextInput
+        style={styles.searchInput}
+        value={query}
+        onChangeText={setQuery}
+        placeholder="Search cards in this list..."
+        placeholderTextColor={theme.text3}
+      />
+
+      {loading ? <ActivityIndicator style={{ marginTop: 22 }} color={theme.gold2} /> : null}
+      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+
+      <FlatList
+        data={filteredCards}
+        keyExtractor={(item, index) => item._id || `${item.name}-${item.setCode || 'set'}-${index}`}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadCards(true)} tintColor={theme.gold2} />}
+        contentContainerStyle={{ paddingBottom: 20 }}
+        ListEmptyComponent={!loading ? <Text style={styles.emptyText}>No cards found in this list.</Text> : null}
+        renderItem={({ item }) => (
+          <Pressable
+            style={styles.cardRow}
+            onPress={() => router.push({
+              pathname: '/card-details',
+              params: {
+                cardId: item._id || '',
+                name: item.name || '',
+                game: item.game || '',
+                set: item.set || '',
+                setCode: item.setCode || '',
+                number: item.number || '',
+                rarity: item.rarity || '',
+                typeLine: item.typeLine || '',
+                language: item.language || 'EN',
+                description: item.description || '',
+                imageUrl: item.imageUrl || '',
+                quantity: String(item.quantity || 1),
+                condition: item.condition || 'NM',
+                foil: item.foil ? '1' : '0',
+                notes: item.notes || '',
+                priority: item.priority || 'medium',
+                listId: item.listId || item.list || listId || 'collection',
+              },
+            })}
+          >
+            <View style={styles.thumbWrap}>
+              {item.imageUrl ? (
+                <Image source={{ uri: item.imageUrl }} style={styles.thumb} resizeMode="cover" />
+              ) : (
+                <View style={styles.thumbFallback}>
+                  <Text style={styles.thumbFallbackText}>No image</Text>
+                </View>
+              )}
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.cardName} numberOfLines={1}>{item.name}</Text>
+              <Text style={styles.cardMeta} numberOfLines={1}>{[item.game, item.set, item.setCode].filter(Boolean).join(' • ') || 'Unknown set'}</Text>
+            </View>
+            <View style={styles.qtyPill}>
+              <Text style={styles.qtyText}>x{Math.max(1, Number(item.quantity || 1))}</Text>
+            </View>
+          </Pressable>
+        )}
+      />
+    </View>
+  );
+}
+
+function createStyles(theme: Theme) {
+  return StyleSheet.create({
+    screen: { flex: 1, backgroundColor: theme.bg, padding: 16, paddingTop: 16 },
+    heroCard: { backgroundColor: theme.bg2, borderWidth: 1, borderColor: theme.border, borderRadius: 14, padding: 14, marginBottom: 12 },
+    eyebrow: { color: theme.text3, fontSize: 11, textTransform: 'uppercase', letterSpacing: 1, fontWeight: '700', marginBottom: 4 },
+    title: { color: theme.gold2, fontSize: 24, fontWeight: '800' },
+    subtitle: { color: theme.text2, marginTop: 4, fontSize: 13 },
+    searchInput: {
+      backgroundColor: theme.bg2,
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: 10,
+      color: theme.text,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      fontSize: 14,
+      marginBottom: 10,
+    },
+    cardRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.bg2,
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: 12,
+      padding: 12,
+      marginBottom: 8,
+      gap: 10,
+    },
+    thumbWrap: {
+      width: 48,
+      height: 68,
+      borderRadius: 8,
+      overflow: 'hidden',
+      borderWidth: 1,
+      borderColor: theme.border,
+      backgroundColor: theme.bg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    thumb: { width: '100%', height: '100%' },
+    thumbFallback: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+    thumbFallbackText: { color: theme.text3, fontSize: 9, textAlign: 'center', fontWeight: '700' },
+    cardName: { color: theme.text, fontSize: 14, fontWeight: '700' },
+    cardMeta: { color: theme.text3, fontSize: 12, marginTop: 4 },
+    qtyPill: {
+      borderWidth: 1,
+      borderColor: theme.border2,
+      backgroundColor: theme.bg3,
+      borderRadius: 999,
+      minWidth: 34,
+      alignItems: 'center',
+      paddingVertical: 5,
+      paddingHorizontal: 8,
+    },
+    qtyText: { color: theme.gold2, fontSize: 12, fontWeight: '800' },
+    errorText: { marginTop: 8, color: theme.red },
+    emptyText: { marginTop: 8, color: theme.text2 },
+  });
+}

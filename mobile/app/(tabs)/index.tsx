@@ -1,11 +1,12 @@
+import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Modal, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { BinderApi, BinderCard, BinderStats } from '@/lib/api';
 import { getAllLists, MobileList } from '@/lib/lists';
 import { getCachedCards, getCachedStats, setCachedCards, setCachedStats } from '@/lib/offline';
 import { subscribeToBinderRealtime } from '@/lib/realtime';
-import { getSessionState } from '@/lib/session';
+import { getSessionState, getNickname } from '@/lib/session';
 import { replayPendingActions } from '@/lib/sync';
 import { Theme } from '@/lib/theme';
 import { useTheme } from '@/lib/useTheme';
@@ -18,6 +19,7 @@ const EMPTY_STATS: BinderStats = {
 };
 
 export default function ListsScreen() {
+  const router = useRouter();
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [loading, setLoading] = useState(true);
@@ -31,6 +33,10 @@ export default function ListsScreen() {
   const [userId, setUserId] = useState('');
   const [showShareModal, setShowShareModal] = useState(false);
   const [shareCode, setShareCode] = useState('');
+  const [shareType, setShareType] = useState<'snapshot' | 'live'>('snapshot');
+  const [shareTargetListId, setShareTargetListId] = useState('wishlist');
+  const [shareGenerating, setShareGenerating] = useState(false);
+  const [nickname, setNickname] = useState('');
 
   async function loadData(refresh = false) {
     try {
@@ -41,6 +47,7 @@ export default function ListsScreen() {
       const session = await getSessionState();
       setUserId(session.userId);
       const sessionUserId = session.userId;
+      setNickname(await getNickname());
 
       const syncResult = await replayPendingActions();
       if (syncResult.processed > 0 || syncResult.failed > 0) {
@@ -98,21 +105,21 @@ export default function ListsScreen() {
   }, []);
 
   async function generateShareCode() {
+    const target = listSummaries.find((l) => l.id === shareTargetListId);
+    if (!target) return;
+    if (shareType === 'snapshot' && target.count === 0) return;
+    setShareGenerating(true);
     try {
-      const wishlist = lists.find((l) => l.isWishlist || l.name.toLowerCase() === 'wishlist');
-      if (!wishlist) {
-        alert('No wishlist found');
-        return;
-      }
-
-      const result = await BinderApi.createShare(wishlist.id, wishlist.name, userId);
+      const result = await BinderApi.createShare(target.id, target.name, userId, shareType);
       if (result.error) {
-        alert(`Error: ${result.error}`);
+        alert(result.error);
       } else {
         setShareCode(result.code);
       }
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Failed to generate share code');
+    } finally {
+      setShareGenerating(false);
     }
   }
 
@@ -125,80 +132,187 @@ export default function ListsScreen() {
   return (
     <>
       <View style={styles.screen}>
-        <View style={styles.headerRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.title}>Binder Mobile</Text>
-            <Text style={styles.subtitle}>Your collection snapshot {liveConnected ? '• Live' : '• Offline sync'}</Text>
+        <View style={styles.heroCard}>
+          <View style={styles.heroTopRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.eyebrow}>Lists</Text>
+              <Text style={styles.title}>Binder Mobile</Text>
+              <Text style={styles.subtitle}>{nickname || 'Your collection'}</Text>
+            </View>
+            <Pressable style={styles.heroShareBtn} onPress={() => setShowShareModal(true)}>
+              <Text style={styles.heroShareBtnText}>Share</Text>
+            </Pressable>
           </View>
-          <Pressable style={styles.shareBtn} onPress={() => setShowShareModal(true)}>
-            <Text style={styles.shareBtnText}>Share</Text>
-          </Pressable>
+          <View style={styles.heroStatusRow}>
+            <View style={[styles.statusPill, liveConnected ? styles.statusPillLive : styles.statusPillOffline]}>
+              <Text style={[styles.statusPillText, liveConnected ? styles.statusPillTextLive : styles.statusPillTextOffline]}>
+                {liveConnected ? 'Live sync active' : 'Offline sync mode'}
+              </Text>
+            </View>
+            <Text style={styles.heroMeta}>{listSummaries.length} list{listSummaries.length === 1 ? '' : 's'}</Text>
+          </View>
         </View>
 
-      <View style={styles.statsRow}>
-        <View style={styles.statCard}><Text style={styles.statValue}>{stats.totalCards}</Text><Text style={styles.statLabel}>Cards</Text></View>
-        <View style={styles.statCard}><Text style={styles.statValue}>{stats.totalCopies}</Text><Text style={styles.statLabel}>Copies</Text></View>
-        <View style={styles.statCard}><Text style={styles.statValue}>{stats.foilCount}</Text><Text style={styles.statLabel}>Foils</Text></View>
-      </View>
+        <View style={styles.statsRow}>
+          <View style={styles.statCard}><Text style={styles.statValue}>{stats.totalCards}</Text><Text style={styles.statLabel}>Cards</Text></View>
+          <View style={styles.statCard}><Text style={styles.statValue}>{stats.totalCopies}</Text><Text style={styles.statLabel}>Copies</Text></View>
+        </View>
 
-      <FlatList
-        horizontal
-        data={listSummaries}
-        keyExtractor={(item) => item.id}
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ gap: 8, marginBottom: 12 }}
-        renderItem={({ item }) => (
-          <View style={styles.listCard}>
-            <Text style={styles.listName}>{item.name}</Text>
-            <Text style={styles.listMeta}>{item.isWishlist ? 'Wishlist' : 'Collection'}</Text>
-            <Text style={styles.listCount}>{item.count}</Text>
-          </View>
-        )}
-      />
+        <FlatList
+          horizontal
+          data={listSummaries}
+          keyExtractor={(item) => item.id}
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.listsStrip}
+          renderItem={({ item }) => (
+            <Pressable
+              style={styles.listCard}
+              onPress={() => router.push({ pathname: '/list-cards', params: { listId: item.id, listName: item.name } })}
+            >
+              <View style={styles.listCardTopRow}>
+                <Text style={styles.listName} numberOfLines={1}>{item.name}</Text>
+                <View style={styles.listCountBubble}>
+                  <Text style={styles.listCountBubbleText}>{item.count}</Text>
+                </View>
+              </View>
+              <Text style={styles.listMeta}>{item.isWishlist ? 'Wishlist' : 'Collection'}</Text>
+              <Text style={styles.listCountLabel}>cards tracked</Text>
+            </Pressable>
+          )}
+        />
 
-      {loading ? <ActivityIndicator style={{ marginTop: 24 }} /> : null}
-      {error ? <Text style={styles.errorText}>{error}</Text> : null}
-      {syncMsg ? <Text style={styles.syncText}>{syncMsg}</Text> : null}
+        {loading ? <ActivityIndicator style={{ marginTop: 24 }} /> : null}
+        {error ? <Text style={styles.errorText}>{error}</Text> : null}
+        {syncMsg ? <Text style={styles.syncText}>{syncMsg}</Text> : null}
 
-      <FlatList
-        data={recentCards}
-        keyExtractor={(item, idx) => item._id || `${item.name}-${idx}`}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadData(true)} />}
-        contentContainerStyle={{ paddingBottom: 18 }}
-        ListHeaderComponent={<Text style={styles.sectionTitle}>Recent Cards</Text>}
-        ListEmptyComponent={!loading ? <Text style={styles.emptyText}>No cards yet. Add cards from the web app Search tab first.</Text> : null}
-        renderItem={({ item }) => (
-          <View style={styles.rowCard}>
-            <Text style={styles.rowName}>{item.name}</Text>
-            <Text style={styles.rowMeta}>{[item.game, item.set, item.setCode].filter(Boolean).join(' • ') || 'Unknown set'}</Text>
-          </View>
-        )}
-      />
+        <FlatList
+          data={recentCards}
+          keyExtractor={(item, idx) => item._id || `${item.name}-${idx}`}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadData(true)} tintColor={theme.gold2} />}
+          contentContainerStyle={{ paddingBottom: 18 }}
+          ListHeaderComponent={(
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionTitle}>Recent Cards</Text>
+              <View style={styles.sectionBadge}>
+                <Text style={styles.sectionBadgeText}>{recentCards.length}</Text>
+              </View>
+            </View>
+          )}
+          ListEmptyComponent={!loading ? <Text style={styles.emptyText}>No cards yet. Add cards from the web app Search tab first.</Text> : null}
+          renderItem={({ item }) => (
+            <Pressable
+              style={styles.rowCard}
+              onPress={() => router.push({
+                pathname: '/card-details',
+                params: {
+                  cardId: item._id || '',
+                  name: item.name || '',
+                  game: item.game || '',
+                  set: item.set || '',
+                  setCode: item.setCode || '',
+                  number: item.number || '',
+                  rarity: item.rarity || '',
+                  typeLine: item.typeLine || '',
+                  language: item.language || 'EN',
+                  description: item.description || '',
+                  imageUrl: item.imageUrl || '',
+                  quantity: String(item.quantity || 1),
+                  condition: item.condition || 'NM',
+                  foil: item.foil ? '1' : '0',
+                  notes: item.notes || '',
+                  priority: item.priority || 'medium',
+                  listId: item.listId || item.list || 'collection',
+                },
+              })}
+            >
+              <View style={styles.rowThumbWrap}>
+                {item.imageUrl ? (
+                  <Image source={{ uri: item.imageUrl }} style={styles.rowThumb} resizeMode="cover" />
+                ) : (
+                  <View style={styles.rowThumbFallback}>
+                    <Text style={styles.rowThumbFallbackText}>No image</Text>
+                  </View>
+                )}
+              </View>
+              <View style={{ flex: 1 }}>
+                <View style={styles.rowCardTop}>
+                  <Text style={styles.rowName} numberOfLines={1}>{item.name}</Text>
+                  <View style={styles.gameBadge}>
+                    <Text style={styles.gameBadgeText}>{item.game || 'Card'}</Text>
+                  </View>
+                </View>
+                <Text style={styles.rowMeta} numberOfLines={1}>{[item.set, item.setCode].filter(Boolean).join(' • ') || 'Unknown set'}</Text>
+              </View>
+            </Pressable>
+          )}
+        />
       </View>
 
       <Modal visible={showShareModal} transparent animationType="slide">
         <View style={styles.modalOverlay}>
           <View style={styles.modal}>
-            <Text style={styles.modalTitle}>Share Your Wishlist</Text>
+            <Text style={styles.modalTitle}>Share a List</Text>
 
             <View style={styles.modalContent}>
-              <Text style={styles.modalDescription}>Creates a read-only snapshot of your wishlist. Anyone with the code can view it. Codes expire after 30 days.</Text>
-
               {shareCode ? (
                 <View style={styles.shareCodeBox}>
                   <Text style={styles.shareCodeLabel}>Your share code</Text>
                   <Text style={styles.shareCode}>{shareCode}</Text>
-                  <Text style={styles.shareCodeHint}>Valid for 30 days • read-only snapshot</Text>
+                  <Text style={styles.shareCodeHint}>Valid for 30 days • {shareType === 'live' ? 'live / editable' : 'read-only snapshot'}</Text>
                 </View>
               ) : (
-                <Pressable style={styles.generateBtn} onPress={generateShareCode}>
-                  <Text style={styles.generateBtnText}>Generate Share Code</Text>
-                </Pressable>
+                <>
+                  <View style={styles.shareTypeRow}>
+                    <Pressable
+                      style={[styles.shareTypeBtn, shareType === 'snapshot' && styles.shareTypeBtnActive]}
+                      onPress={() => setShareType('snapshot')}
+                    >
+                      <Text style={[styles.shareTypeBtnText, shareType === 'snapshot' && styles.shareTypeBtnTextActive]}>📷 Read-only</Text>
+                    </Pressable>
+                    <Pressable
+                      style={[styles.shareTypeBtn, shareType === 'live' && styles.shareTypeBtnActiveLive]}
+                      onPress={() => setShareType('live')}
+                    >
+                      <Text style={[styles.shareTypeBtnText, shareType === 'live' && styles.shareTypeBtnTextActiveLive]}>✏️ Live (editable)</Text>
+                    </Pressable>
+                  </View>
+                  <Text style={styles.modalDescription}>
+                    {shareType === 'live'
+                      ? `Anyone with the code can view and edit your live ${listSummaries.find((l) => l.id === shareTargetListId)?.name ?? 'list'}. They can add and remove cards.`
+                      : 'Choose a list to share as a read-only snapshot. Anyone with the code can view it.'}
+                  </Text>
+                  {listSummaries.map((l) => (
+                    <Pressable
+                      key={l.id}
+                      style={[styles.shareListOption, shareTargetListId === l.id && styles.shareListOptionActive]}
+                      onPress={() => setShareTargetListId(l.id)}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.shareListOptionName, shareTargetListId === l.id && styles.shareListOptionNameActive]}>{l.name}</Text>
+                        <Text style={styles.shareListOptionCount}>{l.count} card{l.count !== 1 ? 's' : ''}</Text>
+                      </View>
+                      {shareTargetListId === l.id && <Text style={styles.shareListOptionCheck}>✓</Text>}
+                    </Pressable>
+                  ))}
+                  {(() => {
+                    const sel = listSummaries.find((l) => l.id === shareTargetListId);
+                    return sel && sel.count === 0 && shareType === 'snapshot' ? (
+                      <Text style={styles.shareListEmptyHint}>Add cards to this list first.</Text>
+                    ) : null;
+                  })()}
+                  <Pressable
+                    style={[styles.generateBtn, (shareGenerating || (shareType === 'snapshot' && !listSummaries.find((l) => l.id === shareTargetListId)?.count)) && styles.generateBtnDisabled]}
+                    onPress={generateShareCode}
+                    disabled={shareGenerating || (shareType === 'snapshot' && !listSummaries.find((l) => l.id === shareTargetListId)?.count)}
+                  >
+                    <Text style={styles.generateBtnText}>{shareGenerating ? 'Generating…' : 'Generate Share Code'}</Text>
+                  </Pressable>
+                </>
               )}
             </View>
 
             <View style={styles.modalActions}>
-              <Pressable style={styles.closeBtn} onPress={() => { setShowShareModal(false); setShareCode(''); }}>
+              <Pressable style={styles.closeBtn} onPress={() => { setShowShareModal(false); setShareCode(''); setShareType('snapshot'); }}>
                 <Text style={styles.closeBtnText}>Close</Text>
               </Pressable>
             </View>
@@ -212,23 +326,57 @@ export default function ListsScreen() {
 function createStyles(theme: Theme) {
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: theme.bg, padding: 16, paddingTop: 20 },
-    headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 },
+    heroCard: { backgroundColor: theme.bg2, borderWidth: 1, borderColor: theme.border, borderRadius: 16, padding: 14, marginBottom: 14 },
+    heroTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 },
+    eyebrow: { color: theme.text3, fontSize: 11, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 5, fontWeight: '700' },
     title: { color: theme.gold2, fontSize: 28, fontWeight: '800' },
-    subtitle: { color: theme.text2, marginTop: 4, fontSize: 13 },
-    shareBtn: { borderRadius: 10, borderWidth: 1, borderColor: theme.green, backgroundColor: theme.bg4, paddingHorizontal: 13, paddingVertical: 9 },
-    shareBtnText: { color: theme.green, fontWeight: '700', fontSize: 12 },
+    subtitle: { color: theme.text2, marginTop: 2, fontSize: 13 },
+    heroShareBtn: { borderRadius: 10, borderWidth: 1, borderColor: theme.green, backgroundColor: theme.bg4, paddingHorizontal: 14, paddingVertical: 9 },
+    heroShareBtnText: { color: theme.green, fontWeight: '700', fontSize: 12 },
+    heroStatusRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    statusPill: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 5 },
+    statusPillLive: { borderColor: theme.green, backgroundColor: theme.bg3 },
+    statusPillOffline: { borderColor: theme.border2, backgroundColor: theme.bg3 },
+    statusPillText: { fontSize: 11, fontWeight: '700' },
+    statusPillTextLive: { color: theme.green },
+    statusPillTextOffline: { color: theme.text2 },
+    heroMeta: { color: theme.text3, fontSize: 12, fontWeight: '600' },
     statsRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
-    statCard: { flex: 1, backgroundColor: theme.bg2, borderWidth: 1, borderColor: theme.border, borderRadius: 12, paddingVertical: 10, alignItems: 'center' },
+    statCard: { flex: 1, backgroundColor: theme.bg2, borderWidth: 1, borderColor: theme.border, borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
     statValue: { color: theme.gold2, fontSize: 19, fontWeight: '800' },
     statLabel: { color: theme.text3, fontSize: 12 },
-    listCard: { minWidth: 120, backgroundColor: theme.bg2, borderWidth: 1, borderColor: theme.border, borderRadius: 12, padding: 12 },
-    listName: { color: theme.text, fontSize: 13, fontWeight: '700' },
-    listMeta: { color: theme.text3, fontSize: 11, marginTop: 4 },
-    listCount: { color: theme.gold2, fontSize: 20, fontWeight: '800', marginTop: 6 },
-    sectionTitle: { color: theme.text, fontSize: 16, fontWeight: '700', marginBottom: 10 },
-    rowCard: { backgroundColor: theme.bg2, borderWidth: 1, borderColor: theme.border, borderRadius: 12, padding: 12, marginBottom: 8 },
+    listsStrip: { gap: 10, marginBottom: 14, paddingRight: 6 },
+    listCard: { width: 152, backgroundColor: theme.bg2, borderWidth: 1, borderColor: theme.border, borderRadius: 12, padding: 12 },
+    listCardTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    listName: { color: theme.text, fontSize: 13, fontWeight: '700', flex: 1, marginRight: 8 },
+    listCountBubble: { minWidth: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: theme.border2, backgroundColor: theme.bg3, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+    listCountBubbleText: { color: theme.gold2, fontSize: 13, fontWeight: '800' },
+    listMeta: { color: theme.text3, fontSize: 11, marginTop: 8 },
+    listCountLabel: { color: theme.text2, fontSize: 12, marginTop: 4, fontWeight: '600' },
+    sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+    sectionTitle: { color: theme.text, fontSize: 16, fontWeight: '700' },
+    sectionBadge: { minWidth: 30, borderRadius: 8, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.bg2, alignItems: 'center', paddingVertical: 2, paddingHorizontal: 8 },
+    sectionBadgeText: { color: theme.text2, fontSize: 12, fontWeight: '700' },
+    rowCard: { backgroundColor: theme.bg2, borderWidth: 1, borderColor: theme.border, borderRadius: 12, padding: 12, marginBottom: 9, flexDirection: 'row', alignItems: 'center', gap: 10 },
+    rowThumbWrap: {
+      width: 44,
+      height: 62,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: theme.border,
+      overflow: 'hidden',
+      backgroundColor: theme.bg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    rowThumb: { width: '100%', height: '100%' },
+    rowThumbFallback: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 },
+    rowThumbFallbackText: { color: theme.text3, fontSize: 8, textAlign: 'center', fontWeight: '700' },
+    rowCardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
     rowName: { color: theme.text, fontSize: 14, fontWeight: '700' },
-    rowMeta: { color: theme.text3, marginTop: 3, fontSize: 12 },
+    rowMeta: { color: theme.text3, fontSize: 12 },
+    gameBadge: { borderWidth: 1, borderColor: theme.border2, backgroundColor: theme.bg3, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, marginLeft: 8, maxWidth: 110 },
+    gameBadgeText: { color: theme.text2, fontSize: 10, fontWeight: '700' },
     errorText: { marginTop: 12, color: theme.red },
     syncText: { marginTop: 8, color: theme.green, fontSize: 12 },
     emptyText: { color: theme.text2, marginTop: 8 },
@@ -241,7 +389,22 @@ function createStyles(theme: Theme) {
     shareCodeLabel: { color: theme.text3, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', marginBottom: 8 },
     shareCode: { color: theme.gold2, fontSize: 28, fontWeight: '700', letterSpacing: 2, marginBottom: 8, fontFamily: 'monospace' },
     shareCodeHint: { color: theme.text2, fontSize: 11 },
-    generateBtn: { backgroundColor: theme.green, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
+    shareTypeRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+    shareTypeBtn: { flex: 1, borderRadius: 10, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.bg2, paddingVertical: 10, alignItems: 'center' },
+    shareTypeBtnActive: { borderColor: theme.gold2, backgroundColor: theme.bg3 },
+    shareTypeBtnActiveLive: { borderColor: theme.green, backgroundColor: theme.bg3 },
+    shareTypeBtnText: { color: theme.text2, fontWeight: '600', fontSize: 12 },
+    shareTypeBtnTextActive: { color: theme.gold2 },
+    shareTypeBtnTextActiveLive: { color: theme.green },
+    shareListOption: { flexDirection: 'row', alignItems: 'center', backgroundColor: theme.bg2, borderWidth: 1, borderColor: theme.border, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10, marginBottom: 8 },
+    shareListOptionActive: { borderColor: theme.green },
+    shareListOptionName: { color: theme.text, fontSize: 14, fontWeight: '600' },
+    shareListOptionNameActive: { color: theme.green },
+    shareListOptionCount: { color: theme.text3, fontSize: 12, marginTop: 2 },
+    shareListOptionCheck: { color: theme.green, fontWeight: '800', fontSize: 16, marginLeft: 8 },
+    shareListEmptyHint: { color: theme.red, fontSize: 12, marginBottom: 10, textAlign: 'center' },
+    generateBtn: { backgroundColor: theme.green, borderRadius: 10, paddingVertical: 12, alignItems: 'center', marginTop: 4 },
+    generateBtnDisabled: { opacity: 0.4 },
     generateBtnText: { color: theme.bg, fontWeight: '800', fontSize: 14 },
     modalActions: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 16, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 12 },
     closeBtn: { flex: 1, borderRadius: 10, borderWidth: 1, borderColor: theme.border2, backgroundColor: theme.bg2, paddingVertical: 12, alignItems: 'center' },

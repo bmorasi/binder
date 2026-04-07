@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Linking, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { BinderApi, BinderCard } from '@/lib/api';
 import { getAllLists, MobileList } from '@/lib/lists';
@@ -12,6 +12,12 @@ import { cardsMatch, replayPendingActions } from '@/lib/sync';
 const CARDS_PER_PAGE = 30;
 const SORT_OPTIONS = ['number', 'name', 'rarity'] as const;
 type SortOption = typeof SORT_OPTIONS[number];
+
+const SORT_LABELS: Record<SortOption, string> = {
+  number: 'Number',
+  name: 'Name',
+  rarity: 'Rarity',
+};
 
 export default function SetCardsScreen() {
   const router = useRouter();
@@ -34,6 +40,31 @@ export default function SetCardsScreen() {
   const [cards, setCards] = useState<BinderCard[]>([]);
   const [ownedCards, setOwnedCards] = useState<BinderCard[]>([]);
   const [lists, setLists] = useState<MobileList[]>([]);
+  const [syncMessage, setSyncMessage] = useState('');
+  const [listPickerOpen, setListPickerOpen] = useState(false);
+  const [sortPickerOpen, setSortPickerOpen] = useState(false);
+
+  const cardBinderUrl = useMemo(() => {
+    if (!setName) return null;
+    const slug = String(setName || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    const gamePrefix = {
+      MTG: 'magic-the-gathering',
+      'Pokémon': 'pokemon',
+      'Yu-Gi-Oh!': 'yugioh',
+      Lorcana: 'lorcana',
+      'One Piece': 'one-piece',
+      Riftbound: 'riftbound',
+    }[game];
+    if (!gamePrefix) return null;
+    if (game === 'One Piece') {
+      return `https://card-binder.com/products/${gamePrefix}-${setCode}-${slug}-booster-pack`;
+    }
+    return `https://card-binder.com/products/${gamePrefix}-${slug}-booster-pack`;
+  }, [game, setCode, setName]);
 
   async function loadCards() {
     if (!setRef) return;
@@ -91,10 +122,28 @@ export default function SetCardsScreen() {
   async function syncNow() {
     try {
       setSyncing(true);
+      setSyncMessage('');
       await replayPendingActions();
       await loadCards();
+      setSyncMessage('Sync complete. Latest data loaded.');
+    } catch (err) {
+      setSyncMessage(err instanceof Error ? err.message : 'Could not sync right now.');
     } finally {
       setSyncing(false);
+    }
+  }
+
+  async function openCardBinder() {
+    if (!cardBinderUrl) return;
+    try {
+      const supported = await Linking.canOpenURL(cardBinderUrl);
+      if (!supported) {
+        setError('Could not open Card-Binder link on this device.');
+        return;
+      }
+      await Linking.openURL(cardBinderUrl);
+    } catch {
+      setError('Could not open Card-Binder link on this device.');
     }
   }
 
@@ -180,9 +229,35 @@ export default function SetCardsScreen() {
     <View style={styles.screen}>
       <View style={styles.topRow}>
         <Text style={styles.title}>{setName || setCode || 'Set Cards'}</Text>
-        <Pressable style={styles.syncBtn} onPress={syncNow}><Text style={styles.syncBtnText}>{syncing ? 'Syncing...' : 'Sync'}</Text></Pressable>
+        <View style={styles.topActions}>
+          {cardBinderUrl ? (
+            <Pressable style={styles.buyBtn} onPress={openCardBinder}>
+              <Text style={styles.buyBtnText}>Card-Binder</Text>
+            </Pressable>
+          ) : null}
+          <Pressable style={styles.syncBtn} onPress={syncNow} disabled={syncing}>
+            <Text style={styles.syncBtnText}>{syncing ? 'Syncing...' : 'Sync'}</Text>
+          </Pressable>
+        </View>
       </View>
       <Text style={styles.subtitle}>{[game, lang, liveConnected ? 'Live' : 'Offline sync'].join(' • ')}</Text>
+      {syncMessage ? <Text style={styles.syncMessage}>{syncMessage}</Text> : null}
+
+      <View style={styles.controlRow}>
+        <Text style={styles.controlLabel}>List</Text>
+        <Pressable style={styles.dropdownBtn} onPress={() => setListPickerOpen(true)}>
+          <Text style={styles.dropdownText}>{targetListMeta.name || 'Select list'}</Text>
+          <Text style={styles.dropdownChevron}>▾</Text>
+        </Pressable>
+      </View>
+
+      <View style={styles.controlRow}>
+        <Text style={styles.controlLabel}>Sort By</Text>
+        <Pressable style={styles.dropdownBtn} onPress={() => setSortPickerOpen(true)}>
+          <Text style={styles.dropdownText}>{SORT_LABELS[sortBy]}</Text>
+          <Text style={styles.dropdownChevron}>▾</Text>
+        </Pressable>
+      </View>
 
       <TextInput
         style={styles.input}
@@ -191,22 +266,6 @@ export default function SetCardsScreen() {
         placeholder="Filter cards..."
         placeholderTextColor="#7f8797"
       />
-
-      <View style={styles.listToggle}>
-        {lists.map((list) => (
-          <Pressable key={list.id} style={[styles.toggleChip, targetList === list.id && styles.toggleChipActive]} onPress={() => setTargetList(list.id)}>
-            <Text style={styles.toggleText}>{list.name}</Text>
-          </Pressable>
-        ))}
-      </View>
-
-      <View style={styles.listToggle}>
-        {SORT_OPTIONS.map((option) => (
-          <Pressable key={option} style={[styles.toggleChip, sortBy === option && styles.toggleChipActive]} onPress={() => setSortBy(option)}>
-            <Text style={styles.toggleText}>{option}</Text>
-          </Pressable>
-        ))}
-      </View>
 
       {loading ? <ActivityIndicator style={{ marginTop: 12 }} /> : null}
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -230,7 +289,7 @@ export default function SetCardsScreen() {
                 <Text style={styles.cardName}>{item.name}</Text>
                 <Text style={styles.cardMeta}>{[item.set, item.setCode].filter(Boolean).join(' • ')}</Text>
                 <View style={styles.badgeRow}>
-                  {item.language && item.language !== 'EN' && (
+                  {!!(item.language && item.language !== 'EN') && (
                     <View style={styles.badge}>
                       <Text style={styles.badgeText}>{item.language}</Text>
                     </View>
@@ -245,7 +304,7 @@ export default function SetCardsScreen() {
                       <Text style={styles.badgeText}>✦ Foil</Text>
                     </View>
                   )}
-                  {item.rarity && (
+                  {!!item.rarity && (
                     <View style={styles.badge}>
                       <Text style={styles.badgeText}>{item.rarity}</Text>
                     </View>
@@ -267,6 +326,46 @@ export default function SetCardsScreen() {
           </View>
         ) : null}
       />
+
+      <Modal visible={listPickerOpen} transparent animationType="fade" onRequestClose={() => setListPickerOpen(false)}>
+        <Pressable style={styles.menuOverlay} onPress={() => setListPickerOpen(false)}>
+          <View style={styles.menuCard}>
+            <Text style={styles.menuTitle}>Select List</Text>
+            {lists.map((list) => (
+              <Pressable
+                key={list.id}
+                style={[styles.menuOption, targetList === list.id && styles.menuOptionActive]}
+                onPress={() => {
+                  setTargetList(list.id);
+                  setListPickerOpen(false);
+                }}
+              >
+                <Text style={styles.menuOptionText}>{list.name}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </Pressable>
+      </Modal>
+
+      <Modal visible={sortPickerOpen} transparent animationType="fade" onRequestClose={() => setSortPickerOpen(false)}>
+        <Pressable style={styles.menuOverlay} onPress={() => setSortPickerOpen(false)}>
+          <View style={styles.menuCard}>
+            <Text style={styles.menuTitle}>Sort Cards By</Text>
+            {SORT_OPTIONS.map((option) => (
+              <Pressable
+                key={option}
+                style={[styles.menuOption, sortBy === option && styles.menuOptionActive]}
+                onPress={() => {
+                  setSortBy(option);
+                  setSortPickerOpen(false);
+                }}
+              >
+                <Text style={styles.menuOptionText}>{SORT_LABELS[option]}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -274,15 +373,20 @@ export default function SetCardsScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#12141a', padding: 16, paddingTop: 20 },
   topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  topActions: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   title: { color: '#efe6d1', fontSize: 22, fontWeight: '700', flex: 1, paddingRight: 10 },
   subtitle: { color: '#9ca3b4', marginTop: 3, marginBottom: 10 },
+  syncMessage: { color: '#9fd7a4', marginTop: -4, marginBottom: 10, fontSize: 12 },
+  buyBtn: { borderRadius: 999, borderWidth: 1, borderColor: '#c9a84c', paddingHorizontal: 12, paddingVertical: 7, backgroundColor: '#222939' },
+  buyBtnText: { color: '#f0d27f', fontSize: 12, fontWeight: '700' },
+  controlRow: { marginBottom: 10 },
+  controlLabel: { color: '#9ca3b4', fontSize: 12, fontWeight: '700', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.6 },
+  dropdownBtn: { borderWidth: 1, borderColor: '#2a3146', borderRadius: 10, backgroundColor: '#1b2030', paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  dropdownText: { color: '#efe6d1', fontSize: 13, fontWeight: '600' },
+  dropdownChevron: { color: '#9ca3b4', fontSize: 13 },
   input: { marginBottom: 10, borderWidth: 1, borderColor: '#2a3146', borderRadius: 10, backgroundColor: '#1b2030', color: '#efe6d1', paddingHorizontal: 12, paddingVertical: 10 },
   syncBtn: { borderRadius: 999, borderWidth: 1, borderColor: '#49627a', paddingHorizontal: 12, paddingVertical: 7 },
   syncBtnText: { color: '#c6dbf2', fontSize: 12, fontWeight: '700' },
-  listToggle: { flexDirection: 'row', gap: 8, marginBottom: 10, flexWrap: 'wrap' },
-  toggleChip: { borderRadius: 999, borderWidth: 1, borderColor: '#2a3146', backgroundColor: '#1b2030', paddingHorizontal: 12, paddingVertical: 7 },
-  toggleChipActive: { borderColor: '#8db26c', backgroundColor: '#2c3d23' },
-  toggleText: { color: '#d8dfec', fontSize: 12, fontWeight: '600' },
   cardRow: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#1b2030', borderWidth: 1, borderColor: '#2a3146', borderRadius: 12, padding: 10, marginBottom: 8 },
   thumb: { width: 52, height: 72, borderRadius: 6, backgroundColor: '#111' },
   thumbPlaceholder: { width: 52, height: 72, borderRadius: 6, backgroundColor: '#252d40', alignItems: 'center', justifyContent: 'center' },
@@ -301,4 +405,10 @@ const styles = StyleSheet.create({
   disabledBtn: { opacity: 0.45 },
   errorText: { color: '#ff8f8f', marginBottom: 8 },
   emptyText: { color: '#9ca3b4', marginTop: 12 },
+  menuOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 20 },
+  menuCard: { backgroundColor: '#1b2030', borderWidth: 1, borderColor: '#2a3146', borderRadius: 12, padding: 12 },
+  menuTitle: { color: '#efe6d1', fontSize: 15, fontWeight: '700', marginBottom: 10 },
+  menuOption: { paddingHorizontal: 10, paddingVertical: 10, borderRadius: 8 },
+  menuOptionActive: { backgroundColor: '#2c3d23', borderWidth: 1, borderColor: '#8db26c' },
+  menuOptionText: { color: '#d8dfec', fontSize: 13, fontWeight: '600' },
 });
