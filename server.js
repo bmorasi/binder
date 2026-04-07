@@ -6,6 +6,8 @@ const mongoose   = require("mongoose");
 const cors       = require("cors");
 const { v4: uuidv4 } = require("uuid");
 const path       = require("path");
+const multer     = require("multer");
+const Tesseract  = require("tesseract.js");
 
 // ─── App setup ────────────────────────────────────────────────────────────────
 const app    = express();
@@ -17,6 +19,10 @@ const io     = new Server(server, {
 app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 8 * 1024 * 1024 },
+});
 
 // ─── MongoDB Schemas ──────────────────────────────────────────────────────────
 const cardSchema = new mongoose.Schema(
@@ -100,10 +106,8 @@ function startChangeStream() {
 //   Riftbound → Riftcodex         (api.riftcodex.com)        — no key needed
 //   One Piece → OPTCG API         (optcgapi.com)             — no key needed
 
-app.get("/api/search-card", async (req, res) => {
-  const { q = "", game = "MTG" } = req.query;
-  if (!q.trim()) return res.json([]);
-
+async function searchCardsByGame(q, game = "MTG") {
+  if (!String(q || "").trim()) return [];
   try {
     let results = [];
 
@@ -242,10 +246,102 @@ app.get("/api/search-card", async (req, res) => {
       return res.json([]);
     }
 
+    return results;
+  } catch (err) {
+    throw err;
+  }
+}
+
+function extractScanQueries(ocrText = "") {
+  const STOP_WORDS = new Set([
+    "the", "and", "for", "card", "cards", "deck", "your", "with", "from", "this", "that",
+    "damage", "attack", "turn", "when", "you", "target", "creature", "player", "opponent",
+  ]);
+
+  const lines = String(ocrText || "")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[^a-zA-Z0-9'\- ]+/g, " ").trim())
+    .filter(Boolean);
+
+  const candidates = lines
+    .map((line) => {
+      const words = line.split(/\s+/).filter(Boolean);
+      const usefulWords = words.filter((w) => {
+        const lw = w.toLowerCase();
+        return lw.length > 1 && !STOP_WORDS.has(lw);
+      });
+      const cleaned = usefulWords.join(" ").trim();
+      const alphaChars = (cleaned.match(/[a-zA-Z]/g) || []).length;
+      const digitChars = (cleaned.match(/[0-9]/g) || []).length;
+      const score = alphaChars - digitChars * 0.35;
+      return { cleaned, score };
+    })
+    .filter((item) => item.cleaned.length >= 3)
+    .sort((a, b) => b.score - a.score)
+    .map((item) => item.cleaned);
+
+  return [...new Set(candidates)].slice(0, 6);
+}
+
+app.get("/api/search-card", async (req, res) => {
+  const { q = "", game = "MTG" } = req.query;
+  if (!q.trim()) return res.json([]);
+
+  try {
+    const results = await searchCardsByGame(q, game);
     res.json(results);
   } catch (err) {
     console.error("Card search proxy error:", err.message);
     res.status(502).json({ error: "Card search failed", detail: err.message });
+  }
+});
+
+app.post("/api/scan-card", upload.single("image"), async (req, res) => {
+  const { game = "MTG" } = req.body || {};
+  if (!req.file?.buffer) {
+    return res.status(400).json({ error: "Missing image file" });
+  }
+
+  try {
+    const ocr = await Tesseract.recognize(req.file.buffer, "eng");
+    const ocrText = String(ocr?.data?.text || "").trim();
+    const queries = extractScanQueries(ocrText);
+
+    if (!queries.length) {
+      return res.json({
+        source: "ocr",
+        game,
+        queryUsed: "",
+        queries,
+        matches: [],
+        ocrText,
+      });
+    }
+
+    const merged = [];
+    const seen = new Set();
+    for (const q of queries) {
+      const result = await searchCardsByGame(q, game);
+      for (const card of result || []) {
+        const key = String(card.apiId || `${card.name}-${card.setCode}-${card.game}`);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(card);
+      }
+      if (merged.length >= 12) break;
+    }
+
+    res.json({
+      source: "ocr",
+      game,
+      queryUsed: queries[0],
+      queries,
+      matches: merged.slice(0, 12),
+      ocrText,
+    });
+  } catch (err) {
+    console.error("Card scan failed:", err.message);
+    res.status(500).json({ error: "Card scan failed", detail: err.message });
   }
 });
 

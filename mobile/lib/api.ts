@@ -47,6 +47,15 @@ export type SharedWishlist = {
   createdAt: string;
 };
 
+export type ScanCardResponse = {
+  source: 'ocr';
+  game: string;
+  queryUsed: string;
+  queries: string[];
+  matches: BinderCard[];
+  ocrText?: string;
+};
+
 const envBaseUrl = (globalThis as any)?.process?.env?.EXPO_PUBLIC_API_BASE_URL as string | undefined;
 
 function getDefaultBaseUrl() {
@@ -114,4 +123,16 @@ export const BinderApi = {
     }),
   getShare: (code: string) =>
     requestJson<SharedWishlist & { error?: string }>(`/api/share/${code}`),
+  scanCard: async (formData: FormData) => {
+    const res = await fetch(`${API_BASE_URL}/api/scan-card`, {
+      method: 'POST',
+      body: formData,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const message = data?.error || data?.message || `HTTP ${res.status}`;
+      throw new Error(message);
+    }
+    return data as ScanCardResponse;
+  },
 };
