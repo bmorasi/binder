@@ -1,6 +1,17 @@
 function CardDetailsModal({ card, onClose }) {
   if (!card) return null;
 
+  const cardmarketGamePath = {
+    MTG: 'Magic',
+    'Pokémon': 'Pokemon',
+    'Yu-Gi-Oh!': 'Yugioh',
+    Lorcana: 'Lorcana',
+    Riftbound: 'riftbound',
+    'One Piece': 'OnePiece',
+  }[card.game] || 'Pokemon';
+  const cardmarketQuery = [card.name, card.setCode || card.set].filter(Boolean).join(' ').trim();
+  const cardmarketUrl = `https://www.cardmarket.com/en/${cardmarketGamePath}/Products/Search?searchString=${encodeURIComponent(cardmarketQuery)}`;
+
   const details = [
     { label: 'Name', value: card.name },
     { label: 'Set', value: card.set },
@@ -23,7 +34,10 @@ function CardDetailsModal({ card, onClose }) {
       <div className="modal card-details-modal">
         <div className="card-details-head">
           <h2>Card Details</h2>
-          <button className="btn-cancel" onClick={onClose}>Close</button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <a className="market-link" href={cardmarketUrl} target="_blank" rel="noopener noreferrer">↗ Cardmarket</a>
+            <button className="btn-cancel" onClick={onClose}>Close</button>
+          </div>
         </div>
 
         <div className="card-details-content">
