@@ -112,6 +112,9 @@ function App() {
     setSearchSetLanguage,
     searchSetFilter,
     setSearchSetFilter,
+    searchSetsSort,
+    setSearchSetsSort,
+    searchSets,
     selectedSearchSet,
     setSelectedSearchSet,
     selectedSearchSetObj,
@@ -126,14 +129,11 @@ function App() {
     searchSetsAreCurrent,
     searchLoadingCards,
     paginatedSearchSets,
-    paginatedSearchCards,
+    filteredSearchCards,
     safeSearchSetsPage,
     totalSearchSetPages,
     setSearchSetsPage,
     handleSearchSetsPageChange,
-    safeSearchCardsPage,
-    totalSearchCardPages,
-    setSearchCardsPage,
     validCardBinderUrls,
     getCardBinderUrl,
     searchCardsRequestRef,
@@ -373,6 +373,9 @@ function App() {
           setManualLists={setManualLists}
           searchSetFilter={searchSetFilter}
           setSearchSetFilter={setSearchSetFilter}
+          searchSetsSort={searchSetsSort}
+          setSearchSetsSort={setSearchSetsSort}
+          searchSets={searchSets}
           selectedSearchSet={selectedSearchSet}
           setSelectedSearchSet={setSelectedSearchSet}
           selectedSearchSetObj={selectedSearchSetObj}
@@ -387,14 +390,11 @@ function App() {
           searchSetsAreCurrent={searchSetsAreCurrent}
           searchLoadingCards={searchLoadingCards}
           filteredSearchSets={paginatedSearchSets}
-          filteredSearchCards={paginatedSearchCards}
+          filteredSearchCards={filteredSearchCards}
           searchSetsPage={safeSearchSetsPage}
           totalSearchSetPages={totalSearchSetPages}
           setSearchSetsPage={setSearchSetsPage}
           onSearchSetsPageChange={handleSearchSetsPageChange}
-          searchCardsPage={safeSearchCardsPage}
-          totalSearchCardPages={totalSearchCardPages}
-          setSearchCardsPage={setSearchCardsPage}
           validCardBinderUrls={validCardBinderUrls}
           getCardBinderUrl={getCardBinderUrl}
           searchCardsRequestRef={searchCardsRequestRef}
