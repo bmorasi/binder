@@ -1,0 +1,736 @@
+require("dotenv").config();
+const express = require("express");
+const http    = require("http");
+const { Server } = require("socket.io");
+const mongoose   = require("mongoose");
+const cors       = require("cors");
+const { v4: uuidv4 } = require("uuid");
+const path       = require("path");
+
+// ─── App setup ────────────────────────────────────────────────────────────────
+const app    = express();
+const server = http.createServer(app);
+const io     = new Server(server, {
+  cors: { origin: "*", methods: ["GET", "POST", "PUT", "DELETE"] },
+});
+
+app.use(cors());
+app.use(express.json());
+app.use(express.static(path.join(__dirname, "public")));
+
+// ─── MongoDB Schemas ──────────────────────────────────────────────────────────
+const cardSchema = new mongoose.Schema(
+  {
+    name:      { type: String, required: true, trim: true },
+    set:       { type: String, trim: true, default: "" },
+    setCode:   { type: String, default: "" },
+    game:      { type: String, default: "MTG" },
+    quantity:  { type: Number, default: 1, min: 1 },
+    condition: { type: String, enum: ["MI","NM","EX","GO","LP","PL","PO"], default: "MI" },
+    language:  { type: String, default: "EN" },
+    foil:      { type: Boolean, default: false },
+    notes:     { type: String, default: "" },
+    list:      { type: String, required: true },
+    listId:    { type: String, required: true },
+    userId:    { type: String, required: true },
+    imageUrl:  { type: String, default: "" },
+    apiId:     { type: String, default: "" },
+    typeLine:  { type: String, default: "" },
+    rarity:    { type: String, default: "" },
+    description: { type: String, default: "" },
+    // Wishlist-only
+    priority:  { type: String, enum: ["high","medium","low"], default: "medium" },
+    maxPrice:  { type: Number, default: null },
+  },
+  { timestamps: true }
+);
+
+const shareSchema = new mongoose.Schema({
+  code:      { type: String, required: true, unique: true, uppercase: true },
+  list:      { type: String, required: true },
+  listId:    { type: String, default: '' },
+  cards:     [Object],
+  createdAt: { type: Date, default: Date.now, expires: 60 * 60 * 24 * 30 },
+});
+
+const Card  = mongoose.model("Card",  cardSchema);
+const Share = mongoose.model("Share", shareSchema);
+
+// ─── MongoDB Connection ───────────────────────────────────────────────────────
+async function connectDB() {
+  try {
+    const mongoUri = process.env.MONGODB_URI || "mongodb://localhost:27017/tcg-vault";
+    await mongoose.connect(mongoUri);
+    console.log("✓ MongoDB connected");
+    startChangeStream();
+  } catch (err) {
+    console.error("✗ MongoDB connection failed:", err.message);
+    process.exit(1);
+  }
+}
+
+// ─── Change Streams ───────────────────────────────────────────────────────────
+function startChangeStream() {
+  const cs = Card.watch([], { fullDocument: "updateLookup" });
+  cs.on("change", ({ operationType, fullDocument, documentKey }) => {
+    if (operationType === "insert")
+      io.emit("card:created", fullDocument);
+    else if (operationType === "update" || operationType === "replace")
+      io.emit("card:updated", fullDocument);
+    else if (operationType === "delete")
+      io.emit("card:deleted", { _id: documentKey._id.toString() });
+  });
+  cs.on("error", (err) => {
+    console.warn("Change stream error:", err.message);
+    setTimeout(startChangeStream, 5000);
+  });
+  console.log("✓ Change stream active");
+}
+
+// ─── Card Search Proxy ────────────────────────────────────────────────────────
+// All TCG APIs are proxied through our server to avoid CORS issues and to
+// normalise different response shapes into one consistent format:
+//   { apiId, name, set, setCode, game, language, imageUrl, typeLine, rarity }
+//
+// Supported games / APIs:
+//   MTG       → Scryfall          (api.scryfall.com)         — no key needed
+//   Pokémon   → Pokémon TCG API   (api.pokemontcg.io)        — no key needed
+//   Yu-Gi-Oh! → YGOProDeck        (db.ygoprodeck.com)        — no key needed
+//   Lorcana   → lorcana-api.com                              — no key needed
+//   Riftbound → Riftcodex         (api.riftcodex.com)        — no key needed
+//   One Piece → OPTCG API         (optcgapi.com)             — no key needed
+
+app.get("/api/search-card", async (req, res) => {
+  const { q = "", game = "MTG" } = req.query;
+  if (!q.trim()) return res.json([]);
+
+  try {
+    let results = [];
+
+    // ── MTG — Scryfall ────────────────────────────────────────────────────────
+    if (game === "MTG") {
+      const r = await fetch(
+        `https://api.scryfall.com/cards/search?q=${encodeURIComponent(q)}`
+      );
+      if (r.ok) {
+        const data = await r.json();
+        results = (data.data || []).slice(0, 20).map((c) => normalizeCardItem({
+          apiId: c.id,
+          name: c.name,
+          set: c.set_name,
+          setCode: String(c.set || "").toUpperCase(),
+          language: c.lang || "EN",
+          image_uris: c.image_uris,
+          card_faces: c.card_faces,
+          type_line: c.type_line,
+          rarity: c.rarity,
+          oracle_text: c.oracle_text,
+        }, game, c.lang || "EN"));
+      }
+    }
+
+    // ── Pokémon — pokemontcg.io ───────────────────────────────────────────────
+    else if (game === "Pokémon") {
+      const r = await fetch(
+        `https://api.pokemontcg.io/v2/cards?q=name:"${encodeURIComponent(q)}*"`
+      );
+      if (r.ok) {
+        const data = await r.json();
+        results = (data.data || []).map((c) => normalizeCardItem({
+          id: c.id,
+          name: c.name,
+          set: c.set?.name,
+          setCode: c.set?.id,
+          imageUrl: c.images?.large || c.images?.small || "",
+          types: c.types,
+          rarity: c.rarity,
+          flavorText: c.flavorText,
+          attacks: c.attacks,
+        }, game, "EN"));
+      }
+    }
+
+    // ── Yu-Gi-Oh! — YGOProDeck ───────────────────────────────────────────────
+    else if (game === "Yu-Gi-Oh!") {
+      const r = await fetch(
+        `https://db.ygoprodeck.com/api/v7/cardinfo.php?fname=${encodeURIComponent(q)}`
+      );
+      if (r.ok) {
+        const data = await r.json();
+        results = (data.data || []).map((c) => {
+          const printing = normalizeYgoPrinting(c) || {};
+          return normalizeCardItem({
+            id: String(c.id),
+            name: c.name,
+            set: printing.set_name,
+            setCode: printing.set_code,
+            imageUrl: c.card_images?.[0]?.image_url_small || c.card_images?.[0]?.image_url || "",
+            type: c.type,
+            rarity: printing.set_rarity,
+            desc: c.desc,
+          }, game, "EN");
+        });
+      }
+    }
+
+    // ── Lorcana — lorcana-api.com ─────────────────────────────────────────────
+    else if (game === "Lorcana") {
+      const r = await fetch(
+        `https://api.lorcana-api.com/cards/fetch?search=${encodeURIComponent(q)}`
+      );
+      if (r.ok) {
+        const data  = await r.json();
+        const cards = Array.isArray(data) ? data : data.cards || [];
+        results = cards.slice(0, 20).map((c) => normalizeCardItem({
+          id: String(c.Set_Num || c.id || ""),
+          Name: c.Name,
+          Set_Name: c.Set_Name,
+          Set_ID: c.Set_ID,
+          Image: c.Image,
+          Type: c.Type,
+          Rarity: c.Rarity,
+          description: c.Text || c.text || c.Abilities || c.abilities,
+        }, game, "EN"));
+      }
+    }
+
+    // ── Riftbound — api.riftcodex.com ─────────────────────────────────────────
+    else if (game === "Riftbound") {
+      const r = await fetch(`https://api.riftcodex.com/cards?name=${encodeURIComponent(q)}`);
+      if (r.ok) {
+        const data = await r.json();
+        const cards = (data.items || []).slice(0, 20);
+        results = cards.map((c) => normalizeCardItem({
+          id: c.id,
+          name: c.name,
+          set: c.set?.label,
+          setCode: c.set?.set_id,
+          imageUrl: c.media?.image_url,
+          typeLine: c.classification?.type,
+          rarity: c.classification?.rarity,
+          description: c.text || c.rules_text || c.description,
+        }, game, "EN"));
+      }
+    }
+
+    // ── One Piece — optcgapi.com ───────────────────────────────────────────────
+    else if (game === "One Piece") {
+      const r = await fetch(`https://optcgapi.com/api/cards?name=${encodeURIComponent(q)}`);
+      if (r.ok) {
+        const data = await r.json();
+        const cards = Array.isArray(data) ? data : (data.data || []);
+        results = cards.slice(0, 20).map((c) => normalizeCardItem({
+          id: c.id,
+          card_id: c.card_id,
+          name: c.name,
+          set: c.set,
+          setName: c.setName,
+          set_id: c.set_id,
+          setId: c.setId,
+          image_url: c.image_url,
+          imageUrl: c.imageUrl,
+          card_type: c.card_type,
+          type: c.type,
+          rarity: c.rarity,
+          description: c.effect || c.text || c.card_effect,
+        }, game, "EN"));
+      }
+    }
+
+    // ── Games without a public API — return empty, manual entry still works ───
+    else {
+      return res.json([]);
+    }
+
+    res.json(results);
+  } catch (err) {
+    console.error("Card search proxy error:", err.message);
+    res.status(502).json({ error: "Card search failed", detail: err.message });
+  }
+});
+
+const getTcgdexLocale = (value) => {
+  const normalized = String(value || "EN").toUpperCase();
+  if (normalized === "JP") return "ja";
+  if (normalized === "KO") return "ko";
+  if (normalized === "ZH") return "zh-tw";
+  if (normalized === "FR") return "fr";
+  if (normalized === "DE") return "de";
+  if (normalized === "IT") return "it";
+  if (normalized === "ES") return "es";
+  if (normalized === "PT") return "pt";
+  return "en";
+};
+
+const getScryfallLang = (value) => {
+  const normalized = String(value || "EN").toUpperCase();
+  if (normalized === "JP") return "ja";
+  if (normalized === "KO") return "ko";
+  if (normalized === "ZH") return "zhs";
+  if (normalized === "FR") return "fr";
+  if (normalized === "DE") return "de";
+  if (normalized === "IT") return "it";
+  if (normalized === "ES") return "es";
+  if (normalized === "PT") return "pt";
+  return "en";
+};
+
+const firstNonEmpty = (...values) => {
+  for (const value of values) {
+    if (value === undefined || value === null) continue;
+    const text = String(value).trim();
+    if (text) return text;
+  }
+  return "";
+};
+
+const toNumberOrZero = (value) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const normalizeSetItem = (raw, game, language = "EN") => {
+  const id = firstNonEmpty(raw.id, raw.set_id, raw.Set_ID, raw.code, raw.setCode, raw.set_num, raw.set_name, raw.name, raw.Name);
+  const name = firstNonEmpty(raw.name, raw.Name, raw.set_name, raw.setName, raw.label, id);
+  const code = firstNonEmpty(raw.code, raw.set_code, raw.setCode, raw.set_id, raw.Set_ID, raw.id, id);
+  const iconUrl = firstNonEmpty(raw.iconUrl, raw.icon_svg_uri, raw.icon_png, raw.set_image, raw.logo ? `${raw.logo}.webp` : "", raw.image_url, raw.imageUrl);
+  return {
+    id,
+    name,
+    code,
+    iconUrl,
+    releaseDate: firstNonEmpty(raw.releaseDate, raw.released_at, raw.release_date, raw.Release_Date, raw.tcg_date, raw.published_on),
+    totalCards: toNumberOrZero(raw.totalCards ?? raw.card_count ?? raw.num_of_cards ?? raw.Cards ?? raw.cardCount?.total),
+    language: String(language || "EN").toUpperCase(),
+    game,
+  };
+};
+
+const normalizeCardItem = (raw, game, language = "EN", fallback = {}) => {
+  const apiId = firstNonEmpty(raw.apiId, raw.id, raw.card_id, raw.card_set_id, raw.uuid, raw.uid);
+  const name = firstNonEmpty(raw.name, raw.card_name, raw.title, raw.Name);
+  const set = firstNonEmpty(raw.set, raw.set_name, raw.setName, raw.Set_Name, raw.series, fallback.setName);
+  const setCode = firstNonEmpty(raw.setCode, raw.set_code, raw.set_id, raw.setId, raw.Set_ID, fallback.setCode);
+  const number = firstNonEmpty(raw.number, raw.collector_number, raw.collectorNumber, raw.localId, raw.card_number, raw.card_set_id);
+  const imageUrl = firstNonEmpty(raw.imageUrl, raw.image_url, raw.image, raw.Image, raw.card_image, raw.image_uris?.normal, raw.card_faces?.[0]?.image_uris?.normal, raw.card_images?.[0]?.image_url_small, raw.card_images?.[0]?.image_url, raw.images?.large, raw.images?.small, raw.media?.image_url);
+  const typeLine = firstNonEmpty(raw.typeLine, raw.type_line, raw.card_type, raw.type, raw.Type, Array.isArray(raw.types) ? raw.types.join(" / ") : "");
+  const rarity = firstNonEmpty(raw.rarity, raw.set_rarity, raw.Rarity);
+  const requestedLanguage = String(fallback.requestedLanguage || language || "EN").toUpperCase();
+  const imageLanguage = String(fallback.imageLanguage || language || "EN").toUpperCase();
+  const description = firstNonEmpty(
+    raw.description,
+    raw.desc,
+    raw.text,
+    raw.effect,
+    raw.oracle_text,
+    raw.flavorText,
+    raw.flavor_text,
+    raw.card_faces?.[0]?.oracle_text,
+    raw.card_faces?.[0]?.text,
+    raw.rules,
+    raw.rule_text,
+    raw.abilitiesText,
+    Array.isArray(raw.abilities) ? raw.abilities.map((item) => item?.text || item?.name || "").filter(Boolean).join(" ") : "",
+    Array.isArray(raw.attacks) ? raw.attacks.map((item) => item?.text || "").filter(Boolean).join(" ") : ""
+  );
+  return {
+    apiId: apiId || `${game}-${setCode || set}-${name}`,
+    name,
+    set,
+    setCode,
+    game,
+    language: String(language || "EN").toUpperCase(),
+    imageUrl,
+    typeLine,
+    rarity,
+    number,
+    description,
+    imageLanguage,
+    imageFallbackUsed: !!imageUrl && requestedLanguage !== "EN" && imageLanguage !== requestedLanguage,
+    imageFallbackLabel: requestedLanguage !== imageLanguage ? `${requestedLanguage} -> ${imageLanguage}` : "",
+  };
+};
+
+const normalizeYgoPrinting = (card, requestedSetRef = "") => {
+  const ref = String(requestedSetRef || "").trim().toLowerCase();
+  const printings = Array.isArray(card?.card_sets) ? card.card_sets : [];
+  if (!printings.length) return null;
+  const exact = printings.find((item) => {
+    const setName = String(item?.set_name || "").trim().toLowerCase();
+    const setCode = String(item?.set_code || "").trim().toLowerCase();
+    return !!ref && (setName === ref || setCode === ref);
+  });
+  return exact || printings[0];
+};
+
+app.get("/api/sets", async (req, res) => {
+  const { game = "MTG", lang = "EN" } = req.query;
+  const langUpper = String(lang || "EN").toUpperCase();
+  try {
+    let sets = [];
+    if (game === "MTG") {
+      const r = await fetch("https://api.scryfall.com/sets");
+      if (r.ok) {
+        const data = await r.json();
+        sets = (data.data || []).map((set) => normalizeSetItem({
+          id: set.code,
+          name: set.name,
+          code: set.code,
+          icon_svg_uri: set.icon_svg_uri,
+          icon_png: set.icon_png,
+          released_at: set.released_at,
+          card_count: set.card_count,
+        }, game, langUpper));
+      }
+    } else if (game === "Pokémon") {
+      const locale = getTcgdexLocale(langUpper);
+      let r = await fetch(`https://api.tcgdex.net/v2/${locale}/sets/`);
+      if (!r.ok && locale !== "en") {
+        r = await fetch("https://api.tcgdex.net/v2/en/sets/");
+      }
+      if (r.ok) {
+        const data = await r.json();
+        sets = (data || []).map((set) => normalizeSetItem({
+          id: set.id,
+          name: set.name,
+          code: set.id,
+          logo: set.logo,
+          releaseDate: set.releaseDate,
+          cardCount: set.cardCount,
+        }, game, langUpper));
+      }
+    } else if (game === "Yu-Gi-Oh!") {
+      const r = await fetch("https://db.ygoprodeck.com/api/v7/cardsets.php");
+      if (r.ok) {
+        const data = await r.json();
+        sets = (data || []).map((set) => normalizeSetItem({
+          // YGOPRODeck cardinfo uses cardset (set name), not set code.
+          id: set.set_name,
+          name: set.set_name,
+          code: set.set_code,
+          set_image: set.set_image,
+          tcg_date: set.tcg_date,
+          num_of_cards: set.num_of_cards,
+        }, game, langUpper));
+      }
+    } else if (game === "Lorcana") {
+      const r = await fetch("https://api.lorcana-api.com/bulk/sets");
+      if (r.ok) {
+        const data = await r.json();
+        sets = (data || []).map((set) => normalizeSetItem({
+          id: set.set_num,
+          Name: set.Name,
+          Set_ID: set.Set_ID,
+          Release_Date: set.Release_Date,
+          Cards: set.Cards,
+        }, game, langUpper));
+      }
+    } else if (game === "Riftbound") {
+      const r = await fetch("https://api.riftcodex.com/sets");
+      if (r.ok) {
+        const data = await r.json();
+        sets = (data.items || []).map((set) => normalizeSetItem({
+          set_id: set.set_id,
+          name: set.name,
+          published_on: set.published_on,
+          card_count: set.card_count,
+        }, game, langUpper));
+      }
+    } else if (game === "One Piece") {
+      const r = await fetch("https://optcgapi.com/api/allSets");
+      if (r.ok) {
+        const data = await r.json();
+        const setList = Array.isArray(data) ? data : (data.data || []);
+        sets = setList.map((set) => normalizeSetItem({
+          id: set.id,
+          set_id: set.set_id,
+          name: set.name,
+          setName: set.setName,
+          set_name: set.set_name,
+          release_date: set.release_date,
+          releaseDate: set.releaseDate,
+          total_cards: set.total_cards,
+          totalCards: set.totalCards,
+        }, game, langUpper));
+      }
+    }
+    res.json(sets);
+  } catch (err) {
+    console.error("Card set lookup failed:", err.message);
+    res.status(502).json({ error: "Set lookup failed", detail: err.message });
+  }
+});
+
+app.get("/api/set-cards", async (req, res) => {
+  const { game = "MTG", setCode = "", setName = "", lang = "EN" } = req.query;
+  const langUpper = String(lang || "EN").toUpperCase();
+  const setRef = firstNonEmpty(setCode, setName);
+  if (!setRef) return res.status(400).json({ error: "Missing setCode" });
+  try {
+    let cards = [];
+    if (game === "MTG") {
+      const scryfallLang = getScryfallLang(langUpper);
+      const query = scryfallLang === "en"
+        ? `set:${setRef}`
+        : `set:${setRef} lang:${scryfallLang}`;
+      let r = await fetch(
+        `https://api.scryfall.com/cards/search?order=name&q=${encodeURIComponent(query)}&unique=cards`
+      );
+      if (!r.ok && scryfallLang !== "en") {
+        r = await fetch(
+          `https://api.scryfall.com/cards/search?order=name&q=${encodeURIComponent(`set:${setRef}`)}&unique=cards`
+        );
+      }
+      if (r.ok) {
+        const data = await r.json();
+        cards = (data.data || []).map((c) => normalizeCardItem({
+          apiId: c.id,
+          name: c.name,
+          set: c.set_name,
+          setCode: String(c.set || "").toUpperCase(),
+          language: c.lang,
+          image_uris: c.image_uris,
+          card_faces: c.card_faces,
+          type_line: c.type_line,
+          rarity: c.rarity,
+          collector_number: c.collector_number,
+          oracle_text: c.oracle_text,
+        }, game, c.lang || langUpper, {
+          setCode: setRef,
+          setName,
+          requestedLanguage: langUpper,
+          imageLanguage: c.lang || langUpper,
+        }));
+      }
+    } else if (game === "Pokémon") {
+      const locale = getTcgdexLocale(langUpper);
+      let pokemonImageLanguage = locale === "en" ? "EN" : langUpper;
+      let r = await fetch(`https://api.tcgdex.net/v2/${locale}/sets/${encodeURIComponent(setRef)}`);
+      if (!r.ok && locale !== "en") {
+        r = await fetch(`https://api.tcgdex.net/v2/en/sets/${encodeURIComponent(setRef)}`);
+        if (r.ok) pokemonImageLanguage = "EN";
+      }
+      if (r.ok) {
+        const data = await r.json();
+        cards = (data.cards || []).map((c) => normalizeCardItem({
+          id: c.id,
+          name: c.name,
+          set: c.set?.name,
+          setCode: c.set?.id,
+          imageUrl: c.image ? `${c.image}/high.webp` : "",
+          types: c.types,
+          rarity: c.rarity,
+          localId: c.localId,
+          flavorText: c.flavorText,
+          attacks: c.attacks,
+        }, game, pokemonImageLanguage, {
+          setCode: setRef,
+          setName,
+          requestedLanguage: langUpper,
+          imageLanguage: pokemonImageLanguage,
+        }));
+      }
+    } else if (game === "Yu-Gi-Oh!") {
+      let r = await fetch(`https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(setName || setRef)}`);
+      if (!r.ok && setCode && setName && setCode !== setName) {
+        r = await fetch(`https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(setCode)}`);
+      }
+      if (r.ok) {
+        const data = await r.json();
+        cards = (data.data || []).map((c) => {
+          const printing = normalizeYgoPrinting(c, setName || setRef) || {};
+          return normalizeCardItem({
+            id: String(c.id),
+            name: c.name,
+            set: printing.set_name,
+            setCode: printing.set_code,
+            imageUrl: c.card_images?.[0]?.image_url_small || c.card_images?.[0]?.image_url || "",
+            type: c.type,
+            rarity: printing.set_rarity,
+            number: printing.set_code,
+            desc: c.desc,
+          }, game, "EN", {
+            setCode: setRef,
+            setName: setName || setRef,
+            requestedLanguage: langUpper,
+            imageLanguage: "EN",
+          });
+        });
+      }
+    } else if (game === "Riftbound") {
+      const r = await fetch(`https://api.riftcodex.com/cards?set_id=${encodeURIComponent(setRef)}`);
+      if (r.ok) {
+        const data = await r.json();
+        cards = (data.items || []).map((c) => normalizeCardItem({
+          id: c.id,
+          name: c.name,
+          set: c.set?.label,
+          setCode: c.set?.set_id,
+          imageUrl: c.media?.image_url,
+          typeLine: c.classification?.type,
+          rarity: c.classification?.rarity,
+          collector_number: c.collector_number,
+          description: c.text || c.rules_text || c.description,
+        }, game, "EN", {
+          setCode: setRef,
+          setName,
+          requestedLanguage: langUpper,
+          imageLanguage: "EN",
+        }));
+      }
+    } else if (game === "One Piece") {
+      const r = await fetch(`https://www.optcgapi.com/api/sets/filtered/?set_id=${encodeURIComponent(setRef)}`);
+      if (r.ok) {
+        const data = await r.json();
+        const cardList = Array.isArray(data) ? data : (data.data || []);
+        cards = cardList.map((c) => normalizeCardItem({
+          id: c.id,
+          card_id: c.card_id,
+          card_set_id: c.card_set_id,
+          name: c.name,
+          card_name: c.card_name,
+          set: c.set,
+          setName: c.setName,
+          set_name: c.set_name,
+          set_id: c.set_id,
+          setId: c.setId,
+          image_url: c.image_url,
+          imageUrl: c.imageUrl,
+          card_image: c.card_image,
+          card_type: c.card_type,
+          type: c.type,
+          rarity: c.rarity,
+          number: c.card_set_id ? parseInt(String(c.card_set_id).split("-")[1], 10) || "" : "",
+          description: c.effect || c.text || c.card_effect,
+        }, game, "EN", {
+          setCode: setRef,
+          setName,
+          requestedLanguage: langUpper,
+          imageLanguage: "EN",
+        }));
+      }
+    }
+    res.json(cards);
+  } catch (err) {
+    console.error("Card set cards failed:", err.message);
+    res.status(502).json({ error: "Failed to load set cards", detail: err.message });
+  }
+});
+
+// ─── REST API: Cards ──────────────────────────────────────────────────────────
+app.get("/api/cards", async (req, res) => {
+  try {
+    const filter = { userId: req.query.userId };
+    if (req.query.listId) filter.listId = req.query.listId;
+    else if (req.query.list) filter.list = req.query.list;
+    res.json(await Card.find(filter).sort({ createdAt: -1 }));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/cards", async (req, res) => {
+  try {
+    if (!req.body.userId) return res.status(400).json({ error: "Missing userId" });
+    res.status(201).json(await Card.create(req.body));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.put("/api/cards/:id", async (req, res) => {
+  try {
+    if (!req.body.userId) return res.status(400).json({ error: "Missing userId" });
+    const card = await Card.findOneAndUpdate({ _id: req.params.id, userId: req.body.userId }, req.body, {
+      new: true, runValidators: true,
+    });
+    if (!card) return res.status(404).json({ error: "Card not found" });
+    res.json(card);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete("/api/cards/:id", async (req, res) => {
+  try {
+    const card = await Card.findOneAndDelete({ _id: req.params.id, userId: req.query.userId });
+    if (!card) return res.status(404).json({ error: "Card not found" });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── REST API: Share ──────────────────────────────────────────────────────────
+app.post("/api/share", async (req, res) => {
+  try {
+    const userId = String(req.body.userId || "");
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const list = String(req.body.list || "wishlist");
+    const listId = String(req.body.listId || "");
+    const filter = { userId, list };
+    if (listId) filter.listId = listId;
+    const cards = await Card.find(filter).lean();
+    if (!cards.length) return res.status(400).json({ error: `${list} is empty` });
+    const code  = uuidv4().replace(/-/g, "").slice(0, 6).toUpperCase();
+    const share = await Share.create({ code, list, listId, cards });
+    res.status(201).json({ code: share.code, count: cards.length, list: share.list, listId: share.listId });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/share/:code", async (req, res) => {
+  try {
+    const share = await Share.findOne({ code: req.params.code.toUpperCase() });
+    if (!share) return res.status(404).json({ error: "Share code not found" });
+    res.json(share);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── Stats ────────────────────────────────────────────────────────────────────
+app.get("/api/stats", async (req, res) => {
+  try {
+    const userId = req.query.userId;
+    const filter = { userId };
+    const [totalCards, totalCopiesResult, foilCount, collectionCount, wishlistCount, listCountsAgg] = await Promise.all([
+      Card.countDocuments(filter),
+      Card.aggregate([{ $match: filter }, { $group: { _id: null, total: { $sum: "$quantity" } } }]),
+      Card.countDocuments({ ...filter, foil: true }),
+      Card.countDocuments({ ...filter, list: "collection" }),
+      Card.countDocuments({ ...filter, list: "wishlist" }),
+      Card.aggregate([{ $match: filter }, { $group: { _id: "$list", count: { $sum: 1 } } }]),
+    ]);
+    const listCounts = (listCountsAgg || []).reduce((acc, item) => {
+      if (item._id) acc[item._id] = item.count;
+      return acc;
+    }, {});
+    res.json({
+      totalCards,
+      totalCopies: totalCopiesResult[0]?.total || 0,
+      foilCount,
+      collectionCount,
+      wishlistCount,
+      listCounts,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── Fallback → frontend ──────────────────────────────────────────────────────
+app.get("*", (_, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
+
+// ─── Socket.io ────────────────────────────────────────────────────────────────
+io.on("connection", (socket) => {
+  console.log(`  → client connected  [${socket.id}]`);
+  socket.on("disconnect", () => console.log(`  ← client disconnected [${socket.id}]`));
+});
+
+// ─── Start ────────────────────────────────────────────────────────────────────
+const PORT = 3000;
+connectDB().then(() =>
+  server.listen(PORT, () => console.log(`\n🃏  TCG Vault  →  http://localhost:${PORT}\n`))
+);

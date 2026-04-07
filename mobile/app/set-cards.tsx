@@ -1,0 +1,304 @@
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+
+import { BinderApi, BinderCard } from '@/lib/api';
+import { getAllLists, MobileList } from '@/lib/lists';
+import { enqueueAction, getCachedCards, getCachedSetCards, setCachedCards, setCachedSetCards } from '@/lib/offline';
+import { subscribeToBinderRealtime } from '@/lib/realtime';
+import { getSessionState } from '@/lib/session';
+import { cardsMatch, replayPendingActions } from '@/lib/sync';
+
+const CARDS_PER_PAGE = 30;
+const SORT_OPTIONS = ['number', 'name', 'rarity'] as const;
+type SortOption = typeof SORT_OPTIONS[number];
+
+export default function SetCardsScreen() {
+  const router = useRouter();
+  const params = useLocalSearchParams<{ game?: string; lang?: string; setCode?: string; setName?: string }>();
+  const game = String(params.game || 'MTG');
+  const lang = String(params.lang || 'EN');
+  const setCode = String(params.setCode || '');
+  const setName = String(params.setName || '');
+  const setRef = setCode || setName;
+
+  const [userId, setUserId] = useState('');
+  const [targetList, setTargetList] = useState('collection');
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [error, setError] = useState('');
+  const [filter, setFilter] = useState('');
+  const [sortBy, setSortBy] = useState<SortOption>('number');
+  const [page, setPage] = useState(1);
+  const [cards, setCards] = useState<BinderCard[]>([]);
+  const [ownedCards, setOwnedCards] = useState<BinderCard[]>([]);
+  const [lists, setLists] = useState<MobileList[]>([]);
+
+  async function loadCards() {
+    if (!setRef) return;
+    try {
+      setLoading(true);
+      setError('');
+
+      const session = await getSessionState();
+      setUserId(session.userId);
+
+      const [remoteSetCards, remoteOwnedCards] = await Promise.all([
+        BinderApi.getSetCards(game, setCode, lang, setName),
+        BinderApi.getCards(session.userId),
+      ]);
+
+      const nextSetCards = Array.isArray(remoteSetCards) ? remoteSetCards : [];
+      const nextOwnedCards = Array.isArray(remoteOwnedCards) ? remoteOwnedCards : [];
+
+      setCards(nextSetCards);
+      setOwnedCards(nextOwnedCards);
+      setLists(await getAllLists(nextOwnedCards));
+      await Promise.all([
+        setCachedSetCards(game, setRef, lang, nextSetCards),
+        setCachedCards(session.userId, nextOwnedCards),
+      ]);
+    } catch (err) {
+      const [cachedSetCards, cachedOwnedCards] = await Promise.all([
+        getCachedSetCards(game, setRef, lang),
+        getCachedCards(userId),
+      ]);
+      setCards(cachedSetCards || []);
+      setOwnedCards(cachedOwnedCards || []);
+      setLists(await getAllLists(cachedOwnedCards || []));
+      setError(err instanceof Error ? `${err.message} (showing cached data)` : 'Offline mode: showing cached data');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadCards();
+  }, [game, lang, setCode, setName]);
+
+  useEffect(() => {
+    if (!userId) return;
+    const unsubscribe = subscribeToBinderRealtime(userId, {
+      onConnectedChange: setLiveConnected,
+      onCardCreated: () => loadCards(),
+      onCardUpdated: () => loadCards(),
+      onCardDeleted: () => loadCards(),
+    });
+    return unsubscribe;
+  }, [userId, game, lang, setCode, setName]);
+
+  async function syncNow() {
+    try {
+      setSyncing(true);
+      await replayPendingActions();
+      await loadCards();
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  const filteredOwned = useMemo(() => ownedCards.filter(card => card.listId === targetList), [ownedCards, targetList]);
+  const targetListMeta = useMemo(() => lists.find((item) => item.id === targetList) || { id: 'collection', name: 'collection', isWishlist: false }, [lists, targetList]);
+
+  const filteredCards = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    const next = cards.filter(card => {
+      if (!q) return true;
+      return String(card.name || '').toLowerCase().includes(q)
+        || String(card.set || '').toLowerCase().includes(q)
+        || String(card.number || '').toLowerCase().includes(q);
+    });
+
+    return next.sort((a, b) => {
+      if (sortBy === 'rarity') return String(a.rarity || '').localeCompare(String(b.rarity || ''));
+      if (sortBy === 'name') return String(a.name || '').localeCompare(String(b.name || ''));
+      const aNum = parseInt(String(a.number || '').replace(/[^0-9]/g, ''), 10);
+      const bNum = parseInt(String(b.number || '').replace(/[^0-9]/g, ''), 10);
+      if (!Number.isNaN(aNum) && !Number.isNaN(bNum) && aNum !== bNum) return aNum - bNum;
+      return String(a.number || '').localeCompare(String(b.number || ''));
+    });
+  }, [cards, filter, sortBy]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filter, sortBy, game, lang, setCode, setName]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredCards.length / CARDS_PER_PAGE));
+  const safePage = Math.min(page, totalPages);
+  const paginatedCards = filteredCards.slice((safePage - 1) * CARDS_PER_PAGE, safePage * CARDS_PER_PAGE);
+
+  function existingOwned(card: BinderCard) {
+    return filteredOwned.find(item => cardsMatch(item, card));
+  }
+
+  async function addCard(card: BinderCard) {
+    if (!userId) return;
+    const payload = {
+      ...card,
+      userId,
+      listId: targetList,
+      list: targetListMeta.name,
+      quantity: 1,
+      condition: 'NM',
+      language: card.language || lang,
+      foil: false,
+      notes: '',
+      priority: targetListMeta.isWishlist ? 'medium' as const : undefined,
+      maxPrice: null,
+    };
+
+    try {
+      const saved = await BinderApi.addCard(payload);
+      const nextOwned = [saved, ...ownedCards];
+      setOwnedCards(nextOwned);
+      setLists(await getAllLists(nextOwned));
+    } catch {
+      await enqueueAction({ type: 'add-card', payload: { userId, card: payload } });
+      const nextOwned = [{ ...payload, _id: `pending-${Date.now()}` }, ...ownedCards];
+      setOwnedCards(nextOwned);
+      setLists(await getAllLists(nextOwned));
+    }
+  }
+
+  async function removeCard(card: BinderCard) {
+    if (!userId) return;
+    const found = existingOwned(card);
+    if (!found?._id) return;
+
+    try {
+      await BinderApi.deleteCard(found._id, userId);
+    } catch {
+      await enqueueAction({ type: 'delete-card', payload: { userId, cardId: found._id } });
+    }
+    const nextOwned = ownedCards.filter(item => item._id !== found._id);
+    setOwnedCards(nextOwned);
+    setLists(await getAllLists(nextOwned));
+  }
+
+  return (
+    <View style={styles.screen}>
+      <View style={styles.topRow}>
+        <Text style={styles.title}>{setName || setCode || 'Set Cards'}</Text>
+        <Pressable style={styles.syncBtn} onPress={syncNow}><Text style={styles.syncBtnText}>{syncing ? 'Syncing...' : 'Sync'}</Text></Pressable>
+      </View>
+      <Text style={styles.subtitle}>{[game, lang, liveConnected ? 'Live' : 'Offline sync'].join(' • ')}</Text>
+
+      <TextInput
+        style={styles.input}
+        value={filter}
+        onChangeText={setFilter}
+        placeholder="Filter cards..."
+        placeholderTextColor="#7f8797"
+      />
+
+      <View style={styles.listToggle}>
+        {lists.map((list) => (
+          <Pressable key={list.id} style={[styles.toggleChip, targetList === list.id && styles.toggleChipActive]} onPress={() => setTargetList(list.id)}>
+            <Text style={styles.toggleText}>{list.name}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      <View style={styles.listToggle}>
+        {SORT_OPTIONS.map((option) => (
+          <Pressable key={option} style={[styles.toggleChip, sortBy === option && styles.toggleChipActive]} onPress={() => setSortBy(option)}>
+            <Text style={styles.toggleText}>{option}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      {loading ? <ActivityIndicator style={{ marginTop: 12 }} /> : null}
+      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+
+      <FlatList
+        data={paginatedCards}
+        keyExtractor={(item, idx) => item.apiId || `${item.name}-${idx}`}
+        contentContainerStyle={{ paddingBottom: 20 }}
+        renderItem={({ item }) => {
+          const inList = !!existingOwned(item);
+          const ownedCard = inList ? existingOwned(item) : null;
+          return (
+            <View style={styles.cardRow}>
+              {item.imageUrl ? <Image source={{ uri: item.imageUrl }} style={styles.thumb} /> : <View style={styles.thumbPlaceholder}><Text style={styles.thumbPlaceholderText}>♠</Text></View>}
+              <Pressable
+                style={{ flex: 1 }}
+                onPress={() => router.push({ pathname: '/card-details', params: {
+                  name: item.name || '', game: item.game || game, set: item.set || '', setCode: item.setCode || '', number: item.number || '', rarity: item.rarity || '', typeLine: item.typeLine || '', language: item.language || lang, description: item.description || '', imageUrl: item.imageUrl || '', cardId: ownedCard?._id || '', quantity: ownedCard?.quantity?.toString() || '', condition: ownedCard?.condition || '', foil: ownedCard?.foil ? '1' : '0', notes: ownedCard?.notes || '', priority: ownedCard?.priority || '', listId: ownedCard?.listId || ''
+                } })}
+              >
+                <Text style={styles.cardName}>{item.name}</Text>
+                <Text style={styles.cardMeta}>{[item.set, item.setCode].filter(Boolean).join(' • ')}</Text>
+                <View style={styles.badgeRow}>
+                  {item.language && item.language !== 'EN' && (
+                    <View style={styles.badge}>
+                      <Text style={styles.badgeText}>{item.language}</Text>
+                    </View>
+                  )}
+                  {!item.imageUrl && (
+                    <View style={styles.badge}>
+                      <Text style={styles.badgeText}>No Img</Text>
+                    </View>
+                  )}
+                  {ownedCard?.foil && (
+                    <View style={styles.badge}>
+                      <Text style={styles.badgeText}>✦ Foil</Text>
+                    </View>
+                  )}
+                  {item.rarity && (
+                    <View style={styles.badge}>
+                      <Text style={styles.badgeText}>{item.rarity}</Text>
+                    </View>
+                  )}
+                </View>
+              </Pressable>
+              <Pressable style={[styles.actionBtn, inList ? styles.removeBtn : styles.addBtn]} onPress={() => inList ? removeCard(item) : addCard(item)}>
+                <Text style={styles.actionText}>{inList ? 'Remove' : 'Add'}</Text>
+              </Pressable>
+            </View>
+          );
+        }}
+        ListEmptyComponent={!loading ? <Text style={styles.emptyText}>No cards found for this set.</Text> : null}
+        ListFooterComponent={filteredCards.length > CARDS_PER_PAGE ? (
+          <View style={styles.paginationRow}>
+            <Pressable style={[styles.syncBtn, safePage <= 1 && styles.disabledBtn]} disabled={safePage <= 1} onPress={() => setPage(Math.max(1, safePage - 1))}><Text style={styles.syncBtnText}>Prev</Text></Pressable>
+            <Text style={styles.pageText}>Page {safePage} / {totalPages}</Text>
+            <Pressable style={[styles.syncBtn, safePage >= totalPages && styles.disabledBtn]} disabled={safePage >= totalPages} onPress={() => setPage(Math.min(totalPages, safePage + 1))}><Text style={styles.syncBtnText}>Next</Text></Pressable>
+          </View>
+        ) : null}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: '#12141a', padding: 16, paddingTop: 20 },
+  topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  title: { color: '#efe6d1', fontSize: 22, fontWeight: '700', flex: 1, paddingRight: 10 },
+  subtitle: { color: '#9ca3b4', marginTop: 3, marginBottom: 10 },
+  input: { marginBottom: 10, borderWidth: 1, borderColor: '#2a3146', borderRadius: 10, backgroundColor: '#1b2030', color: '#efe6d1', paddingHorizontal: 12, paddingVertical: 10 },
+  syncBtn: { borderRadius: 999, borderWidth: 1, borderColor: '#49627a', paddingHorizontal: 12, paddingVertical: 7 },
+  syncBtnText: { color: '#c6dbf2', fontSize: 12, fontWeight: '700' },
+  listToggle: { flexDirection: 'row', gap: 8, marginBottom: 10, flexWrap: 'wrap' },
+  toggleChip: { borderRadius: 999, borderWidth: 1, borderColor: '#2a3146', backgroundColor: '#1b2030', paddingHorizontal: 12, paddingVertical: 7 },
+  toggleChipActive: { borderColor: '#8db26c', backgroundColor: '#2c3d23' },
+  toggleText: { color: '#d8dfec', fontSize: 12, fontWeight: '600' },
+  cardRow: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#1b2030', borderWidth: 1, borderColor: '#2a3146', borderRadius: 12, padding: 10, marginBottom: 8 },
+  thumb: { width: 52, height: 72, borderRadius: 6, backgroundColor: '#111' },
+  thumbPlaceholder: { width: 52, height: 72, borderRadius: 6, backgroundColor: '#252d40', alignItems: 'center', justifyContent: 'center' },
+  thumbPlaceholderText: { color: '#9ca3b4', fontSize: 16 },
+  cardName: { color: '#fff2d9', fontSize: 14, fontWeight: '600' },
+  cardMeta: { color: '#9ca3b4', marginTop: 4, fontSize: 12 },
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 6 },
+  badge: { backgroundColor: '#2a3146', borderRadius: 4, paddingHorizontal: 6, paddingVertical: 3 },
+  badgeText: { color: '#d8dfec', fontSize: 10, fontWeight: '600' },
+  actionBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 },
+  addBtn: { backgroundColor: '#3f8e64' },
+  removeBtn: { backgroundColor: '#a95050' },
+  actionText: { color: 'white', fontWeight: '700', fontSize: 12 },
+  paginationRow: { marginTop: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
+  pageText: { color: '#d8dfec', fontSize: 12, fontWeight: '600' },
+  disabledBtn: { opacity: 0.45 },
+  errorText: { color: '#ff8f8f', marginBottom: 8 },
+  emptyText: { color: '#9ca3b4', marginTop: 12 },
+});
