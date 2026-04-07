@@ -9,7 +9,6 @@ import { subscribeToBinderRealtime } from '@/lib/realtime';
 import { getSessionState } from '@/lib/session';
 import { cardsMatch, replayPendingActions } from '@/lib/sync';
 
-const CARDS_PER_PAGE = 30;
 const SORT_OPTIONS = ['number', 'name', 'rarity'] as const;
 type SortOption = typeof SORT_OPTIONS[number];
 
@@ -35,9 +34,9 @@ export default function SetCardsScreen() {
   const [liveConnected, setLiveConnected] = useState(false);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
+  const [filterSuggestOpen, setFilterSuggestOpen] = useState(false);
   const [sortBy, setSortBy] = useState<SortOption>('number');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
-  const [page, setPage] = useState(1);
   const [cards, setCards] = useState<BinderCard[]>([]);
   const [ownedCards, setOwnedCards] = useState<BinderCard[]>([]);
   const [lists, setLists] = useState<MobileList[]>([]);
@@ -171,13 +170,23 @@ export default function SetCardsScreen() {
     });
   }, [cards, filter, sortBy, sortDir]);
 
-  useEffect(() => {
-    setPage(1);
-  }, [filter, sortBy, sortDir, game, lang, setCode, setName]);
+  const filterSuggestions = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    if (q.length < 1) return [];
 
-  const totalPages = Math.max(1, Math.ceil(filteredCards.length / CARDS_PER_PAGE));
-  const safePage = Math.min(page, totalPages);
-  const paginatedCards = filteredCards.slice((safePage - 1) * CARDS_PER_PAGE, safePage * CARDS_PER_PAGE);
+    const seen = new Set<string>();
+    const suggestions: BinderCard[] = [];
+    for (const card of cards) {
+      const name = String(card?.name || '').trim();
+      if (!name || !name.toLowerCase().includes(q)) continue;
+      const key = `${name.toLowerCase()}|${String(card?.number || '')}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      suggestions.push(card);
+      if (suggestions.length >= 8) break;
+    }
+    return suggestions;
+  }, [cards, filter]);
 
   function existingOwned(card: BinderCard) {
     return filteredOwned.find(item => cardsMatch(item, card));
@@ -273,15 +282,46 @@ export default function SetCardsScreen() {
         style={styles.input}
         value={filter}
         onChangeText={setFilter}
+        onFocus={() => setFilterSuggestOpen(true)}
+        onBlur={() => setTimeout(() => setFilterSuggestOpen(false), 120)}
         placeholder="Filter cards..."
         placeholderTextColor="#7f8797"
       />
+
+      {filterSuggestOpen && filterSuggestions.length ? (
+        <View style={styles.suggestList}>
+          {filterSuggestions.map((item, idx) => (
+            <Pressable
+              key={item.apiId || `${item.name}-${item.number}-${idx}`}
+              style={styles.suggestItem}
+              onPress={() => {
+                setFilter(String(item.name || ''));
+                setFilterSuggestOpen(false);
+              }}
+            >
+              <View style={styles.suggestThumbWrap}>
+                {item.imageUrl ? (
+                  <Image source={{ uri: item.imageUrl }} style={styles.suggestThumb} resizeMode="cover" />
+                ) : (
+                  <View style={styles.suggestThumbFallback}>
+                    <Text style={styles.suggestThumbFallbackText}>CARD</Text>
+                  </View>
+                )}
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.suggestName} numberOfLines={1}>{item.name || 'Unknown card'}</Text>
+                <Text style={styles.suggestMeta} numberOfLines={1}>{[item.number, item.rarity].filter(Boolean).join(' • ')}</Text>
+              </View>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
 
       {loading ? <ActivityIndicator style={{ marginTop: 12 }} /> : null}
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
       <FlatList
-        data={paginatedCards}
+        data={filteredCards}
         keyExtractor={(item, idx) => item.apiId || `${item.name}-${idx}`}
         contentContainerStyle={{ paddingBottom: 20 }}
         renderItem={({ item }) => {
@@ -328,13 +368,6 @@ export default function SetCardsScreen() {
           );
         }}
         ListEmptyComponent={!loading ? <Text style={styles.emptyText}>No cards found for this set.</Text> : null}
-        ListFooterComponent={filteredCards.length > CARDS_PER_PAGE ? (
-          <View style={styles.paginationRow}>
-            <Pressable style={[styles.syncBtn, safePage <= 1 && styles.disabledBtn]} disabled={safePage <= 1} onPress={() => setPage(Math.max(1, safePage - 1))}><Text style={styles.syncBtnText}>Prev</Text></Pressable>
-            <Text style={styles.pageText}>Page {safePage} / {totalPages}</Text>
-            <Pressable style={[styles.syncBtn, safePage >= totalPages && styles.disabledBtn]} disabled={safePage >= totalPages} onPress={() => setPage(Math.min(totalPages, safePage + 1))}><Text style={styles.syncBtnText}>Next</Text></Pressable>
-          </View>
-        ) : null}
       />
 
       <Modal visible={listPickerOpen} transparent animationType="fade" onRequestClose={() => setListPickerOpen(false)}>
@@ -395,6 +428,14 @@ const styles = StyleSheet.create({
   dropdownText: { color: '#efe6d1', fontSize: 13, fontWeight: '600' },
   dropdownChevron: { color: '#9ca3b4', fontSize: 13 },
   input: { marginBottom: 10, borderWidth: 1, borderColor: '#2a3146', borderRadius: 10, backgroundColor: '#1b2030', color: '#efe6d1', paddingHorizontal: 12, paddingVertical: 10 },
+  suggestList: { marginTop: -4, marginBottom: 10, borderWidth: 1, borderColor: '#2a3146', borderRadius: 10, overflow: 'hidden', backgroundColor: '#1b2030' },
+  suggestItem: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#2a3146' },
+  suggestThumbWrap: { width: 30, height: 42, borderRadius: 6, overflow: 'hidden', borderWidth: 1, borderColor: '#2a3146', backgroundColor: '#252d40' },
+  suggestThumb: { width: '100%', height: '100%' },
+  suggestThumbFallback: { width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' },
+  suggestThumbFallbackText: { color: '#9ca3b4', fontSize: 7, fontWeight: '800' },
+  suggestName: { color: '#fff2d9', fontSize: 12, fontWeight: '700' },
+  suggestMeta: { color: '#9ca3b4', marginTop: 1, fontSize: 10 },
   syncBtn: { borderRadius: 999, borderWidth: 1, borderColor: '#49627a', paddingHorizontal: 12, paddingVertical: 7 },
   syncBtnText: { color: '#c6dbf2', fontSize: 12, fontWeight: '700' },
   cardRow: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#1b2030', borderWidth: 1, borderColor: '#2a3146', borderRadius: 12, padding: 10, marginBottom: 8 },
@@ -410,9 +451,6 @@ const styles = StyleSheet.create({
   addBtn: { backgroundColor: '#3f8e64' },
   removeBtn: { backgroundColor: '#a95050' },
   actionText: { color: 'white', fontWeight: '700', fontSize: 12 },
-  paginationRow: { marginTop: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
-  pageText: { color: '#d8dfec', fontSize: 12, fontWeight: '600' },
-  disabledBtn: { opacity: 0.45 },
   errorText: { color: '#ff8f8f', marginBottom: 8 },
   emptyText: { color: '#9ca3b4', marginTop: 12 },
   menuOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 20 },
