@@ -119,6 +119,8 @@ function App() {
     setSearchSetQuery,
     cardsSort,
     setCardsSort,
+    cardsSortDir,
+    setCardsSortDir,
     searchSwitchingGame,
     searchLoadingSets,
     searchSetsAreCurrent,
@@ -378,6 +380,8 @@ function App() {
           setSearchSetQuery={setSearchSetQuery}
           cardsSort={cardsSort}
           setCardsSort={setCardsSort}
+          cardsSortDir={cardsSortDir}
+          setCardsSortDir={setCardsSortDir}
           searchSwitchingGame={searchSwitchingGame}
           searchLoadingSets={searchLoadingSets}
           searchSetsAreCurrent={searchSetsAreCurrent}

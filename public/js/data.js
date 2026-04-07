@@ -20,6 +20,10 @@ function getClientId() {
 
 const CLIENT_ID = getClientId();
 
+const NICKNAME_KEY = 'tcg-vault-nickname';
+function getNickname() { return localStorage.getItem(NICKNAME_KEY) || ''; }
+function saveNickname(name) { localStorage.setItem(NICKNAME_KEY, String(name || '').trim()); }
+
 function appendQuery(url, params = {}) {
   const q = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
@@ -44,8 +48,11 @@ const API = {
   updateCard:   (id,data) => requestJson(`/api/cards/${id}`, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ ...data, userId: CLIENT_ID }) }),
   deleteCard:   (id) => requestJson(appendQuery(`/api/cards/${id}`, { userId: CLIENT_ID }), { method:'DELETE' }),
   getStats:     () => requestJson(appendQuery('/api/stats', { userId: CLIENT_ID })),
-  createShare:  (list, listId) => requestJson('/api/share', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ list, listId, userId: CLIENT_ID }) }),
+  createShare:  (list, listId, type='snapshot') => requestJson('/api/share', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ list, listId, type, userId: CLIENT_ID }) }),
   getShare:     (code) => requestJson(`/api/share/${code}`),
+  getLiveShareCards:      (code) => requestJson(`/api/share/${code}/cards`),
+  addCardToLiveShare:     (code, card) => requestJson(`/api/share/${code}/cards`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(card) }),
+  deleteCardFromLiveShare:(code, cardId) => requestJson(`/api/share/${code}/cards/${cardId}`, { method:'DELETE' }),
   searchCards:  (q,game) => requestJson(`/api/search-card?q=${encodeURIComponent(q)}&game=${encodeURIComponent(game)}`),
   scanCard: async (file, game='MTG', lang='EN') => {
     const form = new FormData();

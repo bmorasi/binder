@@ -28,7 +28,6 @@ function ListsTab({
       <div className="stats-bar">
         <div className="stat-card"><div className="stat-num">{stats.totalCards}</div><div className="stat-label">Total cards</div></div>
         <div className="stat-card"><div className="stat-num">{stats.totalCopies}</div><div className="stat-label">Total copies</div></div>
-        <div className="stat-card"><div className="stat-num">{stats.foilCount}</div><div className="stat-label">Foils owned</div></div>
         <div className="stat-card"><div className="stat-num">{wishlistCount}</div><div className="stat-label">Wishlist items</div></div>
       </div>
 

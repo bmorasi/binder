@@ -16,6 +16,8 @@ function SearchTab({
   setSearchSetQuery,
   cardsSort,
   setCardsSort,
+  cardsSortDir,
+  setCardsSortDir,
   searchSwitchingGame,
   searchLoadingSets,
   searchSetsAreCurrent,
@@ -48,6 +50,7 @@ function SearchTab({
   const [scanInfo, setScanInfo] = useState(null);
   const [scanResults, setScanResults] = useState([]);
   const [scanOcrText, setScanOcrText] = useState('');
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   async function runScan() {
     if (!scanFile) return;
@@ -104,37 +107,33 @@ function SearchTab({
     setSearchSetsPage(Math.max(1, Number(nextPage) || 1));
   }
 
+  function handleTargetListChange(value) {
+    if (value === '__CREATE__') {
+      const name = prompt('Enter new list name:');
+      if (name && name.trim()) {
+        const id = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `l_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
+        setManualLists(p => [...p, { id, name: name.trim(), isWishlist: false }]);
+        setTargetList(id);
+      }
+      return;
+    }
+    setTargetList(value);
+  }
+
   return (
     <>
       <div className="toolbar">
-        <select className="game-search-select" value={searchGame} onChange={e => {
-          resetSearchViewForSourceChange();
-          setSearchGame(e.target.value);
-        }}>
-          {TCG_GAMES.map(g => <option key={g}>{g}</option>)}
-        </select>
-        <select className="lang-select" value={searchSetLanguage} onChange={e => {
-          resetSearchViewForSourceChange();
-          setSearchSetLanguage(e.target.value);
-        }}>
-          {SET_LANGUAGES.map(lang => <option key={lang} value={lang}>{lang}</option>)}
-        </select>
-        <select className="list-select" value={targetList} onChange={e => {
-          if (e.target.value === '__CREATE__') {
-            const name = prompt('Enter new list name:');
-            if (name && name.trim()) {
-              const id = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `l_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
-              setManualLists(p => [...p, { id, name: name.trim(), isWishlist: false }]);
-              setTargetList(id);
-            }
-          } else {
-            setTargetList(e.target.value);
-          }
-        }}>
+        <select className="list-select" value={targetList} onChange={e => handleTargetListChange(e.target.value)}>
           <option value="">Select a list…</option>
           {lists.map(list => <option key={list.id} value={list.id}>{list.name}</option>)}
           <option value="__CREATE__">+ Create new list</option>
         </select>
+        <button className="add-btn" type="button" onClick={() => setFiltersOpen(true)}>Filters</button>
+        <div className="search-filter-summary">
+          <span>{searchGame}</span>
+          <span>{searchSetLanguage}</span>
+          <span>{searchSetFilter.trim() ? `"${searchSetFilter.trim()}"` : 'All sets'}</span>
+        </div>
       </div>
 
       <div className="folder-block" style={{ marginBottom: 12 }}>
@@ -184,9 +183,6 @@ function SearchTab({
 
       {!selectedSearchSet ? (
         <>
-          <div className="toolbar">
-            <input className="search-input" value={searchSetFilter} onChange={e => setSearchSetFilter(e.target.value)} placeholder="Filter sets…" />
-          </div>
           <div style={{ marginTop: 16 }}>
             {searchSwitchingGame || searchLoadingSets || !searchSetsAreCurrent ? <div className="loading-ring" /> : (
               filteredSearchSets.length === 0 ? (
@@ -224,20 +220,17 @@ function SearchTab({
           <div className="toolbar" style={{ alignItems:'center' }}>
             <button className="add-btn" type="button" onClick={onBackToSets}>← Back to sets</button>
             <div className="search-view-title">{selectedSearchSetObj?.name || 'Selected Set'} {selectedSearchSetObj?.code ? `(${selectedSearchSetObj.code})` : ''}</div>
-            <input className="search-input" value={searchSetQuery} onChange={e => setSearchSetQuery(e.target.value)} placeholder="Filter cards in set…" />
-            <select className="sort-select" value={cardsSort} onChange={e => setCardsSort(e.target.value)}>
-              <option value="number">Sort by Number</option>
-              <option value="name">Sort by Name</option>
-              <option value="rarity">Sort by Rarity</option>
-            </select>
-            {(() => {
-              const buyUrl = selectedSearchSetObj ? getCardBinderUrl(searchGame, selectedSearchSetObj.code || selectedSearchSetObj.id, selectedSearchSetObj.name) : null;
-              return buyUrl && validCardBinderUrls.has(buyUrl) ? (
-                <a className="add-btn" href={buyUrl} target="_blank" rel="noreferrer noopener">
-                  Find this set on Card-Binder.com
-                </a>
-              ) : null;
-            })()}
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              <button className="btn-cancel" type="button" onClick={() => setFiltersOpen(true)}>Filters</button>
+              {(() => {
+                const buyUrl = selectedSearchSetObj ? getCardBinderUrl(searchGame, selectedSearchSetObj.code || selectedSearchSetObj.id, selectedSearchSetObj.name) : null;
+                return buyUrl && validCardBinderUrls.has(buyUrl) ? (
+                  <a className="add-btn" href={buyUrl} target="_blank" rel="noreferrer noopener">
+                    Find this set on Card-Binder.com
+                  </a>
+                ) : null;
+              })()}
+            </div>
           </div>
           <div style={{ marginTop: 16 }}>
             {searchSwitchingGame ? (
@@ -271,6 +264,69 @@ function SearchTab({
           </div>
         </>
       )}
+
+      {filtersOpen ? (
+        <div className="overlay" onClick={() => setFiltersOpen(false)}>
+          <div className="modal" onClick={e => e.stopPropagation()}>
+            <h2>Search Filters</h2>
+
+            <div className="field">
+              <label>Game</label>
+              <select value={searchGame} onChange={e => {
+                resetSearchViewForSourceChange();
+                setSearchGame(e.target.value);
+              }}>
+                {TCG_GAMES.map(g => <option key={g}>{g}</option>)}
+              </select>
+            </div>
+
+            <div className="field">
+              <label>Language</label>
+              <select value={searchSetLanguage} onChange={e => {
+                resetSearchViewForSourceChange();
+                setSearchSetLanguage(e.target.value);
+              }}>
+                {SET_LANGUAGES.map(lang => <option key={lang} value={lang}>{lang}</option>)}
+              </select>
+            </div>
+
+            <div className="field">
+              <label>Set Filter</label>
+              <input value={searchSetFilter} onChange={e => setSearchSetFilter(e.target.value)} placeholder="Filter sets…" />
+            </div>
+
+            {selectedSearchSet ? (
+              <>
+                <div className="field">
+                  <label>Card Filter</label>
+                  <input value={searchSetQuery} onChange={e => setSearchSetQuery(e.target.value)} placeholder="Filter cards in set…" />
+                </div>
+
+                <div className="field">
+                  <label>Sort</label>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <select style={{ flex: 1 }} value={cardsSort} onChange={e => setCardsSort(e.target.value)}>
+                      <option value="number">Number</option>
+                      <option value="name">Name</option>
+                      <option value="rarity">Rarity</option>
+                    </select>
+                    <button
+                      type="button"
+                      style={{ padding: '0 10px', background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 'var(--r)', color: 'var(--text1)', cursor: 'pointer', fontWeight: 700, fontSize: 15 }}
+                      title={cardsSortDir === 'asc' ? 'Ascending' : 'Descending'}
+                      onClick={() => setCardsSortDir(d => d === 'asc' ? 'desc' : 'asc')}
+                    >{cardsSortDir === 'asc' ? '↑' : '↓'}</button>
+                  </div>
+                </div>
+              </>
+            ) : null}
+
+            <div className="modal-actions">
+              <button className="btn-save" type="button" onClick={() => setFiltersOpen(false)}>Done</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </>
   );
 }

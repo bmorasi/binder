@@ -7,6 +7,7 @@ function useSearchState({ cards, isWishlistCard }) {
   const [searchSetsPage, setSearchSetsPage] = useState(1);
   const [selectedSearchSet, setSelectedSearchSet] = useState('');
   const [cardsSort, setCardsSort] = useState('number');
+  const [cardsSortDir, setCardsSortDir] = useState('asc');
   const [searchSetCards, setSearchSetCards] = useState([]);
   const [searchLoadingSets, setSearchLoadingSets] = useState(false);
   const [searchLoadingCards, setSearchLoadingCards] = useState(false);
@@ -52,20 +53,21 @@ function useSearchState({ cards, isWishlistCard }) {
     try {
       const cards = await API.getSetCards(game, setCode, lang, setName);
       if (requestId !== searchCardsRequestRef.current) return;
+      const dir = cardsSortDir === 'desc' ? -1 : 1;
       const sortedCards = Array.isArray(cards)
         ? cards.sort((a, b) => {
             if (cardsSort === 'rarity') {
               const rarityDiff = rarityRank(game, a.rarity) - rarityRank(game, b.rarity);
-              if (rarityDiff !== 0) return rarityDiff;
-              return String(a.rarity || '').localeCompare(String(b.rarity || ''));
+              if (rarityDiff !== 0) return rarityDiff * dir;
+              return String(a.rarity || '').localeCompare(String(b.rarity || '')) * dir;
             }
             if (cardsSort === 'number') {
               const aNum = parseInt(String(a.number || '').replace(/[^0-9]/g, ''), 10);
               const bNum = parseInt(String(b.number || '').replace(/[^0-9]/g, ''), 10);
-              if (!Number.isNaN(aNum) && !Number.isNaN(bNum) && aNum !== bNum) return aNum - bNum;
-              return String(a.number || '').localeCompare(String(b.number || ''));
+              if (!Number.isNaN(aNum) && !Number.isNaN(bNum) && aNum !== bNum) return (aNum - bNum) * dir;
+              return String(a.number || '').localeCompare(String(b.number || '')) * dir;
             }
-            return String(a[cardsSort] || '').localeCompare(String(b[cardsSort] || ''));
+            return String(a[cardsSort] || '').localeCompare(String(b[cardsSort] || '')) * dir;
           })
         : [];
 
@@ -108,10 +110,7 @@ function useSearchState({ cards, isWishlistCard }) {
   }
 
   function handleSearchSetsPageChange(nextPage) {
-    const page = Math.max(1, Number(nextPage) || 1);
-    setSearchSetsPage(page);
-    if (selectedSearchSet) return;
-    loadSearchSets(searchGame, searchSetLanguage, { resetSetFilter: false });
+    setSearchSetsPage(Math.max(1, Number(nextPage) || 1));
   }
 
   function getCardBinderUrl(game, setCode, setName) {
@@ -142,7 +141,7 @@ function useSearchState({ cards, isWishlistCard }) {
     if (!selectedSearchSet) return;
     const selectedSet = searchSets.find(set => set.id === selectedSearchSet);
     loadSearchSetCards(searchGame, selectedSet?.code || selectedSearchSet, searchSetLanguage, selectedSet?.name || '');
-  }, [cardsSort]);
+  }, [cardsSort, cardsSortDir]);
 
   useEffect(() => {
     // Always reset card-view state when source game/language changes.
@@ -259,6 +258,8 @@ function useSearchState({ cards, isWishlistCard }) {
     setSearchSetQuery,
     cardsSort,
     setCardsSort,
+    cardsSortDir,
+    setCardsSortDir,
     searchSwitchingGame,
     searchLoadingSets,
     searchSetsAreCurrent,
