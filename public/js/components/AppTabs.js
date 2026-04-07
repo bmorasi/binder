@@ -10,6 +10,9 @@ function AppTabs({ tab, setTab, listCount }) {
       <button className={`tab${tab === 'shared' ? ' active' : ''}`} onClick={() => setTab('shared')}>
         View shared
       </button>
+      <button className={`tab${tab === 'settings' ? ' active' : ''}`} onClick={() => setTab('settings')}>
+        ⚙ Settings
+      </button>
     </div>
   );
 }

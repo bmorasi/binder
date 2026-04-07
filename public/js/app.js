@@ -35,6 +35,7 @@ function App() {
   const [newListName, setNewListName] = useState('');
   const [stats, setStats] = useState({ totalCards: 0, totalCopies: 0, foilCount: 0, listCounts: {} });
   const [loading, setLoading] = useState(true);
+  const [nickname, setNickname] = useState(() => getNickname());
   const [modal, setModal] = useState(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [previewCard, setPreviewCard] = useState(null);
@@ -158,6 +159,12 @@ function App() {
     setToast({ msg, err });
     clearTimeout(toastRef.current);
     toastRef.current = setTimeout(() => setToast({ msg:'', err:false }), 2400);
+  }
+
+  function handleRenameNickname(name) {
+    const trimmed = String(name || '').trim();
+    saveNickname(trimmed);
+    setNickname(trimmed);
   }
 
   function flashNew(id) {
@@ -339,13 +346,11 @@ function App() {
   return (
     <div className="app">
       <AppHeader
-        theme={theme}
-        setTheme={setTheme}
-        themeOptions={THEME_OPTIONS}
         connected={connected}
-        activeList={activeList}
-        currentListLength={currentList.length}
+        activeList={lists.find(l => l.id === activeList)?.name || activeList}
+        currentListLength={activeCards.length}
         onOpenShare={() => setShareOpen(true)}
+        nickname={nickname}
       />
 
       <AppTabs
@@ -431,12 +436,22 @@ function App() {
 
       {tab === 'shared' && <ViewShared />}
 
+      {tab === 'settings' && (
+        <SettingsTab
+          nickname={nickname}
+          onSaveNickname={handleRenameNickname}
+          theme={theme}
+          setTheme={setTheme}
+          themeOptions={THEME_OPTIONS}
+        />
+      )}
+
       {modal && (
         <CardModal mode={activeList} lists={lists}
           initial={modal.initial} onSave={saveCard} onClose={() => setModal(null)} saving={saving} />
       )}
       {previewCard && <CardDetailsModal card={previewCard} onClose={() => setPreviewCard(null)} />}
-      {shareOpen && <ShareModal listName={lists.find(l => l.id === activeList)?.name || ''} listId={activeList} itemCount={currentList.length} onClose={() => setShareOpen(false)} />}
+      {shareOpen && <ShareModal listName={lists.find(l => l.id === activeList)?.name || ''} listId={activeList} itemCount={activeCards.length} onClose={() => setShareOpen(false)} />}
       {toast.msg && <div className={`toast${toast.err?' err':''}`}>{toast.msg}</div>}
     </div>
   );

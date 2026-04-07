@@ -48,3 +48,14 @@ export async function rotateVaultKey(): Promise<SessionState> {
   await AsyncStorage.setItem(VAULT_KEY_KEY, next);
   return getSessionState();
 }
+
+const NICKNAME_KEY = 'tcg-vault-nickname';
+
+export async function getNickname(): Promise<string> {
+  const v = await AsyncStorage.getItem(NICKNAME_KEY);
+  return v || '';
+}
+
+export async function setNickname(name: string): Promise<void> {
+  await AsyncStorage.setItem(NICKNAME_KEY, String(name || '').trim());
+}
