@@ -16,6 +16,8 @@ function SearchTab({
   setSearchSetQuery,
   cardsSort,
   setCardsSort,
+  cardsSortDir,
+  setCardsSortDir,
   searchSwitchingGame,
   searchLoadingSets,
   searchSetsAreCurrent,
@@ -302,11 +304,19 @@ function SearchTab({
 
                 <div className="field">
                   <label>Sort</label>
-                  <select value={cardsSort} onChange={e => setCardsSort(e.target.value)}>
-                    <option value="number">Sort by Number</option>
-                    <option value="name">Sort by Name</option>
-                    <option value="rarity">Sort by Rarity</option>
-                  </select>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <select style={{ flex: 1 }} value={cardsSort} onChange={e => setCardsSort(e.target.value)}>
+                      <option value="number">Number</option>
+                      <option value="name">Name</option>
+                      <option value="rarity">Rarity</option>
+                    </select>
+                    <button
+                      type="button"
+                      style={{ padding: '0 10px', background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 'var(--r)', color: 'var(--text1)', cursor: 'pointer', fontWeight: 700, fontSize: 15 }}
+                      title={cardsSortDir === 'asc' ? 'Ascending' : 'Descending'}
+                      onClick={() => setCardsSortDir(d => d === 'asc' ? 'desc' : 'asc')}
+                    >{cardsSortDir === 'asc' ? '↑' : '↓'}</button>
+                  </div>
                 </div>
               </>
             ) : null}

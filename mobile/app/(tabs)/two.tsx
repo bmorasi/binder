@@ -69,10 +69,8 @@ export default function SearchScreen() {
   const safePage = Math.min(page, totalPages);
   const paginatedSets = filteredSets.slice((safePage - 1) * SETS_PER_PAGE, safePage * SETS_PER_PAGE);
 
-  async function changePage(nextPage: number) {
-    const targetPage = Math.max(1, Math.min(totalPages, nextPage));
-    setPage(targetPage);
-    await loadSets(game, lang);
+  function changePage(nextPage: number) {
+    setPage(Math.max(1, Math.min(totalPages, nextPage)));
   }
 
   async function runScan(source: 'camera' | 'library') {

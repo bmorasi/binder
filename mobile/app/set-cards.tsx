@@ -36,6 +36,7 @@ export default function SetCardsScreen() {
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('number');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
   const [cards, setCards] = useState<BinderCard[]>([]);
   const [ownedCards, setOwnedCards] = useState<BinderCard[]>([]);
@@ -159,19 +160,20 @@ export default function SetCardsScreen() {
         || String(card.number || '').toLowerCase().includes(q);
     });
 
+    const dir = sortDir === 'desc' ? -1 : 1;
     return next.sort((a, b) => {
-      if (sortBy === 'rarity') return String(a.rarity || '').localeCompare(String(b.rarity || ''));
-      if (sortBy === 'name') return String(a.name || '').localeCompare(String(b.name || ''));
+      if (sortBy === 'rarity') return String(a.rarity || '').localeCompare(String(b.rarity || '')) * dir;
+      if (sortBy === 'name') return String(a.name || '').localeCompare(String(b.name || '')) * dir;
       const aNum = parseInt(String(a.number || '').replace(/[^0-9]/g, ''), 10);
       const bNum = parseInt(String(b.number || '').replace(/[^0-9]/g, ''), 10);
-      if (!Number.isNaN(aNum) && !Number.isNaN(bNum) && aNum !== bNum) return aNum - bNum;
-      return String(a.number || '').localeCompare(String(b.number || ''));
+      if (!Number.isNaN(aNum) && !Number.isNaN(bNum) && aNum !== bNum) return (aNum - bNum) * dir;
+      return String(a.number || '').localeCompare(String(b.number || '')) * dir;
     });
-  }, [cards, filter, sortBy]);
+  }, [cards, filter, sortBy, sortDir]);
 
   useEffect(() => {
     setPage(1);
-  }, [filter, sortBy, game, lang, setCode, setName]);
+  }, [filter, sortBy, sortDir, game, lang, setCode, setName]);
 
   const totalPages = Math.max(1, Math.ceil(filteredCards.length / CARDS_PER_PAGE));
   const safePage = Math.min(page, totalPages);
@@ -253,10 +255,18 @@ export default function SetCardsScreen() {
 
       <View style={styles.controlRow}>
         <Text style={styles.controlLabel}>Sort By</Text>
-        <Pressable style={styles.dropdownBtn} onPress={() => setSortPickerOpen(true)}>
-          <Text style={styles.dropdownText}>{SORT_LABELS[sortBy]}</Text>
-          <Text style={styles.dropdownChevron}>▾</Text>
-        </Pressable>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Pressable style={[styles.dropdownBtn, { flex: 1 }]} onPress={() => setSortPickerOpen(true)}>
+            <Text style={styles.dropdownText}>{SORT_LABELS[sortBy]}</Text>
+            <Text style={styles.dropdownChevron}>▾</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.dropdownBtn, { paddingHorizontal: 14 }]}
+            onPress={() => setSortDir(d => d === 'asc' ? 'desc' : 'asc')}
+          >
+            <Text style={[styles.dropdownText, { fontSize: 16 }]}>{sortDir === 'asc' ? '↑' : '↓'}</Text>
+          </Pressable>
+        </View>
       </View>
 
       <TextInput
