@@ -262,33 +262,106 @@ async function searchCardsByGame(q, game = "MTG") {
 
     // ── One Piece — optcgapi.com ───────────────────────────────────────────────
     else if (game === "One Piece") {
-      const r = await fetch(`https://optcgapi.com/api/cards?name=${encodeURIComponent(q)}`);
-      if (r.ok) {
-        const data = await r.json();
-        const cards = Array.isArray(data) ? data : (data.data || []);
-        results = cards.slice(0, 20).map((c) => normalizeCardItem({
+      const query = String(q || "").trim();
+      const queryNorm = normalizeScoreText(query);
+      const queryTokens = queryNorm.split(" ").filter(Boolean);
+      const compactText = (value = "") => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const queryCompact = compactText(query);
+      const setHintMatch = queryCompact.match(/(op|st|eb|prb)\d{1,3}/);
+      const setHintToken = setHintMatch ? setHintMatch[0] : "";
+      const fallbackNameQuery = queryTokens
+        .filter((token) => !setHintToken || !setHintToken.includes(compactText(token)))
+        .join(" ")
+        .trim();
+
+      const endpoints = [
+        `https://www.optcgapi.com/api/sets/filtered/?card_name=${encodeURIComponent(query)}`,
+        `https://optcgapi.com/api/sets/filtered/?card_name=${encodeURIComponent(query)}`,
+        `https://optcgapi.com/api/cards?name=${encodeURIComponent(query)}`,
+        `https://www.optcgapi.com/api/cards?name=${encodeURIComponent(query)}`,
+        `https://optcgapi.com/api/cards?search=${encodeURIComponent(query)}`,
+        `https://www.optcgapi.com/api/cards?search=${encodeURIComponent(query)}`,
+        `https://optcgapi.com/api/cards?card_name=${encodeURIComponent(query)}`,
+        `https://www.optcgapi.com/api/cards?card_name=${encodeURIComponent(query)}`,
+      ];
+
+      const deduped = new Map();
+      const addNormalizedCard = (c) => {
+        const normalized = normalizeCardItem({
           id: c.id,
           card_id: c.card_id,
           name: c.name,
+          card_name: c.card_name,
           set: c.set,
           setName: c.setName,
+          set_name: c.set_name,
           set_id: c.set_id,
           setId: c.setId,
           image_url: c.image_url,
           imageUrl: c.imageUrl,
+          card_image: c.card_image,
           price: c.price,
           prices: c.prices,
+          market_price: c.market_price,
+          inventory_price: c.inventory_price,
           tcgplayer: c.tcgplayer,
           cardmarket: c.cardmarket,
           card_type: c.card_type,
           type: c.type,
           rarity: c.rarity,
           description: c.description,
+          card_text: c.card_text,
           effect: c.effect,
           text: c.text,
           card_effect: c.card_effect,
-        }, game, "EN"));
+        }, game, "EN");
+
+        if (setHintToken) {
+          const setCompact = compactText(`${normalized.set || ""} ${normalized.setCode || ""}`);
+          if (!setCompact.includes(setHintToken)) return;
+        }
+
+        const key = String(normalized.apiId || `${normalized.name}-${normalized.setCode}`);
+        if (!deduped.has(key)) deduped.set(key, normalized);
+      };
+
+      for (const url of endpoints) {
+        const r = await fetch(url);
+        if (!r.ok) continue;
+
+        const data = await r.json();
+        const cards = Array.isArray(data)
+          ? data
+          : (data.data || data.cards || data.items || data.results || []);
+
+        for (const c of cards || []) {
+          addNormalizedCard(c);
+        }
+
+        if (deduped.size >= 60) break;
       }
+
+      // Fallback for combined card+set queries that some endpoints treat as strict card-name only.
+      if (!deduped.size && setHintToken && fallbackNameQuery) {
+        const fallbackEndpoints = [
+          `https://www.optcgapi.com/api/sets/filtered/?card_name=${encodeURIComponent(fallbackNameQuery)}`,
+          `https://optcgapi.com/api/sets/filtered/?card_name=${encodeURIComponent(fallbackNameQuery)}`,
+        ];
+
+        for (const url of fallbackEndpoints) {
+          const r = await fetch(url);
+          if (!r.ok) continue;
+          const data = await r.json();
+          const cards = Array.isArray(data)
+            ? data
+            : (data.data || data.cards || data.items || data.results || []);
+
+          for (const c of cards || []) addNormalizedCard(c);
+          if (deduped.size >= 60) break;
+        }
+      }
+
+      results = Array.from(deduped.values());
     }
 
     // ── Games without a public API — return empty, manual entry still works ───
@@ -350,6 +423,12 @@ function normalizeScoreText(value = "") {
     .trim();
 }
 
+function compactScoreText(value = "") {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, "");
+}
+
 function tokenSimilarity(a = "", b = "") {
   const na = normalizeScoreText(a);
   const nb = normalizeScoreText(b);
@@ -408,11 +487,13 @@ function scoreSearchCardResult(card, query = "") {
   if (!q) return 0;
 
   const qNorm = normalizeScoreText(q);
+  const qCompact = compactScoreText(q);
   const cardName = String(card?.name || "");
   const setName = String(card?.set || "");
   const setCode = String(card?.setCode || "");
   const combined = `${cardName} ${setName} ${setCode}`.trim();
   const combinedNorm = normalizeScoreText(combined);
+  const combinedCompact = compactScoreText(combined);
 
   let score = 0;
   score = Math.max(score, tokenSimilarity(cardName, q) * 1.0);
@@ -426,31 +507,48 @@ function scoreSearchCardResult(card, query = "") {
   if (qTokens.length) {
     const overlap = qTokens.filter((token) => combinedNorm.includes(token)).length;
     score += (overlap / qTokens.length) * 0.25;
+
+    const compactTokens = qTokens.map((token) => compactScoreText(token)).filter(Boolean);
+    if (compactTokens.length) {
+      const compactOverlap = compactTokens.filter((token) => combinedCompact.includes(token)).length;
+      score += (compactOverlap / compactTokens.length) * 0.2;
+    }
   }
+
+  if (qCompact && combinedCompact.includes(qCompact)) score += 0.14;
 
   return score;
 }
 
 function isStrongSearchCardMatch(card, query = "", score = 0) {
   const qNorm = normalizeScoreText(query);
+  const qCompact = compactScoreText(query);
   if (!qNorm) return false;
 
   const nameNorm = normalizeScoreText(card?.name || "");
   const setNorm = normalizeScoreText(card?.set || "");
   const setCodeNorm = normalizeScoreText(card?.setCode || "");
   const combinedNorm = `${nameNorm} ${setNorm} ${setCodeNorm}`.trim();
+  const combinedCompact = compactScoreText(`${card?.name || ""} ${card?.set || ""} ${card?.setCode || ""}`);
 
-  if (nameNorm.includes(qNorm) || setNorm.includes(qNorm) || setCodeNorm === qNorm) return true;
+  if (
+    nameNorm.includes(qNorm)
+    || setNorm.includes(qNorm)
+    || setCodeNorm === qNorm
+    || (qCompact && combinedCompact.includes(qCompact))
+  ) return true;
 
   const tokens = qNorm.split(" ").filter((token) => token.length >= 2);
   const nameOverlap = tokens.filter((token) => nameNorm.includes(token)).length;
   const combinedOverlap = tokens.filter((token) => combinedNorm.includes(token)).length;
+  const compactTokens = tokens.map((token) => compactScoreText(token)).filter(Boolean);
+  const compactOverlap = compactTokens.filter((token) => combinedCompact.includes(token)).length;
 
   // Multi-token queries (e.g. "pikachu base") should include card-name evidence
   // so set-only matches from unrelated games don't leak into results.
   if (tokens.length >= 2) {
     if (nameOverlap === 0) return false;
-    if (combinedOverlap >= 2 && score >= 0.32) return true;
+    if ((combinedOverlap >= 2 || compactOverlap >= 2) && score >= 0.28) return true;
     return score >= 0.68 && nameOverlap >= 1;
   }
 
