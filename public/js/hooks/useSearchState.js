@@ -4,6 +4,7 @@ function useSearchState({ cards, isWishlistCard }) {
   const [searchSets, setSearchSets] = useState([]);
   const [searchSetsSource, setSearchSetsSource] = useState({ game: '', lang: '' });
   const [searchSetFilter, setSearchSetFilter] = useState('');
+  const [searchSetsSort, setSearchSetsSort] = useState('newest');
   const [searchSetsPage, setSearchSetsPage] = useState(1);
   const [selectedSearchSet, setSelectedSearchSet] = useState('');
   const [cardsSort, setCardsSort] = useState('number');
@@ -13,7 +14,6 @@ function useSearchState({ cards, isWishlistCard }) {
   const [searchLoadingCards, setSearchLoadingCards] = useState(false);
   const [searchSwitchingGame, setSearchSwitchingGame] = useState(false);
   const [searchSetQuery, setSearchSetQuery] = useState('');
-  const [searchCardsPage, setSearchCardsPage] = useState(1);
   const [validCardBinderUrls, setValidCardBinderUrls] = useState(new Set());
   const searchSetsRequestRef = useRef(0);
   const searchCardsRequestRef = useRef(0);
@@ -89,7 +89,6 @@ function useSearchState({ cards, isWishlistCard }) {
     setSearchSetCards([]);
     setSearchSetQuery('');
     setSearchSetsPage(1);
-    setSearchCardsPage(1);
     setSearchLoadingSets(false);
     setSearchLoadingCards(false);
     setSearchSwitchingGame(true);
@@ -100,7 +99,6 @@ function useSearchState({ cards, isWishlistCard }) {
     setSelectedSearchSet('');
     setSearchSetCards([]);
     setSearchSetQuery('');
-    setSearchCardsPage(1);
     setSearchLoadingCards(false);
 
     // Always refresh set list after leaving card view to avoid stale set data.
@@ -150,7 +148,6 @@ function useSearchState({ cards, isWishlistCard }) {
     setSearchSetCards([]);
     setSearchSetQuery('');
     setSearchSetsPage(1);
-    setSearchCardsPage(1);
     setSearchLoadingCards(false);
   }, [searchGame, searchSetLanguage]);
 
@@ -160,7 +157,6 @@ function useSearchState({ cards, isWishlistCard }) {
 
   useEffect(() => {
     setSearchSetQuery('');
-    setSearchCardsPage(1);
     if (!selectedSearchSet) {
       setSearchSetCards([]);
       setSearchLoadingCards(false);
@@ -198,9 +194,21 @@ function useSearchState({ cards, isWishlistCard }) {
       || String(set.code || '').toLowerCase().includes(q);
   });
 
+  const sortedSearchSets = [...filteredSearchSets].sort((a, b) => {
+    const aTs = Number.isFinite(Date.parse(String(a?.releaseDate || ''))) ? Date.parse(String(a?.releaseDate || '')) : null;
+    const bTs = Number.isFinite(Date.parse(String(b?.releaseDate || ''))) ? Date.parse(String(b?.releaseDate || '')) : null;
+
+    if (aTs !== null && bTs !== null && aTs !== bTs) {
+      return searchSetsSort === 'oldest' ? aTs - bTs : bTs - aTs;
+    }
+    if (aTs !== null && bTs === null) return -1;
+    if (aTs === null && bTs !== null) return 1;
+    return String(a?.name || '').localeCompare(String(b?.name || ''));
+  });
+
   useEffect(() => {
     setSearchSetsPage(1);
-  }, [searchSetFilter, searchGame, searchSetLanguage]);
+  }, [searchSetFilter, searchGame, searchSetLanguage, searchSetsSort]);
 
   const searchSetsAreCurrent =
     searchSetsSource.game === searchGame && searchSetsSource.lang === searchSetLanguage;
@@ -231,18 +239,10 @@ function useSearchState({ cards, isWishlistCard }) {
     return !q || name.includes(q) || set.includes(q);
   });
 
-  useEffect(() => {
-    setSearchCardsPage(1);
-  }, [searchSetQuery, selectedSearchSet, cardsSort]);
-
   const SEARCH_SETS_PER_PAGE = 24;
-  const SEARCH_CARDS_PER_PAGE = 30;
-  const totalSearchSetPages = Math.max(1, Math.ceil(filteredSearchSets.length / SEARCH_SETS_PER_PAGE));
-  const totalSearchCardPages = Math.max(1, Math.ceil(filteredSearchCards.length / SEARCH_CARDS_PER_PAGE));
+  const totalSearchSetPages = Math.max(1, Math.ceil(sortedSearchSets.length / SEARCH_SETS_PER_PAGE));
   const safeSearchSetsPage = Math.min(searchSetsPage, totalSearchSetPages);
-  const safeSearchCardsPage = Math.min(searchCardsPage, totalSearchCardPages);
-  const paginatedSearchSets = filteredSearchSets.slice((safeSearchSetsPage - 1) * SEARCH_SETS_PER_PAGE, safeSearchSetsPage * SEARCH_SETS_PER_PAGE);
-  const paginatedSearchCards = filteredSearchCards.slice((safeSearchCardsPage - 1) * SEARCH_CARDS_PER_PAGE, safeSearchCardsPage * SEARCH_CARDS_PER_PAGE);
+  const paginatedSearchSets = sortedSearchSets.slice((safeSearchSetsPage - 1) * SEARCH_SETS_PER_PAGE, safeSearchSetsPage * SEARCH_SETS_PER_PAGE);
 
   return {
     searchGame,
@@ -251,6 +251,9 @@ function useSearchState({ cards, isWishlistCard }) {
     setSearchSetLanguage,
     searchSetFilter,
     setSearchSetFilter,
+    searchSetsSort,
+    setSearchSetsSort,
+    searchSets,
     selectedSearchSet,
     setSelectedSearchSet,
     selectedSearchSetObj,
@@ -265,14 +268,11 @@ function useSearchState({ cards, isWishlistCard }) {
     searchSetsAreCurrent,
     searchLoadingCards,
     paginatedSearchSets,
-    paginatedSearchCards,
+    filteredSearchCards,
     safeSearchSetsPage,
     totalSearchSetPages,
     setSearchSetsPage,
     handleSearchSetsPageChange,
-    safeSearchCardsPage,
-    totalSearchCardPages,
-    setSearchCardsPage,
     validCardBinderUrls,
     getCardBinderUrl,
     searchCardsRequestRef,

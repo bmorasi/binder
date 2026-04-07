@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { BinderApi, BinderSet } from '@/lib/api';
 import { getCachedSets, setCachedSets } from '@/lib/offline';
@@ -18,20 +18,28 @@ export default function SearchScreen() {
   const [game, setGame] = useState('MTG');
   const [lang, setLang] = useState('EN');
   const [query, setQuery] = useState('');
+  const [setSort, setSetSort] = useState<'newest' | 'oldest'>('newest');
+  const [advancedSearch, setAdvancedSearch] = useState(false);
+  const [setFiltersCollapsed, setSetFiltersCollapsed] = useState(false);
   const [nameQuery, setNameQuery] = useState('');
   const [nameGame, setNameGame] = useState('All');
   const [nameLoading, setNameLoading] = useState(false);
   const [nameError, setNameError] = useState('');
   const [nameResults, setNameResults] = useState<any[]>([]);
+  const [nameSuggestQuery, setNameSuggestQuery] = useState('');
+  const [nameSuggestions, setNameSuggestions] = useState<any[]>([]);
+  const [nameSuggestionsOpen, setNameSuggestionsOpen] = useState(false);
   const [nameViewOpen, setNameViewOpen] = useState(false);
   const nameSearchInFlightRef = useRef(false);
   const nameSearchAbortRef = useRef<AbortController | null>(null);
   const nameSearchRequestIdRef = useRef(0);
+  const nameSuggestAbortRef = useRef<AbortController | null>(null);
+  const nameSuggestCacheRef = useRef<Map<string, any[]>>(new Map());
+  const lastNameSuggestRef = useRef<{ q: string; results: any[] }>({ q: '', results: [] });
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [sets, setSets] = useState<BinderSet[]>([]);
-  const [filtersOpen, setFiltersOpen] = useState(false);
 
   async function loadSets(nextGame = game, nextLang = lang) {
     try {
@@ -59,22 +67,163 @@ export default function SearchScreen() {
       if (nameSearchAbortRef.current) {
         nameSearchAbortRef.current.abort();
       }
+      if (nameSuggestAbortRef.current) {
+        nameSuggestAbortRef.current.abort();
+      }
       nameSearchInFlightRef.current = false;
     };
   }, []);
 
   useEffect(() => {
+    const q = nameQuery.trim();
+    const id = setTimeout(() => setNameSuggestQuery(q), 140);
+    return () => clearTimeout(id);
+  }, [nameQuery]);
+
+  useEffect(() => {
+    const q = nameSuggestQuery;
+    if (!nameSuggestionsOpen || q.length < 2) {
+      setNameSuggestions([]);
+      return;
+    }
+
+    const cacheKey = `${nameGame}|${q.toLowerCase()}`;
+    const cached = nameSuggestCacheRef.current.get(cacheKey);
+    if (cached) {
+      setNameSuggestions(cached);
+      lastNameSuggestRef.current = { q, results: cached };
+      return;
+    }
+
+    const prev = lastNameSuggestRef.current;
+    if (prev.q && q.toLowerCase().startsWith(prev.q.toLowerCase()) && Array.isArray(prev.results) && prev.results.length) {
+      const instant = prev.results
+        .filter((item) => String(item?.name || '').toLowerCase().includes(q.toLowerCase()))
+        .slice(0, 8);
+      if (instant.length) setNameSuggestions(instant);
+    }
+
+    if (nameSuggestAbortRef.current) {
+      nameSuggestAbortRef.current.abort();
+    }
+
+    const controller = new AbortController();
+    nameSuggestAbortRef.current = controller;
+    const allGames = nameGame === 'All';
+
+    const dedupeSuggestions = (list: any[], maxItems = 8) => {
+      const seen = new Set<string>();
+      const deduped: any[] = [];
+      for (const item of list || []) {
+        const key = `${item?.name || ''}|${item?.set || ''}|${item?.game || ''}`;
+        if (!item?.name || seen.has(key)) continue;
+        seen.add(key);
+        deduped.push(item);
+        if (deduped.length >= maxItems) break;
+      }
+      return deduped;
+    };
+
+    const balanceSuggestionsByGame = (list: any[], maxItems = 8) => {
+      const grouped = new Map<string, any[]>();
+      for (const item of dedupeSuggestions(list, 120)) {
+        const gameKey = String(item?.game || 'Unknown');
+        if (!grouped.has(gameKey)) grouped.set(gameKey, []);
+        grouped.get(gameKey)?.push(item);
+      }
+      const games = Array.from(grouped.keys());
+      const balanced: any[] = [];
+      while (balanced.length < maxItems && games.length) {
+        let progressed = false;
+        for (const g of games) {
+          const queue = grouped.get(g) || [];
+          if (!queue.length) continue;
+          balanced.push(queue.shift());
+          progressed = true;
+          if (balanced.length >= maxItems) break;
+        }
+        if (!progressed) break;
+      }
+      return dedupeSuggestions(balanced, maxItems);
+    };
+
+    const run = async () => {
+      try {
+        if (allGames) {
+          let merged: any[] = [];
+          await Promise.allSettled(
+            GAMES.map(async (itemGame) => {
+              const batch = await BinderApi.searchCards(q, itemGame, false, { signal: controller.signal }, 12);
+              if (controller.signal.aborted) return;
+              if (Array.isArray(batch) && batch.length) {
+                merged = dedupeSuggestions([...merged, ...batch], 120);
+                setNameSuggestions(balanceSuggestionsByGame(merged, 8));
+              }
+            })
+          );
+          if (controller.signal.aborted) return;
+          const finalList = balanceSuggestionsByGame(merged, 8);
+          nameSuggestCacheRef.current.set(cacheKey, finalList);
+          lastNameSuggestRef.current = { q, results: finalList };
+          setNameSuggestions(finalList);
+          return;
+        }
+
+        const results = await BinderApi.searchCards(q, nameGame, false, { signal: controller.signal }, 12);
+        if (controller.signal.aborted) return;
+        const finalList = dedupeSuggestions(Array.isArray(results) ? results : []);
+        nameSuggestCacheRef.current.set(cacheKey, finalList);
+        lastNameSuggestRef.current = { q, results: finalList };
+        setNameSuggestions(finalList);
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        setNameSuggestions([]);
+      }
+    };
+    run();
+
+    return () => controller.abort();
+  }, [nameSuggestQuery, nameGame, nameSuggestionsOpen]);
+
+  useEffect(() => {
     setPage(1);
-  }, [game, lang, query]);
+  }, [game, lang, query, setSort]);
+
+  useEffect(() => {
+    if (advancedSearch) {
+      if (nameSearchAbortRef.current) {
+        nameSearchAbortRef.current.abort();
+        nameSearchAbortRef.current = null;
+      }
+      nameSearchInFlightRef.current = false;
+      setNameLoading(false);
+      setNameViewOpen(false);
+      setNameError('');
+      setNameResults([]);
+      return;
+    }
+
+    setQuery('');
+  }, [advancedSearch]);
 
   const filteredSets = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return sets;
-    return sets.filter(set =>
+    const base = !q ? sets : sets.filter(set =>
       String(set.name || '').toLowerCase().includes(q)
       || String(set.code || '').toLowerCase().includes(q)
     );
-  }, [sets, query]);
+    return [...base].sort((a, b) => {
+      const aTs = Number.isFinite(Date.parse(String(a?.releaseDate || ''))) ? Date.parse(String(a?.releaseDate || '')) : null;
+      const bTs = Number.isFinite(Date.parse(String(b?.releaseDate || ''))) ? Date.parse(String(b?.releaseDate || '')) : null;
+
+      if (aTs !== null && bTs !== null && aTs !== bTs) {
+        return setSort === 'oldest' ? aTs - bTs : bTs - aTs;
+      }
+      if (aTs !== null && bTs === null) return -1;
+      if (aTs === null && bTs !== null) return 1;
+      return String(a?.name || '').localeCompare(String(b?.name || ''));
+    });
+  }, [sets, query, setSort]);
 
   const totalPages = Math.max(1, Math.ceil(filteredSets.length / SETS_PER_PAGE));
   const safePage = Math.min(page, totalPages);
@@ -108,12 +257,54 @@ export default function SearchScreen() {
     setNameResults([]);
     try {
       const allGames = nameGame === 'All';
-      const results = await BinderApi.searchCards(q, allGames ? 'MTG' : nameGame, allGames, { signal: controller.signal });
-      if (requestId !== nameSearchRequestIdRef.current) return;
-      const nextResults = Array.isArray(results) ? results : [];
-      setNameResults(nextResults);
-      if (!nextResults.length) {
-        setNameError('No cards found. Try card name, set name, or a combined query like "Pikachu Base Set".');
+      if (allGames) {
+        let merged: any[] = [];
+        const gameErrors: unknown[] = [];
+        const mergeUniqueCards = (existing: any[], incoming: any[]) => {
+          const map = new Map<string, any>();
+          for (const card of existing || []) {
+            const key = card?.apiId || `${card?.name}-${card?.setCode}-${card?.game}`;
+            if (key) map.set(String(key), card);
+          }
+          for (const card of incoming || []) {
+            const key = card?.apiId || `${card?.name}-${card?.setCode}-${card?.game}`;
+            if (key && !map.has(String(key))) map.set(String(key), card);
+          }
+          return Array.from(map.values());
+        };
+
+        await Promise.allSettled(
+          GAMES.map(async (itemGame) => {
+            try {
+              const batch = await BinderApi.searchCards(q, itemGame, false, { signal: controller.signal });
+              if (requestId !== nameSearchRequestIdRef.current || controller.signal.aborted) return;
+              if (Array.isArray(batch) && batch.length) {
+                merged = mergeUniqueCards(merged, batch);
+                setNameResults(merged);
+              }
+            } catch (err) {
+              if (!(err instanceof Error && err.name === 'AbortError')) gameErrors.push(err);
+            }
+          })
+        );
+
+        if (requestId !== nameSearchRequestIdRef.current || controller.signal.aborted) return;
+
+        if (!merged.length) {
+          if (gameErrors.length === GAMES.length) {
+            setNameError('Card name search failed.');
+          } else {
+            setNameError('No cards found. Try card name, set name, or a combined query like "Pikachu Base Set".');
+          }
+        }
+      } else {
+        const results = await BinderApi.searchCards(q, nameGame, false, { signal: controller.signal });
+        if (requestId !== nameSearchRequestIdRef.current) return;
+        const nextResults = Array.isArray(results) ? results : [];
+        setNameResults(nextResults);
+        if (!nextResults.length) {
+          setNameError('No cards found. Try card name, set name, or a combined query like "Pikachu Base Set".');
+        }
       }
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
@@ -144,21 +335,21 @@ export default function SearchScreen() {
   return (
     <View style={styles.screen}>
       <View style={styles.heroCard}>
-        <Text style={styles.title}>Search Sets</Text>
-        <Text style={styles.subtitle}>Browse by game and language, then dive into set cards.</Text>
+        <Text style={styles.title}>Search</Text>
+        <Text style={styles.subtitle}>Use Search by Name or enable Advanced Search to browse sets.</Text>
       </View>
 
-      <View style={styles.filtersSummaryRow}>
-        <Pressable style={styles.filterBtn} onPress={() => setFiltersOpen(true)}>
-          <Text style={styles.filterBtnText}>Filters</Text>
+      <View style={styles.advancedToggleRow}>
+        <Text style={styles.advancedToggleLabel}>Advanced Search</Text>
+        <Pressable
+          style={[styles.advancedToggleTrack, advancedSearch && styles.advancedToggleTrackOn]}
+          onPress={() => setAdvancedSearch((v) => !v)}
+        >
+          <View style={[styles.advancedToggleThumb, advancedSearch && styles.advancedToggleThumbOn]} />
         </Pressable>
-        <View style={styles.summaryChips}>
-          <View style={styles.summaryChip}><Text style={styles.summaryChipText}>{game}</Text></View>
-          <View style={styles.summaryChip}><Text style={styles.summaryChipText}>{lang}</Text></View>
-          <View style={styles.summaryChip}><Text style={styles.summaryChipText}>{query.trim() ? `"${query.trim()}"` : 'All sets'}</Text></View>
-        </View>
       </View>
 
+      {!advancedSearch ? (
       <View style={styles.nameSearchCard}>
         <Text style={styles.nameSearchTitle}>Card Name Search</Text>
         <Text style={styles.nameSearchSubtitle}>Search one game or all games by card name.</Text>
@@ -167,12 +358,43 @@ export default function SearchScreen() {
           style={styles.nameInput}
           value={nameQuery}
           onChangeText={setNameQuery}
+          onFocus={() => setNameSuggestionsOpen(true)}
+          onBlur={() => setTimeout(() => setNameSuggestionsOpen(false), 120)}
           placeholder="Card name, set name, or both"
           placeholderTextColor="#7f8797"
           autoCapitalize="none"
           autoCorrect={false}
           onSubmitEditing={runNameSearch}
         />
+
+        {nameSuggestionsOpen && nameSuggestions.length ? (
+          <View style={styles.nameSuggestList}>
+            {nameSuggestions.map((item, idx) => (
+              <Pressable
+                key={item.apiId || `${item.name}-${item.setCode}-${idx}`}
+                style={styles.nameSuggestItem}
+                onPress={() => {
+                  setNameQuery(item.name || '');
+                  setNameSuggestionsOpen(false);
+                }}
+              >
+                <View style={styles.nameSuggestThumbWrap}>
+                  {item.imageUrl ? (
+                    <Image source={{ uri: item.imageUrl }} style={styles.nameSuggestThumb} resizeMode="cover" />
+                  ) : (
+                    <View style={styles.nameSuggestThumbFallback}>
+                      <Text style={styles.nameSuggestThumbFallbackText}>CARD</Text>
+                    </View>
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.nameSuggestName} numberOfLines={1}>{item.name || 'Unknown card'}</Text>
+                  <Text style={styles.nameSuggestMeta} numberOfLines={1}>{[item.game, item.set, item.setCode].filter(Boolean).join(' • ')}</Text>
+                </View>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.nameGameRow}>
           <Pressable
@@ -203,8 +425,60 @@ export default function SearchScreen() {
 
         {nameError ? <Text style={styles.errorText}>{nameError}</Text> : null}
       </View>
+      ) : null}
 
-      {nameViewOpen ? (
+      {advancedSearch ? (
+        <View style={styles.advancedFiltersCard}>
+          <Pressable style={styles.advancedFiltersHead} onPress={() => setSetFiltersCollapsed((v) => !v)}>
+            <Text style={styles.advancedFiltersTitle}>Set Filters</Text>
+            <Text style={styles.advancedFiltersChevron}>{setFiltersCollapsed ? '▾' : '▴'}</Text>
+          </Pressable>
+
+          {!setFiltersCollapsed ? (
+          <>
+
+          <Text style={styles.modalLabel}>Game</Text>
+          <View style={styles.modalChipRow}>
+            {GAMES.map((item) => (
+              <Pressable key={item} style={[styles.modalChip, item === game && styles.modalChipActive]} onPress={() => setGame(item)}>
+                <Text style={[styles.modalChipText, item === game && styles.modalChipTextActive]}>{item}</Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <Text style={styles.modalLabel}>Language</Text>
+          <View style={styles.modalChipRow}>
+            {LANGS.map((item) => (
+              <Pressable key={item} style={[styles.modalChip, item === lang && styles.modalChipActive]} onPress={() => setLang(item)}>
+                <Text style={[styles.modalChipText, item === lang && styles.modalChipTextActive]}>{item}</Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <Text style={styles.modalLabel}>Set Order</Text>
+          <View style={styles.modalChipRow}>
+            <Pressable style={[styles.modalChip, setSort === 'newest' && styles.modalChipActive]} onPress={() => setSetSort('newest')}>
+              <Text style={[styles.modalChipText, setSort === 'newest' && styles.modalChipTextActive]}>Newest to Oldest</Text>
+            </Pressable>
+            <Pressable style={[styles.modalChip, setSort === 'oldest' && styles.modalChipActive]} onPress={() => setSetSort('oldest')}>
+              <Text style={[styles.modalChipText, setSort === 'oldest' && styles.modalChipTextActive]}>Oldest to Newest</Text>
+            </Pressable>
+          </View>
+
+          <Text style={styles.modalLabel}>Set Filter</Text>
+          <TextInput
+            style={styles.modalInput}
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Filter sets..."
+            placeholderTextColor="#7f8797"
+          />
+          </>
+          ) : null}
+        </View>
+      ) : null}
+
+      {!advancedSearch && nameViewOpen ? (
         <View style={styles.nameResultsWrap}>
           <View style={styles.nameResultsHead}>
             <Pressable style={styles.backToSetsBtn} onPress={() => setNameViewOpen(false)}>
@@ -264,7 +538,7 @@ export default function SearchScreen() {
         </View>
       ) : null}
 
-      {!nameViewOpen ? (
+      {advancedSearch ? (
         <>
           {loading ? <ActivityIndicator style={{ marginTop: 12 }} /> : null}
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -272,7 +546,7 @@ export default function SearchScreen() {
         </>
       ) : null}
 
-      {!nameViewOpen ? (
+      {advancedSearch ? (
         <FlatList
           data={paginatedSets}
           keyExtractor={(item, idx) => item.id || `${item.name}-${idx}`}
@@ -311,47 +585,6 @@ export default function SearchScreen() {
           )}
         />
       ) : null}
-
-      <Modal visible={filtersOpen} transparent animationType="slide" onRequestClose={() => setFiltersOpen(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modal}>
-            <Text style={styles.modalTitle}>Search Filters</Text>
-            <ScrollView contentContainerStyle={styles.modalContent}>
-              <Text style={styles.modalLabel}>Game</Text>
-              <View style={styles.modalChipRow}>
-                {GAMES.map((item) => (
-                  <Pressable key={item} style={[styles.modalChip, item === game && styles.modalChipActive]} onPress={() => setGame(item)}>
-                    <Text style={[styles.modalChipText, item === game && styles.modalChipTextActive]}>{item}</Text>
-                  </Pressable>
-                ))}
-              </View>
-
-              <Text style={styles.modalLabel}>Language</Text>
-              <View style={styles.modalChipRow}>
-                {LANGS.map((item) => (
-                  <Pressable key={item} style={[styles.modalChip, item === lang && styles.modalChipActive]} onPress={() => setLang(item)}>
-                    <Text style={[styles.modalChipText, item === lang && styles.modalChipTextActive]}>{item}</Text>
-                  </Pressable>
-                ))}
-              </View>
-
-              <Text style={styles.modalLabel}>Set Filter</Text>
-              <TextInput
-                style={styles.modalInput}
-                value={query}
-                onChangeText={setQuery}
-                placeholder="Filter sets..."
-                placeholderTextColor="#7f8797"
-              />
-            </ScrollView>
-            <View style={styles.modalActions}>
-              <Pressable style={styles.modalDoneBtn} onPress={() => setFiltersOpen(false)}>
-                <Text style={styles.modalDoneText}>Done</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
@@ -362,16 +595,28 @@ function createStyles(theme: Theme) {
     heroCard: { backgroundColor: theme.bg2, borderColor: theme.border, borderWidth: 1, borderRadius: 14, padding: 14, marginBottom: 6 },
     title: { color: theme.gold2, fontSize: 24, fontWeight: '800' },
     subtitle: { color: theme.text2, marginTop: 4, fontSize: 13 },
-    filtersSummaryRow: { marginTop: 8, marginBottom: 10, flexDirection: 'row', gap: 8, alignItems: 'center' },
-    filterBtn: { borderRadius: 10, borderWidth: 1, borderColor: theme.gold, backgroundColor: theme.bg2, paddingHorizontal: 12, paddingVertical: 8 },
-    filterBtnText: { color: theme.gold2, fontSize: 12, fontWeight: '700' },
-    summaryChips: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-    summaryChip: { backgroundColor: theme.bg2, borderWidth: 1, borderColor: theme.border, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
-    summaryChipText: { color: theme.text2, fontSize: 11, fontWeight: '600' },
+    advancedToggleRow: { marginTop: 8, marginBottom: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: theme.bg2, borderWidth: 1, borderColor: theme.border, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 },
+    advancedToggleLabel: { color: theme.text2, fontSize: 13, fontWeight: '700' },
+    advancedToggleTrack: { width: 42, height: 24, borderRadius: 12, borderWidth: 1, borderColor: theme.border2, backgroundColor: theme.bg, paddingHorizontal: 2, justifyContent: 'center' },
+    advancedToggleTrackOn: { borderColor: theme.gold, backgroundColor: theme.gold },
+    advancedToggleThumb: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#f3f3f3' },
+    advancedToggleThumbOn: { alignSelf: 'flex-end' },
+    advancedFiltersCard: { backgroundColor: theme.bg2, borderWidth: 1, borderColor: theme.border, borderRadius: 12, padding: 12, marginBottom: 10 },
+    advancedFiltersHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+    advancedFiltersTitle: { color: theme.text, fontSize: 14, fontWeight: '700' },
+    advancedFiltersChevron: { color: theme.text2, fontSize: 14, fontWeight: '700' },
     nameSearchCard: { backgroundColor: theme.bg2, borderWidth: 1, borderColor: theme.border, borderRadius: 12, padding: 12, marginBottom: 10 },
     nameSearchTitle: { color: theme.text, fontSize: 14, fontWeight: '700' },
     nameSearchSubtitle: { color: theme.text3, fontSize: 12, marginTop: 4, marginBottom: 8 },
     nameInput: { borderWidth: 1, borderColor: theme.border, borderRadius: 10, backgroundColor: theme.bg, color: theme.text, paddingHorizontal: 12, paddingVertical: 10 },
+    nameSuggestList: { marginTop: 6, borderWidth: 1, borderColor: theme.border, borderRadius: 10, overflow: 'hidden', backgroundColor: theme.bg },
+    nameSuggestItem: { paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: theme.border, flexDirection: 'row', alignItems: 'center', gap: 8 },
+    nameSuggestThumbWrap: { width: 28, height: 40, borderRadius: 6, overflow: 'hidden', borderWidth: 1, borderColor: theme.border, backgroundColor: theme.bg2 },
+    nameSuggestThumb: { width: '100%', height: '100%' },
+    nameSuggestThumbFallback: { width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' },
+    nameSuggestThumbFallbackText: { color: theme.text3, fontSize: 7, fontWeight: '800' },
+    nameSuggestName: { color: theme.text, fontSize: 12, fontWeight: '700' },
+    nameSuggestMeta: { color: theme.text3, marginTop: 2, fontSize: 10 },
     nameGameRow: { flexDirection: 'row', gap: 8, paddingTop: 10, paddingBottom: 4 },
     nameGameChip: { backgroundColor: theme.bg, borderWidth: 1, borderColor: theme.border, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 7 },
     nameGameChipActive: { borderColor: theme.gold, backgroundColor: theme.bg4 },
@@ -428,10 +673,6 @@ function createStyles(theme: Theme) {
     pageText: { color: theme.text2, fontSize: 12, fontWeight: '600' },
     errorText: { marginTop: 8, color: theme.red },
     emptyText: { color: theme.text2, marginTop: 10 },
-    modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' },
-    modal: { backgroundColor: theme.bg2, borderTopLeftRadius: 16, borderTopRightRadius: 16, borderWidth: 1, borderColor: theme.border2, maxHeight: '86%', paddingTop: 14 },
-    modalTitle: { color: theme.gold2, fontSize: 18, fontWeight: '800', paddingHorizontal: 16, marginBottom: 12 },
-    modalContent: { paddingHorizontal: 16, paddingBottom: 16 },
     modalLabel: { color: theme.text2, fontSize: 12, fontWeight: '700', marginTop: 8, marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.6 },
     modalChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
     modalChip: { backgroundColor: theme.bg, borderWidth: 1, borderColor: theme.border, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8 },
@@ -439,8 +680,5 @@ function createStyles(theme: Theme) {
     modalChipText: { color: theme.text2, fontSize: 12, fontWeight: '600' },
     modalChipTextActive: { color: theme.gold2 },
     modalInput: { borderWidth: 1, borderColor: theme.border, borderRadius: 10, backgroundColor: theme.bg, color: theme.text, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 8 },
-    modalActions: { paddingHorizontal: 16, paddingVertical: 12, borderTopWidth: 1, borderTopColor: theme.border },
-    modalDoneBtn: { borderRadius: 10, borderWidth: 1, borderColor: theme.gold, backgroundColor: theme.gold, paddingVertical: 10, alignItems: 'center' },
-    modalDoneText: { color: '#111', fontSize: 13, fontWeight: '800' },
   });
 }

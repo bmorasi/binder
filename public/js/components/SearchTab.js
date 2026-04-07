@@ -9,6 +9,9 @@ function SearchTab({
   setManualLists,
   searchSetFilter,
   setSearchSetFilter,
+  searchSetsSort,
+  setSearchSetsSort,
+  searchSets,
   selectedSearchSet,
   setSelectedSearchSet,
   selectedSearchSetObj,
@@ -28,9 +31,6 @@ function SearchTab({
   totalSearchSetPages,
   setSearchSetsPage,
   onSearchSetsPageChange,
-  searchCardsPage,
-  totalSearchCardPages,
-  setSearchCardsPage,
   validCardBinderUrls,
   getCardBinderUrl,
   searchCardsRequestRef,
@@ -44,25 +44,189 @@ function SearchTab({
   onBackToSets,
   onPreviewCard,
 }) {
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
   const [globalSearchGame, setGlobalSearchGame] = useState('All');
   const [globalSearchLoading, setGlobalSearchLoading] = useState(false);
   const [globalSearchError, setGlobalSearchError] = useState('');
   const [globalSearchResults, setGlobalSearchResults] = useState([]);
   const [globalSearchViewOpen, setGlobalSearchViewOpen] = useState(false);
+  const [advancedSearch, setAdvancedSearch] = useState(false);
+  const [cardAutoCompleteQuery, setCardAutoCompleteQuery] = useState('');
+  const [cardAutoCompleteOpen, setCardAutoCompleteOpen] = useState(false);
+  const [cardSuggestions, setCardSuggestions] = useState([]);
+  const [setAutoCompleteOpen, setSetAutoCompleteOpen] = useState(false);
+  const [setViewAutoCompleteOpen, setSetViewAutoCompleteOpen] = useState(false);
   const globalSearchInFlightRef = useRef(false);
   const globalSearchAbortRef = useRef(null);
   const globalSearchRequestIdRef = useRef(0);
+  const cardSuggestAbortRef = useRef(null);
+  const cardSuggestCacheRef = useRef(new Map());
+  const lastCardSuggestRef = useRef({ q: '', results: [] });
 
   useEffect(() => {
     return () => {
       if (globalSearchAbortRef.current) {
         globalSearchAbortRef.current.abort();
       }
+      if (cardSuggestAbortRef.current) {
+        cardSuggestAbortRef.current.abort();
+      }
       globalSearchInFlightRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    const q = globalSearchQuery.trim();
+    const id = setTimeout(() => setCardAutoCompleteQuery(q), 140);
+    return () => clearTimeout(id);
+  }, [globalSearchQuery]);
+
+  useEffect(() => {
+    const q = cardAutoCompleteQuery;
+    if (q.length < 2) {
+      setCardSuggestions([]);
+      return;
+    }
+
+    const cacheKey = `${globalSearchGame}|${q.toLowerCase()}`;
+    if (cardSuggestCacheRef.current.has(cacheKey)) {
+      setCardSuggestions(cardSuggestCacheRef.current.get(cacheKey) || []);
+      lastCardSuggestRef.current = { q, results: cardSuggestCacheRef.current.get(cacheKey) || [] };
+      return;
+    }
+
+    const prev = lastCardSuggestRef.current;
+    if (prev.q && q.toLowerCase().startsWith(prev.q.toLowerCase()) && Array.isArray(prev.results) && prev.results.length) {
+      const instant = prev.results
+        .filter((card) => String(card?.name || '').toLowerCase().includes(q.toLowerCase()))
+        .slice(0, 8);
+      if (instant.length) setCardSuggestions(instant);
+    }
+
+    if (cardSuggestAbortRef.current) {
+      cardSuggestAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    cardSuggestAbortRef.current = controller;
+
+    const allGames = globalSearchGame === 'All';
+    const dedupeSuggestions = (list = [], maxItems = 8) => {
+      const deduped = [];
+      const seen = new Set();
+      for (const card of list) {
+        const key = `${card?.name || ''}|${card?.set || ''}|${card?.game || ''}`;
+        if (!card?.name || seen.has(key)) continue;
+        seen.add(key);
+        deduped.push(card);
+        if (deduped.length >= maxItems) break;
+      }
+      return deduped;
+    };
+
+    const balanceSuggestionsByGame = (list = [], maxItems = 8) => {
+      const grouped = new Map();
+      for (const card of dedupeSuggestions(list, 120)) {
+        const game = String(card?.game || 'Unknown');
+        if (!grouped.has(game)) grouped.set(game, []);
+        grouped.get(game).push(card);
+      }
+      const games = Array.from(grouped.keys());
+      const balanced = [];
+      while (balanced.length < maxItems && games.length) {
+        let progressed = false;
+        for (const game of games) {
+          const queue = grouped.get(game) || [];
+          if (!queue.length) continue;
+          balanced.push(queue.shift());
+          progressed = true;
+          if (balanced.length >= maxItems) break;
+        }
+        if (!progressed) break;
+      }
+      return dedupeSuggestions(balanced, maxItems);
+    };
+
+    const run = async () => {
+      try {
+        if (allGames) {
+          let merged = [];
+          await Promise.allSettled(
+            TCG_GAMES.map(async (game) => {
+              const batch = await API.searchCards(q, game, false, { signal: controller.signal }, 12);
+              if (controller.signal.aborted) return;
+              if (Array.isArray(batch) && batch.length) {
+                merged = dedupeSuggestions([...merged, ...batch], 120);
+                setCardSuggestions(balanceSuggestionsByGame(merged, 8));
+              }
+            })
+          );
+          if (controller.signal.aborted) return;
+          const finalList = balanceSuggestionsByGame(merged, 8);
+          cardSuggestCacheRef.current.set(cacheKey, finalList);
+          lastCardSuggestRef.current = { q, results: finalList };
+          setCardSuggestions(finalList);
+          return;
+        }
+
+        const results = await API.searchCards(q, globalSearchGame, false, { signal: controller.signal }, 12);
+        if (controller.signal.aborted) return;
+        const finalList = dedupeSuggestions(Array.isArray(results) ? results : []);
+        cardSuggestCacheRef.current.set(cacheKey, finalList);
+        lastCardSuggestRef.current = { q, results: finalList };
+        setCardSuggestions(finalList);
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        setCardSuggestions([]);
+      }
+    };
+    run();
+
+    return () => controller.abort();
+  }, [cardAutoCompleteQuery, globalSearchGame]);
+
+  const setSuggestions = (() => {
+    const q = String(searchSetFilter || '').trim().toLowerCase();
+    if (q.length < 1) return [];
+    const source = Array.isArray(searchSets) ? searchSets : [];
+    return source
+      .filter((set) => String(set?.name || '').toLowerCase().includes(q) || String(set?.code || '').toLowerCase().includes(q))
+      .slice(0, 8)
+      .map((set) => ({
+        label: [set?.name, set?.code].filter(Boolean).join(' • '),
+        value: String(set?.name || ''),
+      }));
+  })();
+
+  const setViewCardSuggestions = (() => {
+    const q = String(searchSetQuery || '').trim().toLowerCase();
+    if (q.length < 1) return [];
+    const source = Array.isArray(filteredSearchCards) ? filteredSearchCards : [];
+    const seen = new Set();
+    const suggestions = [];
+    for (const card of source) {
+      const name = String(card?.name || '').trim();
+      if (!name) continue;
+      const key = `${name.toLowerCase()}|${String(card?.setCode || '')}|${String(card?.number || '')}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      suggestions.push(card);
+      if (suggestions.length >= 8) break;
+    }
+    return suggestions;
+  })();
+
+  function mergeUniqueCards(existing, incoming) {
+    const map = new Map();
+    for (const card of existing || []) {
+      const key = card?.apiId || `${card?.name}-${card?.setCode}-${card?.game}`;
+      if (key) map.set(String(key), card);
+    }
+    for (const card of incoming || []) {
+      const key = card?.apiId || `${card?.name}-${card?.setCode}-${card?.game}`;
+      if (key && !map.has(String(key))) map.set(String(key), card);
+    }
+    return Array.from(map.values());
+  }
 
   async function runGlobalCardSearch() {
     if (globalSearchInFlightRef.current) return;
@@ -85,13 +249,43 @@ function SearchTab({
     setGlobalSearchLoading(true);
     setGlobalSearchError('');
     setGlobalSearchViewOpen(true);
+    setGlobalSearchResults([]);
     try {
       const allGames = globalSearchGame === 'All';
-      const results = await API.searchCards(q, allGames ? 'MTG' : globalSearchGame, allGames, { signal: controller.signal });
-      if (requestId !== globalSearchRequestIdRef.current) return;
-      setGlobalSearchResults(Array.isArray(results) ? results : []);
-      if (!Array.isArray(results) || results.length === 0) {
-        setGlobalSearchError('No matching cards found. Try card name, set name, or a combined query like "Pikachu Base Set".');
+      if (allGames) {
+        let merged = [];
+        const gameErrors = [];
+        await Promise.allSettled(
+          TCG_GAMES.map(async (game) => {
+            try {
+              const batch = await API.searchCards(q, game, false, { signal: controller.signal });
+              if (requestId !== globalSearchRequestIdRef.current || controller.signal.aborted) return;
+              if (Array.isArray(batch) && batch.length) {
+                merged = mergeUniqueCards(merged, batch);
+                setGlobalSearchResults(merged);
+              }
+            } catch (err) {
+              if (err?.name !== 'AbortError') gameErrors.push(err);
+            }
+          })
+        );
+
+        if (requestId !== globalSearchRequestIdRef.current || controller.signal.aborted) return;
+
+        if (!merged.length) {
+          if (gameErrors.length === TCG_GAMES.length) {
+            setGlobalSearchError('Card name search failed.');
+          } else {
+            setGlobalSearchError('No matching cards found. Try card name, set name, or a combined query like "Pikachu Base Set".');
+          }
+        }
+      } else {
+        const results = await API.searchCards(q, globalSearchGame, false, { signal: controller.signal });
+        if (requestId !== globalSearchRequestIdRef.current) return;
+        setGlobalSearchResults(Array.isArray(results) ? results : []);
+        if (!Array.isArray(results) || results.length === 0) {
+          setGlobalSearchError('No matching cards found. Try card name, set name, or a combined query like "Pikachu Base Set".');
+        }
       }
     } catch (err) {
       if (err?.name === 'AbortError') return;
@@ -141,35 +335,137 @@ function SearchTab({
     setTargetList(value);
   }
 
+  function handleAdvancedSearchToggle(enabled) {
+    setAdvancedSearch(enabled);
+    if (!enabled) setSelectedSearchSet('');
+  }
+
   return (
     <>
       <div className="toolbar">
-        <select className="list-select" value={targetList} onChange={e => handleTargetListChange(e.target.value)}>
-          <option value="">Select a list…</option>
-          {lists.map(list => <option key={list.id} value={list.id}>{list.name}</option>)}
-          <option value="__CREATE__">+ Create new list</option>
-        </select>
-        <button className="add-btn" type="button" onClick={() => setFiltersOpen(true)}>Filters</button>
-        <div className="search-filter-summary">
-          <span>{searchGame}</span>
-          <span>{searchSetLanguage}</span>
-          <span>{searchSetFilter.trim() ? `"${searchSetFilter.trim()}"` : 'All sets'}</span>
-        </div>
+        <label className="search-toolbar-control search-toolbar-control-wide">
+          <span>Add Cards To List</span>
+          <select className="list-select" value={targetList} onChange={e => handleTargetListChange(e.target.value)} title="Choose which list receives cards from search/scanner actions">
+            <option value="">Select a list…</option>
+            {lists.map(list => <option key={list.id} value={list.id}>{list.name}</option>)}
+            <option value="__CREATE__">+ Create new list</option>
+          </select>
+        </label>
+
+        <label className="search-toggle-inline" title="Enable to browse sets and filter within sets. Disable to use card name search.">
+          <span className="search-toggle-label">Advanced Search</span>
+          <span className="toggle">
+            <input type="checkbox" checked={advancedSearch} onChange={e => handleAdvancedSearchToggle(e.target.checked)} />
+            <span className="toggle-track"><span className="toggle-thumb" /></span>
+          </span>
+        </label>
       </div>
 
-      <div className="folder-block" style={{ marginBottom: 12 }}>
+      {advancedSearch && !selectedSearchSet ? (
+        <div className="search-inline-filters">
+          <label className="search-inline-filter">
+            <span>Game</span>
+            <select value={searchGame} onChange={e => {
+              resetSearchViewForSourceChange();
+              setSearchGame(e.target.value);
+            }}>
+              {TCG_GAMES.map(g => <option key={g}>{g}</option>)}
+            </select>
+          </label>
+
+          <label className="search-inline-filter">
+            <span>Language</span>
+            <select value={searchSetLanguage} onChange={e => {
+              resetSearchViewForSourceChange();
+              setSearchSetLanguage(e.target.value);
+            }}>
+              {SET_LANGUAGES.map(lang => <option key={lang} value={lang}>{lang}</option>)}
+            </select>
+          </label>
+
+          <label className="search-inline-filter">
+            <span>Set Order</span>
+            <select value={searchSetsSort} onChange={e => setSearchSetsSort(e.target.value)}>
+              <option value="newest">Newest to Oldest</option>
+              <option value="oldest">Oldest to Newest</option>
+            </select>
+          </label>
+
+          <label className="search-inline-filter search-inline-filter-wide">
+            <span>Set Filter</span>
+            <div className="search-wrap">
+              <input
+                value={searchSetFilter}
+                onChange={e => setSearchSetFilter(e.target.value)}
+                onFocus={() => setSetAutoCompleteOpen(true)}
+                onBlur={() => setTimeout(() => setSetAutoCompleteOpen(false), 120)}
+                placeholder="Filter sets…"
+              />
+              {setAutoCompleteOpen && setSuggestions.length ? (
+                <div className="search-results">
+                  {setSuggestions.map((item, idx) => (
+                    <div
+                      key={`set-suggest-${idx}`}
+                      className="search-result-item"
+                      onMouseDown={() => {
+                        setSearchSetFilter(item.value);
+                        setSetAutoCompleteOpen(false);
+                      }}
+                    >
+                      <div className="sri-info">
+                        <div className="sri-name">{item.label}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          </label>
+        </div>
+      ) : null}
+
+      {!selectedSearchSet ? (
+      <div className="folder-block autocomplete-panel" style={{ marginBottom: 12 }}>
         <div className="folder-content">
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
-              className="search-input"
-              style={{ minWidth: 220, flex: 1 }}
-              value={globalSearchQuery}
-              onChange={e => setGlobalSearchQuery(e.target.value)}
-              placeholder="Search card name, set name, or both (e.g. Charizard Base Set)"
-              onKeyDown={e => {
-                if (e.key === 'Enter') runGlobalCardSearch();
-              }}
-            />
+            <div className="search-wrap" style={{ minWidth: 220, flex: 1 }}>
+              <input
+                className="search-input"
+                style={{ width: '100%' }}
+                value={globalSearchQuery}
+                onChange={e => setGlobalSearchQuery(e.target.value)}
+                onFocus={() => setCardAutoCompleteOpen(true)}
+                onBlur={() => setTimeout(() => setCardAutoCompleteOpen(false), 120)}
+                placeholder="Search card name, set name, or both (e.g. Charizard Base Set)"
+                onKeyDown={e => {
+                  if (e.key === 'Enter') runGlobalCardSearch();
+                }}
+              />
+              {cardAutoCompleteOpen && cardSuggestions.length ? (
+                <div className="search-results">
+                  {cardSuggestions.map((card, idx) => (
+                    <div
+                      key={`card-suggest-${card.apiId || `${card.name}-${card.setCode}-${idx}`}`}
+                      className="search-result-item"
+                      onMouseDown={() => {
+                        setGlobalSearchQuery(card?.name || '');
+                        setCardAutoCompleteOpen(false);
+                      }}
+                    >
+                      {card?.imageUrl ? (
+                        <img className="sri-thumb" src={card.imageUrl} alt={card?.name || 'Card'} loading="lazy" />
+                      ) : (
+                        <div className="sri-thumb-ph">🃏</div>
+                      )}
+                      <div className="sri-info">
+                        <div className="sri-name">{card?.name || 'Unknown card'}</div>
+                        <div className="sri-sub">{[card?.game, card?.set, card?.setCode].filter(Boolean).join(' • ')}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
             <select
               className="game-search-select"
               style={{ width: 'auto', minWidth: 140 }}
@@ -191,13 +487,15 @@ function SearchTab({
             <div style={{ marginTop: 12 }}>
               <div className="toolbar" style={{ alignItems:'center', marginBottom: 10 }}>
                 <button className="btn-cancel" type="button" onClick={() => setGlobalSearchViewOpen(false)}>
-                  ← Back to sets
+                  ← Back to card search
                 </button>
                 <div style={{ color: 'var(--text2)', fontSize: 12 }}>
                   Card search results ({globalSearchResults.length})
                 </div>
               </div>
-              {globalSearchResults.length ? (
+              {globalSearchLoading ? (
+              <div className="loading-ring" />
+              ) : globalSearchResults.length ? (
               <div className="card-grid">
                 {globalSearchResults.map(card => (
                   <SearchResultCard
@@ -217,9 +515,10 @@ function SearchTab({
           ) : null}
         </div>
       </div>
+      ) : null}
 
 
-      {!globalSearchViewOpen && !selectedSearchSet ? (
+      {advancedSearch && !globalSearchViewOpen && !selectedSearchSet ? (
         <>
           <div style={{ marginTop: 16 }}>
             {searchSwitchingGame || searchLoadingSets || !searchSetsAreCurrent ? <div className="loading-ring" /> : (
@@ -253,13 +552,12 @@ function SearchTab({
             ) : null}
           </div>
         </>
-      ) : (!globalSearchViewOpen ? (
+      ) : (advancedSearch && !globalSearchViewOpen ? (
         <>
           <div className="toolbar" style={{ alignItems:'center' }}>
             <button className="add-btn" type="button" onClick={onBackToSets}>← Back to sets</button>
             <div className="search-view-title">{selectedSearchSetObj?.name || 'Selected Set'} {selectedSearchSetObj?.code ? `(${selectedSearchSetObj.code})` : ''}</div>
             <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-              <button className="btn-cancel" type="button" onClick={() => setFiltersOpen(true)}>Filters</button>
               {(() => {
                 const buyUrl = selectedSearchSetObj ? getCardBinderUrl(searchGame, selectedSearchSetObj.code || selectedSearchSetObj.id, selectedSearchSetObj.name) : null;
                 return buyUrl && validCardBinderUrls.has(buyUrl) ? (
@@ -269,6 +567,61 @@ function SearchTab({
                 ) : null;
               })()}
             </div>
+          </div>
+          <div className="search-inline-filters" style={{ marginTop: 10 }}>
+            <label className="search-inline-filter search-inline-filter-wide">
+              <span>Card Filter</span>
+              <div className="search-wrap">
+                <input
+                  value={searchSetQuery}
+                  onChange={e => setSearchSetQuery(e.target.value)}
+                  onFocus={() => setSetViewAutoCompleteOpen(true)}
+                  onBlur={() => setTimeout(() => setSetViewAutoCompleteOpen(false), 120)}
+                  placeholder="Filter cards in set…"
+                />
+                {setViewAutoCompleteOpen && setViewCardSuggestions.length ? (
+                  <div className="search-results">
+                    {setViewCardSuggestions.map((card, idx) => (
+                      <div
+                        key={`set-card-suggest-${card.apiId || `${card.name}-${card.setCode}-${idx}`}`}
+                        className="search-result-item"
+                        onMouseDown={() => {
+                          setSearchSetQuery(card?.name || '');
+                          setSetViewAutoCompleteOpen(false);
+                        }}
+                      >
+                        {card?.imageUrl ? (
+                          <img className="sri-thumb" src={card.imageUrl} alt={card?.name || 'Card'} loading="lazy" />
+                        ) : (
+                          <div className="sri-thumb-ph">🃏</div>
+                        )}
+                        <div className="sri-info">
+                          <div className="sri-name">{card?.name || 'Unknown card'}</div>
+                          <div className="sri-sub">{[card?.number, card?.rarity].filter(Boolean).join(' • ')}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            </label>
+
+            <label className="search-inline-filter">
+              <span>Sort</span>
+              <select value={cardsSort} onChange={e => setCardsSort(e.target.value)}>
+                <option value="number">Number</option>
+                <option value="name">Name</option>
+                <option value="rarity">Rarity</option>
+              </select>
+            </label>
+
+            <label className="search-inline-filter">
+              <span>Direction</span>
+              <select value={cardsSortDir} onChange={e => setCardsSortDir(e.target.value)}>
+                <option value="asc">Ascending</option>
+                <option value="desc">Descending</option>
+              </select>
+            </label>
           </div>
           <div style={{ marginTop: 16 }}>
             {searchSwitchingGame ? (
@@ -292,79 +645,9 @@ function SearchTab({
                 </div>
               )
             )}
-            {!searchSwitchingGame && !searchLoadingCards && totalSearchCardPages > 1 ? (
-              <div className="pagination-row">
-                <button className="btn-cancel" onClick={() => setSearchCardsPage(Math.max(1, searchCardsPage - 1))} disabled={searchCardsPage <= 1}>Prev</button>
-                <span className="pagination-label">Cards page {searchCardsPage} / {totalSearchCardPages}</span>
-                <button className="btn-cancel" onClick={() => setSearchCardsPage(Math.min(totalSearchCardPages, searchCardsPage + 1))} disabled={searchCardsPage >= totalSearchCardPages}>Next</button>
-              </div>
-            ) : null}
           </div>
         </>
       ) : null)}
-
-      {filtersOpen ? (
-        <div className="overlay" onClick={() => setFiltersOpen(false)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
-            <h2>Search Filters</h2>
-
-            <div className="field">
-              <label>Game</label>
-              <select value={searchGame} onChange={e => {
-                resetSearchViewForSourceChange();
-                setSearchGame(e.target.value);
-              }}>
-                {TCG_GAMES.map(g => <option key={g}>{g}</option>)}
-              </select>
-            </div>
-
-            <div className="field">
-              <label>Language</label>
-              <select value={searchSetLanguage} onChange={e => {
-                resetSearchViewForSourceChange();
-                setSearchSetLanguage(e.target.value);
-              }}>
-                {SET_LANGUAGES.map(lang => <option key={lang} value={lang}>{lang}</option>)}
-              </select>
-            </div>
-
-            <div className="field">
-              <label>Set Filter</label>
-              <input value={searchSetFilter} onChange={e => setSearchSetFilter(e.target.value)} placeholder="Filter sets…" />
-            </div>
-
-            {selectedSearchSet ? (
-              <>
-                <div className="field">
-                  <label>Card Filter</label>
-                  <input value={searchSetQuery} onChange={e => setSearchSetQuery(e.target.value)} placeholder="Filter cards in set…" />
-                </div>
-
-                <div className="field">
-                  <label>Sort</label>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <select style={{ flex: 1 }} value={cardsSort} onChange={e => setCardsSort(e.target.value)}>
-                      <option value="number">Number</option>
-                      <option value="name">Name</option>
-                      <option value="rarity">Rarity</option>
-                    </select>
-                    <button
-                      type="button"
-                      style={{ padding: '0 10px', background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 'var(--r)', color: 'var(--text1)', cursor: 'pointer', fontWeight: 700, fontSize: 15 }}
-                      title={cardsSortDir === 'asc' ? 'Ascending' : 'Descending'}
-                      onClick={() => setCardsSortDir(d => d === 'asc' ? 'desc' : 'asc')}
-                    >{cardsSortDir === 'asc' ? '↑' : '↓'}</button>
-                  </div>
-                </div>
-              </>
-            ) : null}
-
-            <div className="modal-actions">
-              <button className="btn-save" type="button" onClick={() => setFiltersOpen(false)}>Done</button>
-            </div>
-          </div>
-        </div>
-      ) : null}
 
     </>
   );

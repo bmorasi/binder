@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { BinderApi } from '@/lib/api';
 import { getAllLists, MobileList } from '@/lib/lists';
@@ -43,6 +43,21 @@ export default function CardDetailsScreen() {
   const [editForm, setEditForm] = useState({ quantity, condition, foil, notes, priority, listId });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  const cardmarketGamePath: Record<string, string> = {
+    MTG: 'Magic',
+    'Pokémon': 'Pokemon',
+    'Yu-Gi-Oh!': 'Yugioh',
+    Lorcana: 'Lorcana',
+    Riftbound: 'riftbound',
+    'One Piece': 'OnePiece',
+  };
+
+  const cardmarketQuery = [String(params.name || ''), String(params.setCode || params.set || '')]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  const cardmarketUrl = `https://www.cardmarket.com/en/${cardmarketGamePath[String(params.game || '')] || 'Pokemon'}/Products/Search?searchString=${encodeURIComponent(cardmarketQuery)}`;
 
   useEffect(() => {
     const loadLists = async () => {
@@ -102,6 +117,15 @@ export default function CardDetailsScreen() {
     }
   }
 
+  async function openCardmarket() {
+    try {
+      const canOpen = await Linking.canOpenURL(cardmarketUrl);
+      if (canOpen) await Linking.openURL(cardmarketUrl);
+    } catch {
+      // Ignore open failures; detail view still works normally.
+    }
+  }
+
   return (
     <>
       <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -110,11 +134,16 @@ export default function CardDetailsScreen() {
             <Text style={styles.title}>{params.name || 'Card Details'}</Text>
             <Text style={styles.subtitle}>{[params.game, params.set].filter(Boolean).join(' • ')}</Text>
           </View>
-          {isOwned && (
-            <Pressable style={styles.editBtn} onPress={() => setShowEditModal(true)}>
-              <Text style={styles.editBtnText}>Edit</Text>
+          <View style={styles.headerActions}>
+            <Pressable style={styles.marketBtn} onPress={openCardmarket}>
+              <Text style={styles.marketBtnText}>Cardmarket</Text>
             </Pressable>
-          )}
+            {isOwned && (
+              <Pressable style={styles.editBtn} onPress={() => setShowEditModal(true)}>
+                <Text style={styles.editBtnText}>Edit</Text>
+              </Pressable>
+            )}
+          </View>
         </View>
 
         {params.imageUrl ? (
@@ -298,6 +327,9 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#12141a' },
   content: { padding: 16, paddingBottom: 24 },
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  marketBtn: { borderRadius: 8, borderWidth: 1, borderColor: '#cba255', backgroundColor: '#3a2d18', paddingHorizontal: 12, paddingVertical: 8 },
+  marketBtnText: { color: '#f0cc88', fontWeight: '700', fontSize: 12 },
   editBtn: { borderRadius: 8, borderWidth: 1, borderColor: '#8db26c', backgroundColor: '#2c3d23', paddingHorizontal: 12, paddingVertical: 8 },
   editBtnText: { color: '#8db26c', fontWeight: '700', fontSize: 12 },
   title: { color: '#efe6d1', fontSize: 24, fontWeight: '700' },
