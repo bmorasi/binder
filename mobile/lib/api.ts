@@ -43,6 +43,8 @@ export type BinderSet = {
 
 export type SharedWishlist = {
   code: string;
+  list: string;
+  type?: 'snapshot' | 'live';
   cards: BinderCard[];
   createdAt: string;
 };
@@ -121,14 +123,24 @@ export const BinderApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
-  createShare: (listId: string, list: string, userId: string) =>
-    requestJson<{ code: string; error?: string }>('/api/share', {
+  createShare: (listId: string, list: string, userId: string, type: 'snapshot' | 'live' = 'snapshot') =>
+    requestJson<{ code: string; type?: string; error?: string }>('/api/share', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ listId, list, userId }),
+      body: JSON.stringify({ listId, list, userId, type }),
     }),
   getShare: (code: string) =>
     requestJson<SharedWishlist & { error?: string }>(`/api/share/${code}`),
+  getLiveShareCards: (code: string) =>
+    requestJson<BinderCard[]>(`/api/share/${code}/cards`),
+  addCardToLiveShare: (code: string, card: Partial<BinderCard>) =>
+    requestJson<BinderCard>(`/api/share/${code}/cards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(card),
+    }),
+  deleteCardFromLiveShare: (code: string, cardId: string) =>
+    requestJson<{ success: boolean }>(`/api/share/${code}/cards/${cardId}`, { method: 'DELETE' }),
   scanCard: async (formData: FormData) => {
     const res = await fetch(`${API_BASE_URL}/api/scan-card`, {
       method: 'POST',
