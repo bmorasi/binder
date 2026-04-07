@@ -25,6 +25,30 @@ const upload = multer({
   limits: { fileSize: 8 * 1024 * 1024 },
 });
 const SCAN_FEEDBACK_FILE = path.join(__dirname, "scan-feedback.jsonl");
+const SEARCH_CACHE_TTL_MS = 30 * 1000;
+const SEARCH_CACHE_MAX_ENTRIES = 400;
+const searchCardCache = new Map();
+
+function getSearchCache(key) {
+  const entry = searchCardCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    searchCardCache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function setSearchCache(key, value) {
+  searchCardCache.set(key, {
+    value,
+    expiresAt: Date.now() + SEARCH_CACHE_TTL_MS,
+  });
+  if (searchCardCache.size > SEARCH_CACHE_MAX_ENTRIES) {
+    const firstKey = searchCardCache.keys().next().value;
+    if (firstKey) searchCardCache.delete(firstKey);
+  }
+}
 
 // ─── MongoDB Schemas ──────────────────────────────────────────────────────────
 const cardSchema = new mongoose.Schema(
@@ -622,29 +646,38 @@ async function resolvePokemonByHints({ setCodes = [], numbers = [], lang = "EN" 
 }
 
 app.get("/api/search-card", async (req, res) => {
-  const { q = "", game = "MTG", allGames = "false" } = req.query;
+  const { q = "", game = "MTG", allGames = "false", limit = "120" } = req.query;
   if (!q.trim()) return res.json([]);
 
+  const maxResults = Math.max(1, Math.min(120, Number(limit) || 120));
+  const allGamesEnabled = String(allGames).toLowerCase() === "true";
+  const cacheKey = `${String(q).trim().toLowerCase()}|${String(game)}|${allGamesEnabled ? "all" : "single"}|${maxResults}`;
+  const cached = getSearchCache(cacheKey);
+  if (cached) return res.json(cached);
+
   try {
-    if (String(allGames).toLowerCase() === "true") {
+    if (allGamesEnabled) {
       const gamesToSearch = ["MTG", "Pokémon", "Yu-Gi-Oh!", "Lorcana", "Riftbound", "One Piece"];
       const merged = new Map();
 
-      for (const g of gamesToSearch) {
-        const result = await searchCardsByGame(q, g);
-        for (const card of result || []) {
+      const settledResults = await Promise.allSettled(gamesToSearch.map((g) => searchCardsByGame(q, g)));
+      settledResults.forEach((state, idx) => {
+        if (state.status !== "fulfilled") return;
+        const g = gamesToSearch[idx];
+        for (const card of state.value || []) {
           const key = String(card?.apiId || `${card?.name}-${card?.setCode}-${card?.game || g}`);
           if (!merged.has(key)) merged.set(key, card);
         }
-      }
+      });
 
       const ranked = Array.from(merged.values())
         .map((card) => ({ card, score: scoreSearchCardResult(card, q) }))
         .filter((item) => isStrongSearchCardMatch(item.card, q, item.score))
         .sort((a, b) => b.score - a.score)
         .map((item) => item.card)
-        .slice(0, 120);
+        .slice(0, maxResults);
 
+      setSearchCache(cacheKey, ranked);
       return res.json(ranked);
     }
 
@@ -654,7 +687,8 @@ app.get("/api/search-card", async (req, res) => {
       .filter((item) => isStrongSearchCardMatch(item.card, q, item.score))
       .sort((a, b) => b.score - a.score)
       .map((item) => item.card)
-      .slice(0, 120);
+      .slice(0, maxResults);
+    setSearchCache(cacheKey, ranked);
     res.json(ranked);
   } catch (err) {
     console.error("Card search proxy error:", err.message);

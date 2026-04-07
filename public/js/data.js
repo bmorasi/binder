@@ -53,10 +53,11 @@ const API = {
   getLiveShareCards:      (code) => requestJson(`/api/share/${code}/cards`),
   addCardToLiveShare:     (code, card) => requestJson(`/api/share/${code}/cards`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(card) }),
   deleteCardFromLiveShare:(code, cardId) => requestJson(`/api/share/${code}/cards/${cardId}`, { method:'DELETE' }),
-  searchCards:  (q, game='MTG', allGames=false, options={}) => requestJson(appendQuery('/api/search-card', {
+  searchCards:  (q, game='MTG', allGames=false, options={}, limit='') => requestJson(appendQuery('/api/search-card', {
     q,
     game,
     allGames: allGames ? 'true' : '',
+    limit: limit ? String(limit) : '',
   }), options),
   scanCard: async (file, game='MTG', lang='EN', allGames=false) => {
     const form = new FormData();
