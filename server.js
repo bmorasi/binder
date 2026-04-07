@@ -57,6 +57,8 @@ const shareSchema = new mongoose.Schema({
   code:      { type: String, required: true, unique: true, uppercase: true },
   list:      { type: String, required: true },
   listId:    { type: String, default: '' },
+  userId:    { type: String, default: '' },
+  type:      { type: String, enum: ['snapshot', 'live'], default: 'snapshot' },
   cards:     [Object],
   createdAt: { type: Date, default: Date.now, expires: 60 * 60 * 24 * 30 },
 });
@@ -98,7 +100,7 @@ function startChangeStream() {
 // ─── Card Search Proxy ────────────────────────────────────────────────────────
 // All TCG APIs are proxied through our server to avoid CORS issues and to
 // normalise different response shapes into one consistent format:
-//   { apiId, name, set, setCode, game, language, imageUrl, typeLine, rarity }
+//   { apiId, name, set, setCode, game, language, imageUrl, typeLine, rarity, marketPrice }
 //
 // Supported games / APIs:
 //   MTG       → Scryfall          (api.scryfall.com)         — no key needed
@@ -126,6 +128,7 @@ async function searchCardsByGame(q, game = "MTG") {
           set: c.set_name,
           setCode: String(c.set || "").toUpperCase(),
           language: c.lang || "EN",
+          prices: c.prices,
           image_uris: c.image_uris,
           card_faces: c.card_faces,
           type_line: c.type_line,
@@ -147,6 +150,8 @@ async function searchCardsByGame(q, game = "MTG") {
           name: c.name,
           set: c.set?.name,
           setCode: c.set?.id,
+          tcgplayer: c.tcgplayer,
+          cardmarket: c.cardmarket,
           imageUrl: c.images?.large || c.images?.small || "",
           types: c.types,
           rarity: c.rarity,
@@ -170,6 +175,7 @@ async function searchCardsByGame(q, game = "MTG") {
             name: c.name,
             set: printing.set_name,
             setCode: printing.set_code,
+            card_prices: c.card_prices,
             imageUrl: c.card_images?.[0]?.image_url_small || c.card_images?.[0]?.image_url || "",
             type: c.type,
             rarity: printing.set_rarity,
@@ -192,10 +198,14 @@ async function searchCardsByGame(q, game = "MTG") {
           Name: c.Name,
           Set_Name: c.Set_Name,
           Set_ID: c.Set_ID,
+          prices: c.prices,
+          price: c.price,
           Image: c.Image,
           Type: c.Type,
           Rarity: c.Rarity,
-          description: c.Text || c.text || c.Abilities || c.abilities,
+          description: c.Text,
+          text: c.text,
+          abilities: c.abilities,
         }, game, "EN"));
       }
     }
@@ -211,6 +221,8 @@ async function searchCardsByGame(q, game = "MTG") {
           name: c.name,
           set: c.set?.label,
           setCode: c.set?.set_id,
+          market_price: c.market_price,
+          price: c.price,
           imageUrl: c.media?.image_url,
           typeLine: c.classification?.type,
           rarity: c.classification?.rarity,
@@ -235,10 +247,17 @@ async function searchCardsByGame(q, game = "MTG") {
           setId: c.setId,
           image_url: c.image_url,
           imageUrl: c.imageUrl,
+          price: c.price,
+          prices: c.prices,
+          tcgplayer: c.tcgplayer,
+          cardmarket: c.cardmarket,
           card_type: c.card_type,
           type: c.type,
           rarity: c.rarity,
-          description: c.effect || c.text || c.card_effect,
+          description: c.description,
+          effect: c.effect,
+          text: c.text,
+          card_effect: c.card_effect,
         }, game, "EN"));
       }
     }
@@ -384,6 +403,8 @@ async function resolvePokemonByHints({ setCodes = [], numbers = [], lang = "EN" 
         name: c.name,
         set: c.set?.name,
         setCode: c.set?.id,
+        tcgplayer: c.tcgplayer,
+        cardmarket: c.cardmarket,
         imageUrl: c.image ? `${c.image}/high.webp` : "",
         types: c.types,
         rarity: c.rarity,
@@ -582,6 +603,84 @@ const toNumberOrZero = (value) => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
+const toFiniteNumber = (value) => {
+  if (value === undefined || value === null || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+const firstNumber = (...values) => {
+  for (const value of values) {
+    const parsed = toFiniteNumber(value);
+    if (parsed !== null) return parsed;
+  }
+  return null;
+};
+
+function extractText(value, depth = 0) {
+  if (depth > 4 || value === undefined || value === null) return "";
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number") return String(value);
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => extractText(item, depth + 1))
+      .filter(Boolean)
+      .join(" ")
+      .trim();
+  }
+  if (typeof value === "object") {
+    const preferredKeys = ["en", "EN", "english", "text", "description", "effect", "value", "oracle_text", "name"];
+    for (const key of preferredKeys) {
+      if (!(key in value)) continue;
+      const extracted = extractText(value[key], depth + 1);
+      if (extracted) return extracted;
+    }
+    for (const nested of Object.values(value)) {
+      const extracted = extractText(nested, depth + 1);
+      if (extracted) return extracted;
+    }
+  }
+  return "";
+}
+
+function extractMarketPrice(raw = {}, game = "") {
+  if (game === "MTG") {
+    const usd = firstNumber(raw.prices?.usd, raw.prices?.usd_foil, raw.prices?.usd_etched);
+    if (usd !== null) return { price: usd, currency: "USD", source: "Scryfall" };
+    const eur = firstNumber(raw.prices?.eur, raw.prices?.eur_foil);
+    if (eur !== null) return { price: eur, currency: "EUR", source: "Scryfall" };
+  }
+
+  if (game === "Pokémon") {
+    const cardmarket = firstNumber(raw.cardmarket?.prices?.trendPrice, raw.cardmarket?.prices?.averageSellPrice);
+    if (cardmarket !== null) return { price: cardmarket, currency: "EUR", source: "PokemonTCG/Cardmarket" };
+    const tcgMarket = firstNumber(
+      raw.tcgplayer?.prices?.holofoil?.market,
+      raw.tcgplayer?.prices?.normal?.market,
+      raw.tcgplayer?.prices?.reverseHolofoil?.market,
+      raw.tcgplayer?.prices?.firstEditionHolofoil?.market,
+      raw.tcgplayer?.prices?.firstEditionNormal?.market,
+      raw.tcgplayer?.prices?.unlimitedHolofoil?.market,
+      raw.tcgplayer?.prices?.unlimitedNormal?.market
+    );
+    if (tcgMarket !== null) return { price: tcgMarket, currency: "USD", source: "PokemonTCG/TCGplayer" };
+  }
+
+  if (game === "Yu-Gi-Oh!") {
+    const cp = raw.card_prices?.[0] || {};
+    const tcg = firstNumber(cp.tcgplayer_price);
+    if (tcg !== null) return { price: tcg, currency: "USD", source: "YGOProDeck/TCGplayer" };
+    const cardmarket = firstNumber(cp.cardmarket_price);
+    if (cardmarket !== null) return { price: cardmarket, currency: "EUR", source: "YGOProDeck/Cardmarket" };
+  }
+
+  const generic = firstNumber(raw.market_price, raw.marketPrice, raw.price, raw.prices?.market, raw.prices?.usd, raw.prices?.eur);
+  if (generic !== null) return { price: generic, currency: raw.prices?.eur ? "EUR" : "USD", source: game || "unknown" };
+
+  return { price: null, currency: "", source: "" };
+}
+
 const normalizeSetItem = (raw, game, language = "EN") => {
   const id = firstNonEmpty(raw.id, raw.set_id, raw.Set_ID, raw.code, raw.setCode, raw.set_num, raw.set_name, raw.name, raw.Name);
   const name = firstNonEmpty(raw.name, raw.Name, raw.set_name, raw.setName, raw.label, id);
@@ -610,21 +709,23 @@ const normalizeCardItem = (raw, game, language = "EN", fallback = {}) => {
   const rarity = firstNonEmpty(raw.rarity, raw.set_rarity, raw.Rarity);
   const requestedLanguage = String(fallback.requestedLanguage || language || "EN").toUpperCase();
   const imageLanguage = String(fallback.imageLanguage || language || "EN").toUpperCase();
+  const market = extractMarketPrice(raw, game);
   const description = firstNonEmpty(
-    raw.description,
-    raw.desc,
-    raw.text,
-    raw.effect,
-    raw.oracle_text,
-    raw.flavorText,
-    raw.flavor_text,
-    raw.card_faces?.[0]?.oracle_text,
-    raw.card_faces?.[0]?.text,
-    raw.rules,
-    raw.rule_text,
-    raw.abilitiesText,
-    Array.isArray(raw.abilities) ? raw.abilities.map((item) => item?.text || item?.name || "").filter(Boolean).join(" ") : "",
-    Array.isArray(raw.attacks) ? raw.attacks.map((item) => item?.text || "").filter(Boolean).join(" ") : ""
+    extractText(raw.description),
+    extractText(raw.desc),
+    extractText(raw.text),
+    extractText(raw.effect),
+    extractText(raw.oracle_text),
+    extractText(raw.flavorText),
+    extractText(raw.flavor_text),
+    extractText(raw.card_faces?.[0]?.oracle_text),
+    extractText(raw.card_faces?.[0]?.text),
+    extractText(raw.rules),
+    extractText(raw.rule_text),
+    extractText(raw.abilitiesText),
+    extractText(raw.abilities),
+    extractText(raw.attacks),
+    extractText(raw.card_effect)
   );
   return {
     apiId: apiId || `${game}-${setCode || set}-${name}`,
@@ -638,6 +739,9 @@ const normalizeCardItem = (raw, game, language = "EN", fallback = {}) => {
     rarity,
     number,
     description,
+    marketPrice: market.price,
+    marketPriceCurrency: market.currency,
+    marketPriceSource: market.source,
     imageLanguage,
     imageFallbackUsed: !!imageUrl && requestedLanguage !== "EN" && imageLanguage !== requestedLanguage,
     imageFallbackLabel: requestedLanguage !== imageLanguage ? `${requestedLanguage} -> ${imageLanguage}` : "",
@@ -782,6 +886,7 @@ app.get("/api/set-cards", async (req, res) => {
           set: c.set_name,
           setCode: String(c.set || "").toUpperCase(),
           language: c.lang,
+          prices: c.prices,
           image_uris: c.image_uris,
           card_faces: c.card_faces,
           type_line: c.type_line,
@@ -810,6 +915,8 @@ app.get("/api/set-cards", async (req, res) => {
           name: c.name,
           set: c.set?.name,
           setCode: c.set?.id,
+          tcgplayer: c.tcgplayer,
+          cardmarket: c.cardmarket,
           imageUrl: c.image ? `${c.image}/high.webp` : "",
           types: c.types,
           rarity: c.rarity,
@@ -837,6 +944,7 @@ app.get("/api/set-cards", async (req, res) => {
             name: c.name,
             set: printing.set_name,
             setCode: printing.set_code,
+            card_prices: c.card_prices,
             imageUrl: c.card_images?.[0]?.image_url_small || c.card_images?.[0]?.image_url || "",
             type: c.type,
             rarity: printing.set_rarity,
@@ -859,6 +967,8 @@ app.get("/api/set-cards", async (req, res) => {
           name: c.name,
           set: c.set?.label,
           setCode: c.set?.set_id,
+          market_price: c.market_price,
+          price: c.price,
           imageUrl: c.media?.image_url,
           typeLine: c.classification?.type,
           rarity: c.classification?.rarity,
@@ -890,11 +1000,18 @@ app.get("/api/set-cards", async (req, res) => {
           image_url: c.image_url,
           imageUrl: c.imageUrl,
           card_image: c.card_image,
+          price: c.price,
+          prices: c.prices,
+          tcgplayer: c.tcgplayer,
+          cardmarket: c.cardmarket,
           card_type: c.card_type,
           type: c.type,
           rarity: c.rarity,
           number: c.card_set_id ? parseInt(String(c.card_set_id).split("-")[1], 10) || "" : "",
-          description: c.effect || c.text || c.card_effect,
+          description: c.description,
+          effect: c.effect,
+          text: c.text,
+          card_effect: c.card_effect,
         }, game, "EN", {
           setCode: setRef,
           setName,
@@ -961,13 +1078,20 @@ app.post("/api/share", async (req, res) => {
     if (!userId) return res.status(400).json({ error: "Missing userId" });
     const list = String(req.body.list || "wishlist");
     const listId = String(req.body.listId || "");
+    const shareType = req.body.type === "live" ? "live" : "snapshot";
+    const code = uuidv4().replace(/-/g, "").slice(0, 6).toUpperCase();
+
+    if (shareType === "live") {
+      const share = await Share.create({ code, list, listId, userId, type: "live", cards: [] });
+      return res.status(201).json({ code: share.code, type: share.type, list: share.list, listId: share.listId });
+    }
+
     const filter = { userId, list };
     if (listId) filter.listId = listId;
     const cards = await Card.find(filter).lean();
     if (!cards.length) return res.status(400).json({ error: `${list} is empty` });
-    const code  = uuidv4().replace(/-/g, "").slice(0, 6).toUpperCase();
-    const share = await Share.create({ code, list, listId, cards });
-    res.status(201).json({ code: share.code, count: cards.length, list: share.list, listId: share.listId });
+    const share = await Share.create({ code, list, listId, userId, type: "snapshot", cards });
+    res.status(201).json({ code: share.code, type: share.type, count: cards.length, list: share.list, listId: share.listId });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -978,6 +1102,63 @@ app.get("/api/share/:code", async (req, res) => {
     const share = await Share.findOne({ code: req.params.code.toUpperCase() });
     if (!share) return res.status(404).json({ error: "Share code not found" });
     res.json(share);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/share/:code/cards", async (req, res) => {
+  try {
+    const share = await Share.findOne({ code: req.params.code.toUpperCase() });
+    if (!share || share.type !== "live") return res.status(404).json({ error: "Live share not found" });
+    const filter = { userId: share.userId, list: share.list };
+    if (share.listId) filter.listId = share.listId;
+    const cards = await Card.find(filter).sort({ createdAt: -1 }).lean();
+    res.json(cards);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/share/:code/cards", async (req, res) => {
+  try {
+    const share = await Share.findOne({ code: req.params.code.toUpperCase() });
+    if (!share || share.type !== "live") return res.status(404).json({ error: "Live share not found" });
+    const { name, game, set, setCode, rarity, imageUrl, typeLine, notes, language, priority, apiId, number, description } = req.body;
+    if (!String(name || "").trim()) return res.status(400).json({ error: "Card name is required" });
+    const card = await Card.create({
+      name: String(name).trim(),
+      game: String(game || "MTG"),
+      set: String(set || ""),
+      setCode: String(setCode || ""),
+      rarity: String(rarity || ""),
+      imageUrl: String(imageUrl || ""),
+      typeLine: String(typeLine || ""),
+      notes: String(notes || ""),
+      language: String(language || "EN"),
+      priority: ["high","medium","low"].includes(priority) ? priority : "medium",
+      apiId: String(apiId || ""),
+      number: String(number || ""),
+      description: String(description || ""),
+      list: share.list,
+      listId: share.listId || share.list,
+      userId: share.userId,
+      quantity: 1,
+      condition: "NM",
+    });
+    res.status(201).json(card);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete("/api/share/:code/cards/:cardId", async (req, res) => {
+  try {
+    const share = await Share.findOne({ code: req.params.code.toUpperCase() });
+    if (!share || share.type !== "live") return res.status(404).json({ error: "Live share not found" });
+    const card = await Card.findOneAndDelete({ _id: req.params.cardId, userId: share.userId });
+    if (!card) return res.status(404).json({ error: "Card not found" });
+    res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
