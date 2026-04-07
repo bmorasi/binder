@@ -260,7 +260,7 @@ function extractScanQueries(ocrText = "") {
 
   const lines = String(ocrText || "")
     .split(/\r?\n/)
-    .map((line) => line.replace(/[^a-zA-Z0-9'\- ]+/g, " ").trim())
+    .map((line) => line.replace(/[^\p{L}\p{N}'\- /]+/gu, " ").trim())
     .filter(Boolean);
 
   const candidates = lines
@@ -271,8 +271,8 @@ function extractScanQueries(ocrText = "") {
         return lw.length > 1 && !STOP_WORDS.has(lw);
       });
       const cleaned = usefulWords.join(" ").trim();
-      const alphaChars = (cleaned.match(/[a-zA-Z]/g) || []).length;
-      const digitChars = (cleaned.match(/[0-9]/g) || []).length;
+      const alphaChars = (cleaned.match(/\p{L}/gu) || []).length;
+      const digitChars = (cleaned.match(/\p{N}/gu) || []).length;
       const score = alphaChars - digitChars * 0.35;
       return { cleaned, score };
     })
@@ -281,6 +281,72 @@ function extractScanQueries(ocrText = "") {
     .map((item) => item.cleaned);
 
   return [...new Set(candidates)].slice(0, 6);
+}
+
+function extractPokemonHints(ocrText = "") {
+  const text = String(ocrText || "").toLowerCase();
+  const setCodeMatches = text.match(/\b([a-z]{2,5}\d[a-z0-9]{0,2})\b/g) || [];
+  const numberMatches = text.match(/\b(\d{1,3}\s*\/\s*\d{1,3})\b/g) || [];
+  const normalizedSetCodes = [...new Set(setCodeMatches.map((value) => value.replace(/\s+/g, "").trim()))].slice(0, 4);
+  const normalizedNumbers = [...new Set(numberMatches.map((value) => value.replace(/\s+/g, "")))].slice(0, 6);
+  return { setCodes: normalizedSetCodes, numbers: normalizedNumbers };
+}
+
+async function resolvePokemonByHints({ setCodes = [], numbers = [], lang = "EN" }) {
+  if (!setCodes.length || !numbers.length) return [];
+
+  const locale = getTcgdexLocale(lang);
+  const results = [];
+  const seen = new Set();
+
+  for (const setCode of setCodes) {
+    let r = await fetch(`https://api.tcgdex.net/v2/${locale}/sets/${encodeURIComponent(setCode)}`);
+    let imageLanguage = String(lang || "EN").toUpperCase();
+    if (!r.ok && locale !== "en") {
+      r = await fetch(`https://api.tcgdex.net/v2/en/sets/${encodeURIComponent(setCode)}`);
+      if (r.ok) imageLanguage = "EN";
+    }
+    if (!r.ok) continue;
+
+    const data = await r.json();
+    const cards = Array.isArray(data?.cards) ? data.cards : [];
+    for (const c of cards) {
+      const normalized = normalizeCardItem({
+        id: c.id,
+        name: c.name,
+        set: c.set?.name,
+        setCode: c.set?.id,
+        imageUrl: c.image ? `${c.image}/high.webp` : "",
+        types: c.types,
+        rarity: c.rarity,
+        localId: c.localId,
+        flavorText: c.flavorText,
+        attacks: c.attacks,
+      }, "Pokémon", imageLanguage, {
+        setCode,
+        setName: c.set?.name || "",
+        requestedLanguage: String(lang || "EN").toUpperCase(),
+        imageLanguage,
+      });
+
+      const cardNumber = String(normalized.number || "").replace(/\s+/g, "").toLowerCase();
+      const fullNumber = numbers.some((value) => cardNumber === value.toLowerCase());
+      const partialNumber = numbers.some((value) => {
+        const leftSide = String(value).split("/")[0] || "";
+        return leftSide && cardNumber === leftSide;
+      });
+
+      if (!fullNumber && !partialNumber) continue;
+
+      const key = String(normalized.apiId || `${normalized.name}-${normalized.setCode}`);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      results.push(normalized);
+      if (results.length >= 12) return results;
+    }
+  }
+
+  return results;
 }
 
 app.get("/api/search-card", async (req, res) => {
@@ -297,7 +363,7 @@ app.get("/api/search-card", async (req, res) => {
 });
 
 app.post("/api/scan-card", upload.single("image"), async (req, res) => {
-  const { game = "MTG" } = req.body || {};
+  const { game = "MTG", lang = "EN" } = req.body || {};
   if (!req.file?.buffer) {
     return res.status(400).json({ error: "Missing image file" });
   }
@@ -306,37 +372,47 @@ app.post("/api/scan-card", upload.single("image"), async (req, res) => {
     const ocr = await Tesseract.recognize(req.file.buffer, "eng");
     const ocrText = String(ocr?.data?.text || "").trim();
     const queries = extractScanQueries(ocrText);
-
-    if (!queries.length) {
-      return res.json({
-        source: "ocr",
-        game,
-        queryUsed: "",
-        queries,
-        matches: [],
-        ocrText,
-      });
-    }
+    const langUpper = String(lang || "EN").toUpperCase();
+    const pokemonHints = game === "Pokémon" ? extractPokemonHints(ocrText) : { setCodes: [], numbers: [] };
 
     const merged = [];
     const seen = new Set();
-    for (const q of queries) {
-      const result = await searchCardsByGame(q, game);
-      for (const card of result || []) {
+    if (queries.length) {
+      for (const q of queries) {
+        const result = await searchCardsByGame(q, game);
+        for (const card of result || []) {
+          const key = String(card.apiId || `${card.name}-${card.setCode}-${card.game}`);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          merged.push(card);
+        }
+        if (merged.length >= 12) break;
+      }
+    }
+
+    // Pokémon JP cards often OCR better as set/collector number than name text.
+    if (game === "Pokémon" && merged.length < 3) {
+      const hinted = await resolvePokemonByHints({
+        setCodes: pokemonHints.setCodes,
+        numbers: pokemonHints.numbers,
+        lang: langUpper,
+      });
+      for (const card of hinted) {
         const key = String(card.apiId || `${card.name}-${card.setCode}-${card.game}`);
         if (seen.has(key)) continue;
         seen.add(key);
         merged.push(card);
+        if (merged.length >= 12) break;
       }
-      if (merged.length >= 12) break;
     }
 
     res.json({
       source: "ocr",
       game,
-      queryUsed: queries[0],
+      queryUsed: queries[0] || "",
       queries,
       matches: merged.slice(0, 12),
+      hints: pokemonHints,
       ocrText,
     });
   } catch (err) {
