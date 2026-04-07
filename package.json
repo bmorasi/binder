@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js",
-    "dataset:export:scanner": "node scripts/export-scan-dataset.js"
+    "dataset:export:scanner": "node scripts/export-scan-dataset.js",
+    "dataset:build:public": "node scripts/build-public-tcg-dataset.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

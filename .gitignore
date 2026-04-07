@@ -4,3 +4,4 @@ node_modules/
 scan-feedback.jsonl
 eng.traineddata
 data/scanner-dataset/
+data/public-tcg-dataset/

@@ -466,7 +466,7 @@ app.post("/api/scan-card", upload.single("image"), async (req, res) => {
     }
 
     // Pokémon JP cards often OCR better as set/collector number than name text.
-    if (game === "Pokémon" && merged.length < 3) {
+    if (game === "Pokémon" && mergedMap.size < 3) {
       const hinted = await resolvePokemonByHints({
         setCodes: pokemonHints.setCodes,
         numbers: pokemonHints.numbers,
