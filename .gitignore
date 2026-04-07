@@ -1,3 +1,6 @@
 node_modules/
 .env
 *.log
+scan-feedback.jsonl
+eng.traineddata
+data/scanner-dataset/
