@@ -1,6 +1,25 @@
-function SettingsTab({ nickname, onSaveNickname, theme, setTheme, themeOptions }) {
+function SettingsTab({ nickname, onSaveNickname, theme, setTheme, themeOptions, customTheme, setCustomTheme, themePresets }) {
   const [draft, setDraft] = useState(nickname);
   const [saved, setSaved] = useState(false);
+
+  const CUSTOM_THEME_FIELDS = [
+    { key: 'bg', label: 'Base Background' },
+    { key: 'bg2', label: 'Surface 1' },
+    { key: 'bg3', label: 'Surface 2' },
+    { key: 'bg4', label: 'Surface 3' },
+    { key: 'text', label: 'Primary Text' },
+    { key: 'text2', label: 'Secondary Text' },
+    { key: 'text3', label: 'Muted Text' },
+    { key: 'gold', label: 'Primary Accent' },
+    { key: 'gold2', label: 'Bright Accent' },
+    { key: 'gold3', label: 'Soft Accent' },
+    { key: 'border', label: 'Border' },
+    { key: 'border2', label: 'Strong Border' },
+    { key: 'green', label: 'Success' },
+    { key: 'red', label: 'Danger' },
+    { key: 'blue', label: 'Info' },
+    { key: 'purple', label: 'Highlight' },
+  ];
 
   function handleSave(e) {
     e.preventDefault();
@@ -8,6 +27,21 @@ function SettingsTab({ nickname, onSaveNickname, theme, setTheme, themeOptions }
     setSaved(true);
     setTimeout(() => setSaved(false), 1800);
   }
+
+  function handleCustomThemeColorChange(key, value) {
+    setCustomTheme((prev) => ({ ...prev, [key]: value }));
+  }
+
+  function applyPresetToCustom(presetId) {
+    const preset = themePresets?.[presetId];
+    if (!preset) return;
+    setCustomTheme({ ...preset });
+    setTheme('custom');
+  }
+
+  const presetCopyOptions = themeOptions
+    .filter(option => option.id !== 'custom' && !!themePresets?.[option.id])
+    .map(option => ({ id: option.id, label: option.label }));
 
   return (
     <div style={{ maxWidth: 560, margin: '0 auto', padding: '24px 8px' }}>
@@ -64,6 +98,46 @@ function SettingsTab({ nickname, onSaveNickname, theme, setTheme, themeOptions }
               </button>
             ))}
           </div>
+
+          {theme === 'custom' ? (
+            <div style={{ marginTop: 16, borderTop: '1px solid var(--border)', paddingTop: 14 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                {presetCopyOptions.map((option) => (
+                  <button
+                    key={`copy-${option.id}`}
+                    className="btn-cancel"
+                    type="button"
+                    onClick={() => applyPresetToCustom(option.id)}
+                  >
+                    {option.id === 'obsidian' ? 'Reset to Obsidian' : `Copy ${option.label}`}
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(180px, 1fr))', gap: 10 }}>
+                {CUSTOM_THEME_FIELDS.map((field) => (
+                  <label key={field.key} style={{ display: 'grid', gap: 6 }}>
+                    <span style={{ fontSize: 11, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: 0.4 }}>{field.label}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <input
+                        type="color"
+                        value={customTheme?.[field.key] || '#000000'}
+                        onChange={(e) => handleCustomThemeColorChange(field.key, e.target.value)}
+                        style={{ width: 36, height: 30, padding: 0, border: '1px solid var(--border)', borderRadius: 6, background: 'transparent', cursor: 'pointer' }}
+                      />
+                      <input
+                        className="search-input"
+                        value={customTheme?.[field.key] || ''}
+                        onChange={(e) => handleCustomThemeColorChange(field.key, e.target.value)}
+                        style={{ height: 30, padding: '4px 8px', fontSize: 12 }}
+                        placeholder="#000000"
+                      />
+                    </div>
+                  </label>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </div>
       </section>
 

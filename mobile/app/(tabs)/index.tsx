@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, Modal, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Image, Modal, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { BinderApi, BinderCard, BinderStats } from '@/lib/api';
 import { getAllLists, MobileList } from '@/lib/lists';
@@ -107,7 +107,10 @@ export default function ListsScreen() {
   async function generateShareCode() {
     const target = listSummaries.find((l) => l.id === shareTargetListId);
     if (!target) return;
-    if (shareType === 'snapshot' && target.count === 0) return;
+    if (shareType === 'snapshot' && target.count === 0) {
+      Alert.alert('Cannot share empty list', 'Add cards to this list before creating a snapshot share code.');
+      return;
+    }
     setShareGenerating(true);
     try {
       const result = await BinderApi.createShare(target.id, target.name, userId, shareType);
@@ -301,9 +304,9 @@ export default function ListsScreen() {
                     ) : null;
                   })()}
                   <Pressable
-                    style={[styles.generateBtn, (shareGenerating || (shareType === 'snapshot' && !listSummaries.find((l) => l.id === shareTargetListId)?.count)) && styles.generateBtnDisabled]}
+                    style={[styles.generateBtn, shareGenerating && styles.generateBtnDisabled]}
                     onPress={generateShareCode}
-                    disabled={shareGenerating || (shareType === 'snapshot' && !listSummaries.find((l) => l.id === shareTargetListId)?.count)}
+                    disabled={shareGenerating}
                   >
                     <Text style={styles.generateBtnText}>{shareGenerating ? 'Generating…' : 'Generate Share Code'}</Text>
                   </Pressable>

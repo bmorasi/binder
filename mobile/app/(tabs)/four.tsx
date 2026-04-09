@@ -2,8 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { getNickname, setNickname as saveNickname } from '@/lib/session';
-import { THEME_OPTIONS, ThemeType } from '@/lib/theme';
-import { Theme } from '@/lib/theme';
+import { THEME_OPTIONS, THEME_PRESETS, Theme, ThemeType } from '@/lib/theme';
 import { useTheme } from '@/lib/useTheme';
 
 const THEME_LABELS: Record<ThemeType, string> = {
@@ -11,15 +10,52 @@ const THEME_LABELS: Record<ThemeType, string> = {
   ivory: 'Ivory Mint',
   forest: 'Forest Atlas',
   sunset: 'Sunset Ember',
+  aurora: 'Aurora Drift',
+  graphite: 'Graphite Glow',
+  rosewood: 'Rosewood Dust',
+  glacier: 'Glacier Tide',
+  custom: 'Custom Colors',
 };
 
+const CUSTOM_THEME_FIELDS: Array<{ key: keyof Theme; label: string }> = [
+  { key: 'bg', label: 'Base Background' },
+  { key: 'bg2', label: 'Surface 1' },
+  { key: 'bg3', label: 'Surface 2' },
+  { key: 'bg4', label: 'Surface 3' },
+  { key: 'text', label: 'Primary Text' },
+  { key: 'text2', label: 'Secondary Text' },
+  { key: 'text3', label: 'Muted Text' },
+  { key: 'gold', label: 'Primary Accent' },
+  { key: 'gold2', label: 'Bright Accent' },
+  { key: 'gold3', label: 'Soft Accent' },
+  { key: 'border', label: 'Border' },
+  { key: 'border2', label: 'Strong Border' },
+  { key: 'green', label: 'Success' },
+  { key: 'red', label: 'Danger' },
+  { key: 'blue', label: 'Info' },
+  { key: 'purple', label: 'Highlight' },
+];
+
+function normalizeHex(value: string, fallback: string): string {
+  const raw = String(value || '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(raw)) return raw.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(raw)) {
+    const r = raw[1];
+    const g = raw[2];
+    const b = raw[3];
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return fallback;
+}
+
 export default function SettingsScreen() {
-  const { current: currentTheme, theme, setTheme } = useTheme();
+  const { current: currentTheme, theme, customTheme, setTheme, setCustomTheme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
 
   const [nickname, setNickname] = useState('');
   const [draft, setDraft] = useState('');
   const [nicknameSaved, setNicknameSaved] = useState(false);
+  const [customDraft, setCustomDraft] = useState<Theme>(customTheme);
 
   useEffect(() => {
     getNickname().then((v) => {
@@ -28,12 +64,32 @@ export default function SettingsScreen() {
     });
   }, []);
 
+  useEffect(() => {
+    setCustomDraft(customTheme);
+  }, [customTheme]);
+
   async function commitNickname() {
     const trimmed = draft.trim();
     await saveNickname(trimmed);
     setNickname(trimmed);
     setNicknameSaved(true);
     setTimeout(() => setNicknameSaved(false), 1800);
+  }
+
+  function updateCustomDraft(key: keyof Theme, value: string) {
+    setCustomDraft((prev) => ({ ...prev, [key]: value }));
+  }
+
+  async function commitCustomField(key: keyof Theme) {
+    const fallback = customTheme[key] || THEME_PRESETS.obsidian[key];
+    const normalized = normalizeHex(customDraft[key], fallback);
+    setCustomDraft((prev) => ({ ...prev, [key]: normalized }));
+    await setCustomTheme({ [key]: normalized });
+  }
+
+  async function copyPresetToCustom(themeId: Exclude<ThemeType, 'custom'>) {
+    await setCustomTheme(THEME_PRESETS[themeId]);
+    await setTheme('custom');
   }
 
   return (
@@ -81,6 +137,39 @@ export default function SettingsScreen() {
             </Pressable>
           ))}
         </View>
+
+        {currentTheme === 'custom' ? (
+          <View style={styles.customWrap}>
+            <View style={styles.copyPresetRow}>
+              {(['obsidian', 'ivory', 'forest', 'sunset', 'aurora', 'graphite', 'rosewood', 'glacier'] as Array<Exclude<ThemeType, 'custom'>>).map((id) => (
+                <Pressable key={`copy-${id}`} style={styles.copyPresetBtn} onPress={() => copyPresetToCustom(id)}>
+                  <Text style={styles.copyPresetBtnText}>{id === 'obsidian' ? 'Reset' : THEME_LABELS[id]}</Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <View style={styles.customGrid}>
+              {CUSTOM_THEME_FIELDS.map((field) => (
+                <View key={field.key} style={styles.customField}>
+                  <Text style={styles.customFieldLabel}>{field.label}</Text>
+                  <View style={styles.customInputRow}>
+                    <View style={[styles.colorSwatch, { backgroundColor: normalizeHex(customDraft[field.key], customTheme[field.key]) }]} />
+                    <TextInput
+                      style={styles.customInput}
+                      value={customDraft[field.key]}
+                      onChangeText={(value) => updateCustomDraft(field.key, value)}
+                      onBlur={() => commitCustomField(field.key)}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      placeholder="#000000"
+                      placeholderTextColor={theme.text3}
+                    />
+                  </View>
+                </View>
+              ))}
+            </View>
+          </View>
+        ) : null}
       </View>
 
     </ScrollView>
@@ -140,5 +229,33 @@ function createStyles(theme: Theme) {
     themeBtnActive: { borderColor: theme.gold2, backgroundColor: theme.bg3 },
     themeBtnText: { color: theme.text2, fontSize: 14, fontWeight: '500' },
     themeBtnTextActive: { color: theme.gold2, fontWeight: '700' },
+    customWrap: { marginTop: 14, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 12, gap: 10 },
+    copyPresetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    copyPresetBtn: {
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: 999,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      backgroundColor: theme.bg,
+    },
+    copyPresetBtnText: { color: theme.text2, fontSize: 11, fontWeight: '700' },
+    customGrid: { gap: 10 },
+    customField: { gap: 6 },
+    customFieldLabel: { color: theme.text3, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5 },
+    customInputRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    colorSwatch: { width: 26, height: 26, borderRadius: 6, borderWidth: 1, borderColor: theme.border },
+    customInput: {
+      flex: 1,
+      backgroundColor: theme.bg,
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: 9,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      color: theme.text,
+      fontSize: 13,
+      fontFamily: 'SpaceMono',
+    },
   });
 }
