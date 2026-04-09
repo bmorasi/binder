@@ -74,6 +74,12 @@ const API = {
   }),
   getSets:      (game, lang='EN') => requestJson(`/api/sets?game=${encodeURIComponent(game)}&lang=${encodeURIComponent(lang)}`),
   getSetCards:  (game, setCode, lang='EN', setName='') => requestJson(`/api/set-cards?game=${encodeURIComponent(game)}&setCode=${encodeURIComponent(setCode || '')}&setName=${encodeURIComponent(setName || '')}&lang=${encodeURIComponent(lang)}`),
+  getTcgplayerMarketPrice: (q, game='MTG', setCode='', number='') => requestJson(appendQuery('/api/tcgplayer/market-price', {
+    q,
+    game,
+    setCode,
+    number,
+  })),
 };
 
 function cmLink(name, game='Pokémon', setCode='') {

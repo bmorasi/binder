@@ -6,6 +6,9 @@ function ListsTab({
   games,
   filterGame,
   setFilterGame,
+  filterType,
+  setFilterType,
+  cardTypes,
   activeList,
   setActiveList,
   lists,
@@ -37,6 +40,12 @@ function ListsTab({
           <select className="filter-select" value={filterGame} onChange={e => setFilterGame(e.target.value)}>
             <option value="">All games</option>
             {games.map(g => <option key={g}>{g}</option>)}
+          </select>
+        )}
+        {cardTypes.length > 0 && (
+          <select className="filter-select" value={filterType} onChange={e => setFilterType(e.target.value)}>
+            <option value="">All card types</option>
+            {cardTypes.map(type => <option key={type} value={type}>{type}</option>)}
           </select>
         )}
         <button className="add-btn" onClick={() => activeList ? setModal({ initial: null }) : showToast('Select or create a list first.', true)} disabled={!activeList}>+ Add card</button>

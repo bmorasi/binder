@@ -1,6 +1,6 @@
 import { StatusBar } from 'expo-status-bar';
 import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View as RNView } from 'react-native';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { API_BASE_URL } from '@/lib/api';
 import { Text, View } from '@/components/Themed';
@@ -9,10 +9,23 @@ import { createList, deleteList, getAllLists, MobileList, updateList } from '@/l
 import { getPendingActions } from '@/lib/offline';
 import { getSessionState, rotateVaultKey, setVaultKey } from '@/lib/session';
 import { useTheme } from '@/lib/useTheme';
-import { THEME_OPTIONS, ThemeType } from '@/lib/theme';
+import { THEME_OPTIONS, Theme } from '@/lib/theme';
+
+const THEME_LABELS: Record<string, string> = {
+  obsidian: 'Obsidian Gold',
+  ivory: 'Ivory Mint',
+  forest: 'Forest Atlas',
+  sunset: 'Sunset Ember',
+  aurora: 'Aurora Drift',
+  graphite: 'Graphite Glow',
+  rosewood: 'Rosewood Dust',
+  glacier: 'Glacier Tide',
+  custom: 'Custom Colors',
+};
 
 export default function ModalScreen() {
-  const { current, setTheme } = useTheme();
+  const { current, setTheme, theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const [vaultKey, setVaultKeyText] = useState('');
   const [deviceId, setDeviceId] = useState('');
   const [inputVault, setInputVault] = useState('');
@@ -92,7 +105,7 @@ export default function ModalScreen() {
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
       <Text style={styles.title}>Binder Mobile Setup</Text>
-      <View style={styles.separator} lightColor="#eee" darkColor="rgba(255,255,255,0.1)" />
+      <View style={styles.separator} />
 
       <Text style={[styles.body, { marginTop: 12, marginBottom: 8 }]}>Theme</Text>
       <RNView style={styles.themeRow}>
@@ -103,7 +116,7 @@ export default function ModalScreen() {
             onPress={() => setTheme(theme)}
           >
             <Text style={[styles.themeBtnText, current === theme && styles.themeBtnTextActive]}>
-              {theme.charAt(0).toUpperCase() + theme.slice(1)}
+              {THEME_LABELS[theme] || theme}
             </Text>
           </Pressable>
         ))}
@@ -134,7 +147,7 @@ export default function ModalScreen() {
       <Text style={styles.meta}>Merge = increase quantity on duplicate. Duplicate = keep both. Skip = ignore duplicate queued adds.</Text>
 
       <Text style={[styles.body, { marginTop: 18 }]}>Custom lists</Text>
-      <TextInput style={styles.input} value={newListName} onChangeText={setNewListName} placeholder="Create a new list" placeholderTextColor="#8b95aa" />
+      <TextInput style={styles.input} value={newListName} onChangeText={setNewListName} placeholder="Create a new list" placeholderTextColor={theme.text3} />
       <Pressable style={styles.actionBtn} onPress={addList}><Text style={styles.actionText}>Create List</Text></Pressable>
       {lists.map((list) => (
         <RNView key={list.id} style={styles.listRow}>
@@ -155,125 +168,138 @@ export default function ModalScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  scroll: { flex: 1 },
-  container: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: 'bold',
-  },
-  body: {
-    fontSize: 14,
-    lineHeight: 20,
-    textAlign: 'center',
-    marginHorizontal: 16,
-  },
-  code: {
-    fontSize: 13,
-    marginVertical: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 8,
-    overflow: 'hidden',
-    fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
-  },
-  input: {
-    width: '100%',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#38445e',
-    backgroundColor: '#1b2030',
-    color: '#e9edf7',
-    marginTop: 8,
-    marginBottom: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  actions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 8,
-  },
-  actionBtn: {
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#5f8f68',
-    backgroundColor: '#27402b',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  actionAlt: {
-    borderColor: '#8f6b5f',
-    backgroundColor: '#3b2a24',
-  },
-  actionSelected: {
-    borderColor: '#5f7eaf',
-    backgroundColor: '#25344d',
-  },
-  actionText: {
-    color: '#e8eef7',
-    fontWeight: '700',
-    fontSize: 12,
-  },
-  meta: {
-    fontSize: 12,
-    opacity: 0.85,
-    marginBottom: 4,
-  },
-  message: {
-    marginTop: 4,
-    fontSize: 12,
-    color: '#b7d7b1',
-    textAlign: 'center',
-  },
-  listRow: {
-    width: '100%',
-    marginTop: 8,
-    borderWidth: 1,
-    borderColor: '#38445e',
-    borderRadius: 10,
-    padding: 10,
-    gap: 8,
-  },
-  listName: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  separator: {
-    marginVertical: 30,
-    height: 1,
-    width: '80%',
-  },
-  themeRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 16,
-    justifyContent: 'center',
-  },
-  themeBtn: {
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#38445e',
-    backgroundColor: '#1b2030',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  themeBtnActive: {
-    borderColor: '#8db26c',
-    backgroundColor: '#2c3d23',
-  },
-  themeBtnText: {
-    color: '#d8dfec',
-    fontWeight: '600',
-    fontSize: 12,
-  },
-  themeBtnTextActive: {
-    color: '#8db26c',
-  },
-});
+function createStyles(theme: Theme) {
+  return StyleSheet.create({
+    scroll: { flex: 1, backgroundColor: theme.bg },
+    container: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 20,
+      backgroundColor: theme.bg,
+    },
+    title: {
+      fontSize: 20,
+      fontWeight: 'bold',
+      color: theme.gold2,
+    },
+    body: {
+      fontSize: 14,
+      lineHeight: 20,
+      textAlign: 'center',
+      marginHorizontal: 16,
+      color: theme.text2,
+    },
+    code: {
+      fontSize: 13,
+      marginVertical: 12,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderRadius: 8,
+      overflow: 'hidden',
+      fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
+      color: theme.text,
+      backgroundColor: theme.bg2,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+    input: {
+      width: '100%',
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: theme.border,
+      backgroundColor: theme.bg2,
+      color: theme.text,
+      marginTop: 8,
+      marginBottom: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+    },
+    actions: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginBottom: 8,
+    },
+    actionBtn: {
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: theme.green,
+      backgroundColor: theme.bg3,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+    },
+    actionAlt: {
+      borderColor: theme.red,
+      backgroundColor: theme.bg3,
+    },
+    actionSelected: {
+      borderColor: theme.blue,
+      backgroundColor: theme.bg4,
+    },
+    actionText: {
+      color: theme.text,
+      fontWeight: '700',
+      fontSize: 12,
+    },
+    meta: {
+      fontSize: 12,
+      opacity: 0.9,
+      marginBottom: 4,
+      color: theme.text3,
+    },
+    message: {
+      marginTop: 4,
+      fontSize: 12,
+      color: theme.green,
+      textAlign: 'center',
+    },
+    listRow: {
+      width: '100%',
+      marginTop: 8,
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: 10,
+      padding: 10,
+      gap: 8,
+      backgroundColor: theme.bg2,
+    },
+    listName: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: theme.text,
+    },
+    separator: {
+      marginVertical: 30,
+      height: 1,
+      width: '80%',
+      backgroundColor: theme.border,
+    },
+    themeRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginBottom: 16,
+      justifyContent: 'center',
+    },
+    themeBtn: {
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: theme.border,
+      backgroundColor: theme.bg2,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+    },
+    themeBtnActive: {
+      borderColor: theme.gold,
+      backgroundColor: theme.bg4,
+    },
+    themeBtnText: {
+      color: theme.text2,
+      fontWeight: '600',
+      fontSize: 12,
+    },
+    themeBtnTextActive: {
+      color: theme.gold2,
+    },
+  });
+}
