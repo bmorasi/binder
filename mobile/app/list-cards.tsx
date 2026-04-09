@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { BinderApi, BinderCard } from '@/lib/api';
 import { getSessionState } from '@/lib/session';
@@ -25,6 +25,14 @@ export default function ListCardsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
+  const [filterType, setFilterType] = useState('');
+
+  function getCardTypeLabel(card: BinderCard) {
+    const raw = String(card?.typeLine || '').trim();
+    if (!raw) return '';
+    const base = raw.split(/\s[—-]\s/)[0] || raw;
+    return String(base || '').trim();
+  }
 
   async function loadCards(refresh = false) {
     try {
@@ -55,6 +63,8 @@ export default function ListCardsScreen() {
   const filteredCards = useMemo(() => {
     const q = query.trim().toLowerCase();
     const byName = cards.filter((card) => {
+      const matchesType = !filterType || getCardTypeLabel(card) === filterType;
+      if (!matchesType) return false;
       if (!q) return true;
       return String(card.name || '').toLowerCase().includes(q)
         || String(card.set || '').toLowerCase().includes(q)
@@ -62,7 +72,11 @@ export default function ListCardsScreen() {
         || String(card.number || '').toLowerCase().includes(q);
     });
     return byName.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-  }, [cards, query]);
+  }, [cards, query, filterType]);
+
+  const cardTypes = useMemo(() => {
+    return [...new Set(cards.map(getCardTypeLabel).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  }, [cards]);
 
   return (
     <View style={styles.screen}>
@@ -79,6 +93,19 @@ export default function ListCardsScreen() {
         placeholder="Search cards in this list..."
         placeholderTextColor={theme.text3}
       />
+
+      {cardTypes.length ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.typeChipsRow}>
+          <Pressable style={[styles.typeChip, !filterType && styles.typeChipActive]} onPress={() => setFilterType('')}>
+            <Text style={[styles.typeChipText, !filterType && styles.typeChipTextActive]}>All types</Text>
+          </Pressable>
+          {cardTypes.map((type) => (
+            <Pressable key={type} style={[styles.typeChip, filterType === type && styles.typeChipActive]} onPress={() => setFilterType(type)}>
+              <Text style={[styles.typeChipText, filterType === type && styles.typeChipTextActive]}>{type}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : null}
 
       {loading ? <ActivityIndicator style={{ marginTop: 22 }} color={theme.gold2} /> : null}
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -156,6 +183,18 @@ function createStyles(theme: Theme) {
       fontSize: 14,
       marginBottom: 10,
     },
+    typeChipsRow: { gap: 8, paddingBottom: 10 },
+    typeChip: {
+      backgroundColor: theme.bg2,
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: 999,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    typeChipActive: { borderColor: theme.gold, backgroundColor: theme.bg4 },
+    typeChipText: { color: theme.text2, fontSize: 12, fontWeight: '600' },
+    typeChipTextActive: { color: theme.gold2 },
     cardRow: {
       flexDirection: 'row',
       alignItems: 'center',

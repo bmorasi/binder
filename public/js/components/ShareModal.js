@@ -8,6 +8,10 @@ function ShareModal({ listName, listId, itemCount, onClose }) {
   const isLive = shareType === 'live';
 
   async function generate() {
+    if (!isLive && !itemCount) {
+      alert('This list is empty. Add cards before creating a snapshot share.');
+      return;
+    }
     setLoading(true); setErr('');
     try {
       const data = await API.createShare(listName, listId, shareType);
@@ -49,7 +53,7 @@ function ShareModal({ listName, listId, itemCount, onClose }) {
             <div style={{ fontSize:15, color:'var(--gold2)', fontWeight:600 }}>{itemCount} card{itemCount !== 1 ? 's' : ''}</div>
           </div>
           {err && <div className="error-msg" style={{ marginBottom:10 }}>{err}</div>}
-          <button className="btn-save" style={{ width:'100%' }} onClick={generate} disabled={loading || (!isLive && !itemCount)}>
+          <button className="btn-save" style={{ width:'100%' }} onClick={generate} disabled={loading}>
             {loading ? 'Generating…' : 'Generate share code'}
           </button>
           {!isLive && !itemCount && <div className="error-msg" style={{ textAlign:'center', marginTop:8 }}>Add cards to this list first</div>}

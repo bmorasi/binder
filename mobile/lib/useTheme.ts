@@ -1,14 +1,18 @@
 import { createContext, useContext } from 'react';
-import { THEMES, ThemeType } from '@/lib/theme';
+import { Theme, THEMES, ThemeType } from '@/lib/theme';
 
 export const ThemeContext = createContext<{
   current: ThemeType;
-  theme: typeof THEMES['obsidian'];
+  theme: Theme;
+  customTheme: Theme;
   setTheme: (theme: ThemeType) => Promise<void>;
+  setCustomTheme: (theme: Partial<Theme> | Theme) => Promise<void>;
 }>({
   current: 'obsidian',
   theme: THEMES.obsidian,
+  customTheme: THEMES.obsidian,
   setTheme: async () => {},
+  setCustomTheme: async () => {},
 });
 
 export function useTheme() {

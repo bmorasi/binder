@@ -200,6 +200,9 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 .card-details-label{font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px}
 .card-details-value{font-size:13px;color:var(--text);word-break:break-word}
 .card-details-notes{margin-top:12px;background:var(--bg3);border:1px solid var(--border);border-radius:var(--rsm);padding:10px}
+.card-details-add-panel{margin-top:12px;background:var(--bg3);border:1px solid var(--border);border-radius:var(--rsm);padding:12px}
+.card-details-add-panel .field{margin-bottom:0}
+.card-details-actions{margin-top:12px}
 .field{margin-bottom:13px}
 .field label{display:block;font-size:11px;color:var(--text2);margin-bottom:5px;font-weight:500;letter-spacing:.03em;text-transform:uppercase}
 .field input,.field select,.field textarea{width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:var(--rsm);padding:9px 12px;font-size:13px;font-family:'DM Sans';outline:none;transition:border .15s}
@@ -226,6 +229,8 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 .search-result-item{display:flex;align-items:center;gap:10px;padding:8px 10px;cursor:pointer;transition:background .12s;border-bottom:1px solid var(--border)}
 .search-result-item:last-child{border-bottom:none}
 .search-result-item:hover,.search-result-item.focused{background:var(--bg3)}
+.search-loading-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--border);color:var(--text3);font-size:11px;font-weight:600}
+.search-loading-dot{width:14px;height:14px;border:2px solid var(--border2);border-top-color:var(--gold);border-radius:50%;display:inline-block;animation:spin .7s linear infinite}
 .sri-thumb{width:34px;height:48px;object-fit:cover;border-radius:3px;flex-shrink:0;background:var(--bg3)}
 .sri-thumb-ph{width:34px;height:48px;background:var(--bg3);border-radius:3px;flex-shrink:0;display:flex;align-items:center;justify-content:center;color:var(--text3);font-size:16px}
 .sri-info{flex:1;min-width:0}

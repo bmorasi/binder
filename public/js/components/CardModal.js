@@ -8,9 +8,17 @@ function CardModal({ mode, lists = [], initial, onSave, onClose, saving }) {
   const [selectedCard, setSelectedCard] = useState(
     initial?.imageUrl ? { name:initial.name, set:initial.set, imageUrl:initial.imageUrl, rarity:initial.rarity, typeLine:initial.typeLine } : null
   );
+  const [marketPriceLoading, setMarketPriceLoading] = useState(false);
+  const [marketPriceError, setMarketPriceError] = useState('');
+  const [marketPriceHint, setMarketPriceHint] = useState('');
   const f = (k, v) => setForm(p => ({ ...p, [k]: v }));
   const activeList = lists.find(l => l.id === selectedList);
   const isWL = !!activeList?.isWishlist || activeList?.name?.toLowerCase() === 'wishlist';
+
+  useEffect(() => {
+    setMarketPriceError('');
+    setMarketPriceHint('');
+  }, [form.name, form.game, form.setCode, form.number]);
 
   function pickCard(card) {
     setSelectedCard(card);
@@ -36,6 +44,31 @@ function CardModal({ mode, lists = [], initial, onSave, onClose, saving }) {
     setSelectedCard(null);
     setManualMode(false);
     setForm(p => ({ ...p, name:'', set:'', imageUrl:'', apiId:'', typeLine:'', rarity:'', description:'' }));
+  }
+
+  async function fetchMarketPrice() {
+    const queryName = String(form.name || '').trim();
+    if (!queryName) {
+      setMarketPriceError('Enter or select a card first.');
+      return;
+    }
+
+    setMarketPriceLoading(true);
+    setMarketPriceError('');
+    setMarketPriceHint('');
+    try {
+      const data = await API.getTcgplayerMarketPrice(queryName, form.game || 'MTG', form.setCode || '', form.number || '');
+      const marketPrice = Number(data?.marketPrice || 0);
+      if (!Number.isFinite(marketPrice) || marketPrice <= 0) {
+        throw new Error('No market price available for this card.');
+      }
+      f('maxPrice', marketPrice.toFixed(2));
+      setMarketPriceHint(`Market Price: $${marketPrice.toFixed(2)} (${data?.productName || 'TCGplayer'})`);
+    } catch (err) {
+      setMarketPriceError(err?.message || 'Could not fetch market price.');
+    } finally {
+      setMarketPriceLoading(false);
+    }
   }
 
   return (
@@ -137,6 +170,13 @@ function CardModal({ mode, lists = [], initial, onSave, onClose, saving }) {
           {isWL && <div className="field">
             <label>Max price (€/$)</label>
             <input type="number" step="0.01" value={form.maxPrice} onChange={e => f('maxPrice', e.target.value)} placeholder="e.g. 12.50" />
+            <div style={{ display:'flex', alignItems:'center', gap:8, marginTop:8, flexWrap:'wrap' }}>
+              <button className="btn-cancel" type="button" onClick={fetchMarketPrice} disabled={marketPriceLoading}>
+                {marketPriceLoading ? 'Fetching…' : 'Get Market Price'}
+              </button>
+              {marketPriceHint ? <span style={{ fontSize:11, color:'var(--green)' }}>{marketPriceHint}</span> : null}
+            </div>
+            {marketPriceError ? <div className="error-msg" style={{ marginTop:6 }}>{marketPriceError}</div> : null}
           </div>}
           <div className="toggle-row">
             <span style={{ fontSize:13, color:'var(--text2)' }}>Foil</span>

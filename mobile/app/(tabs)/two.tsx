@@ -28,13 +28,17 @@ export default function SearchScreen() {
   const [nameResults, setNameResults] = useState<any[]>([]);
   const [nameSuggestQuery, setNameSuggestQuery] = useState('');
   const [nameSuggestions, setNameSuggestions] = useState<any[]>([]);
+  const [nameSuggestionsLoading, setNameSuggestionsLoading] = useState(false);
   const [nameSuggestionsOpen, setNameSuggestionsOpen] = useState(false);
+  const [setSuggestionsOpen, setSetSuggestionsOpen] = useState(false);
   const [nameViewOpen, setNameViewOpen] = useState(false);
   const nameSearchInFlightRef = useRef(false);
   const nameSearchAbortRef = useRef<AbortController | null>(null);
   const nameSearchRequestIdRef = useRef(0);
   const nameSuggestAbortRef = useRef<AbortController | null>(null);
   const nameSuggestCacheRef = useRef<Map<string, any[]>>(new Map());
+  const nameSuggestPrefetchInFlightRef = useRef<Set<string>>(new Set());
+  const nameSuggestRequestIdRef = useRef(0);
   const lastNameSuggestRef = useRef<{ q: string; results: any[] }>({ q: '', results: [] });
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
@@ -70,20 +74,115 @@ export default function SearchScreen() {
       if (nameSuggestAbortRef.current) {
         nameSuggestAbortRef.current.abort();
       }
+      nameSuggestPrefetchInFlightRef.current.clear();
+      setNameSuggestionsLoading(false);
       nameSearchInFlightRef.current = false;
     };
   }, []);
 
   useEffect(() => {
     const q = nameQuery.trim();
-    const id = setTimeout(() => setNameSuggestQuery(q), 140);
+    const id = setTimeout(() => setNameSuggestQuery(q), 90);
     return () => clearTimeout(id);
   }, [nameQuery]);
 
+  function getCachedPrefixSuggestions(cache: Map<string, any[]>, gameKey: string, q: string, maxItems = 8) {
+    const normalizedQ = String(q || '').toLowerCase();
+    for (let i = normalizedQ.length - 1; i >= 2; i -= 1) {
+      const prefixKey = `${gameKey}|${normalizedQ.slice(0, i)}`;
+      const cached = cache.get(prefixKey);
+      if (!Array.isArray(cached) || !cached.length) continue;
+      return cached
+        .filter((item) => String(item?.name || '').toLowerCase().includes(normalizedQ))
+        .slice(0, maxItems);
+    }
+    return [];
+  }
+
+  function dedupeSuggestions(list: any[], maxItems = 8) {
+    const seen = new Set<string>();
+    const deduped: any[] = [];
+    for (const item of list || []) {
+      const key = `${item?.name || ''}|${item?.set || ''}|${item?.game || ''}`;
+      if (!item?.name || seen.has(key)) continue;
+      seen.add(key);
+      deduped.push(item);
+      if (deduped.length >= maxItems) break;
+    }
+    return deduped;
+  }
+
+  function balanceSuggestionsByGame(list: any[], maxItems = 8) {
+    const grouped = new Map<string, any[]>();
+    for (const item of dedupeSuggestions(list, 120)) {
+      const gameKey = String(item?.game || 'Unknown');
+      if (!grouped.has(gameKey)) grouped.set(gameKey, []);
+      grouped.get(gameKey)?.push(item);
+    }
+    const games = Array.from(grouped.keys());
+    const balanced: any[] = [];
+    while (balanced.length < maxItems && games.length) {
+      let progressed = false;
+      for (const g of games) {
+        const queue = grouped.get(g) || [];
+        if (!queue.length) continue;
+        balanced.push(queue.shift());
+        progressed = true;
+        if (balanced.length >= maxItems) break;
+      }
+      if (!progressed) break;
+    }
+    return dedupeSuggestions(balanced, maxItems);
+  }
+
+  function getLikelyNextQueries(q: string, results: any[] = [], maxItems = 2) {
+    const normalizedQ = String(q || '').toLowerCase();
+    if (normalizedQ.length < 2) return [];
+    const counts = new Map<string, number>();
+    for (const item of results || []) {
+      const name = String(item?.name || '').toLowerCase();
+      if (!name.startsWith(normalizedQ)) continue;
+      const nextChar = name.charAt(normalizedQ.length);
+      if (!nextChar || !/[a-z0-9]/.test(nextChar)) continue;
+      counts.set(nextChar, (counts.get(nextChar) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, maxItems)
+      .map(([ch]) => `${q}${ch}`);
+  }
+
+  async function prefetchLikelyNameSuggestions(q: string, seedResults: any[], gameKey: string, allGames: boolean) {
+    const nextQueries = getLikelyNextQueries(q, seedResults, 2);
+    if (!nextQueries.length) return;
+
+    for (const nextQ of nextQueries) {
+      const cacheKey = `${gameKey}|${String(nextQ).toLowerCase()}`;
+      if (nameSuggestCacheRef.current.has(cacheKey)) continue;
+      if (nameSuggestPrefetchInFlightRef.current.has(cacheKey)) continue;
+
+      nameSuggestPrefetchInFlightRef.current.add(cacheKey);
+      try {
+        const raw = allGames
+          ? await BinderApi.searchCards(nextQ, 'MTG', true, undefined, 24)
+          : await BinderApi.searchCards(nextQ, gameKey, false, undefined, 12);
+        const nextList = allGames
+          ? balanceSuggestionsByGame(Array.isArray(raw) ? raw : [], 8)
+          : dedupeSuggestions(Array.isArray(raw) ? raw : [], 8);
+        nameSuggestCacheRef.current.set(cacheKey, nextList);
+      } catch {
+      } finally {
+        nameSuggestPrefetchInFlightRef.current.delete(cacheKey);
+      }
+    }
+  }
+
   useEffect(() => {
     const q = nameSuggestQuery;
+    const allGames = nameGame === 'All';
     if (!nameSuggestionsOpen || q.length < 2) {
       setNameSuggestions([]);
+      setNameSuggestionsLoading(false);
       return;
     }
 
@@ -92,6 +191,8 @@ export default function SearchScreen() {
     if (cached) {
       setNameSuggestions(cached);
       lastNameSuggestRef.current = { q, results: cached };
+      prefetchLikelyNameSuggestions(q, cached, nameGame, allGames);
+      setNameSuggestionsLoading(false);
       return;
     }
 
@@ -103,69 +204,28 @@ export default function SearchScreen() {
       if (instant.length) setNameSuggestions(instant);
     }
 
+    const cachedPrefix = getCachedPrefixSuggestions(nameSuggestCacheRef.current, nameGame, q, 8);
+    if (cachedPrefix.length) setNameSuggestions(cachedPrefix);
+
     if (nameSuggestAbortRef.current) {
       nameSuggestAbortRef.current.abort();
     }
 
     const controller = new AbortController();
     nameSuggestAbortRef.current = controller;
-    const allGames = nameGame === 'All';
-
-    const dedupeSuggestions = (list: any[], maxItems = 8) => {
-      const seen = new Set<string>();
-      const deduped: any[] = [];
-      for (const item of list || []) {
-        const key = `${item?.name || ''}|${item?.set || ''}|${item?.game || ''}`;
-        if (!item?.name || seen.has(key)) continue;
-        seen.add(key);
-        deduped.push(item);
-        if (deduped.length >= maxItems) break;
-      }
-      return deduped;
-    };
-
-    const balanceSuggestionsByGame = (list: any[], maxItems = 8) => {
-      const grouped = new Map<string, any[]>();
-      for (const item of dedupeSuggestions(list, 120)) {
-        const gameKey = String(item?.game || 'Unknown');
-        if (!grouped.has(gameKey)) grouped.set(gameKey, []);
-        grouped.get(gameKey)?.push(item);
-      }
-      const games = Array.from(grouped.keys());
-      const balanced: any[] = [];
-      while (balanced.length < maxItems && games.length) {
-        let progressed = false;
-        for (const g of games) {
-          const queue = grouped.get(g) || [];
-          if (!queue.length) continue;
-          balanced.push(queue.shift());
-          progressed = true;
-          if (balanced.length >= maxItems) break;
-        }
-        if (!progressed) break;
-      }
-      return dedupeSuggestions(balanced, maxItems);
-    };
+    const requestId = ++nameSuggestRequestIdRef.current;
+    setNameSuggestionsLoading(true);
 
     const run = async () => {
       try {
         if (allGames) {
-          let merged: any[] = [];
-          await Promise.allSettled(
-            GAMES.map(async (itemGame) => {
-              const batch = await BinderApi.searchCards(q, itemGame, false, { signal: controller.signal }, 12);
-              if (controller.signal.aborted) return;
-              if (Array.isArray(batch) && batch.length) {
-                merged = dedupeSuggestions([...merged, ...batch], 120);
-                setNameSuggestions(balanceSuggestionsByGame(merged, 8));
-              }
-            })
-          );
+          const merged = await BinderApi.searchCards(q, 'MTG', true, { signal: controller.signal }, 24);
           if (controller.signal.aborted) return;
-          const finalList = balanceSuggestionsByGame(merged, 8);
+          const finalList = balanceSuggestionsByGame(Array.isArray(merged) ? merged : [], 8);
           nameSuggestCacheRef.current.set(cacheKey, finalList);
           lastNameSuggestRef.current = { q, results: finalList };
           setNameSuggestions(finalList);
+          prefetchLikelyNameSuggestions(q, finalList, nameGame, allGames);
           return;
         }
 
@@ -175,9 +235,14 @@ export default function SearchScreen() {
         nameSuggestCacheRef.current.set(cacheKey, finalList);
         lastNameSuggestRef.current = { q, results: finalList };
         setNameSuggestions(finalList);
+        prefetchLikelyNameSuggestions(q, finalList, nameGame, allGames);
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') return;
         setNameSuggestions([]);
+      } finally {
+        if (requestId === nameSuggestRequestIdRef.current) {
+          setNameSuggestionsLoading(false);
+        }
       }
     };
     run();
@@ -225,12 +290,41 @@ export default function SearchScreen() {
     });
   }, [sets, query, setSort]);
 
+  const setSuggestions = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!advancedSearch || !setSuggestionsOpen || q.length < 1) return [];
+
+    return filteredSets.slice(0, 8);
+  }, [advancedSearch, filteredSets, query, setSuggestionsOpen]);
+
   const totalPages = Math.max(1, Math.ceil(filteredSets.length / SETS_PER_PAGE));
   const safePage = Math.min(page, totalPages);
   const paginatedSets = filteredSets.slice((safePage - 1) * SETS_PER_PAGE, safePage * SETS_PER_PAGE);
 
   function changePage(nextPage: number) {
     setPage(Math.max(1, Math.min(totalPages, nextPage)));
+  }
+
+  function openCardDetails(item: any) {
+    router.push({
+      pathname: '/card-details',
+      params: {
+        name: item?.name || '',
+        game: item?.game || 'MTG',
+        set: item?.set || '',
+        setCode: item?.setCode || '',
+        number: item?.number || '',
+        rarity: item?.rarity || '',
+        typeLine: item?.typeLine || '',
+        language: item?.language || lang,
+        description: item?.description || '',
+        imageUrl: item?.imageUrl || '',
+      },
+    });
+  }
+
+  function openSet(item: BinderSet) {
+    router.push({ pathname: '/set-cards', params: { game, lang, setCode: item.code || item.id || '', setName: item.name || '' } });
   }
 
   async function runNameSearch() {
@@ -258,44 +352,14 @@ export default function SearchScreen() {
     try {
       const allGames = nameGame === 'All';
       if (allGames) {
-        let merged: any[] = [];
-        const gameErrors: unknown[] = [];
-        const mergeUniqueCards = (existing: any[], incoming: any[]) => {
-          const map = new Map<string, any>();
-          for (const card of existing || []) {
-            const key = card?.apiId || `${card?.name}-${card?.setCode}-${card?.game}`;
-            if (key) map.set(String(key), card);
-          }
-          for (const card of incoming || []) {
-            const key = card?.apiId || `${card?.name}-${card?.setCode}-${card?.game}`;
-            if (key && !map.has(String(key))) map.set(String(key), card);
-          }
-          return Array.from(map.values());
-        };
-
-        await Promise.allSettled(
-          GAMES.map(async (itemGame) => {
-            try {
-              const batch = await BinderApi.searchCards(q, itemGame, false, { signal: controller.signal });
-              if (requestId !== nameSearchRequestIdRef.current || controller.signal.aborted) return;
-              if (Array.isArray(batch) && batch.length) {
-                merged = mergeUniqueCards(merged, batch);
-                setNameResults(merged);
-              }
-            } catch (err) {
-              if (!(err instanceof Error && err.name === 'AbortError')) gameErrors.push(err);
-            }
-          })
-        );
+        const merged = await BinderApi.searchCards(q, 'MTG', true, { signal: controller.signal });
 
         if (requestId !== nameSearchRequestIdRef.current || controller.signal.aborted) return;
+        const nextResults = Array.isArray(merged) ? merged : [];
+        setNameResults(nextResults);
 
-        if (!merged.length) {
-          if (gameErrors.length === GAMES.length) {
-            setNameError('Card name search failed.');
-          } else {
-            setNameError('No cards found. Try card name, set name, or a combined query like "Pikachu Base Set".');
-          }
+        if (!nextResults.length) {
+          setNameError('No cards found. Try card name, set name, or a combined query like "Pikachu Base Set".');
         }
       } else {
         const results = await BinderApi.searchCards(q, nameGame, false, { signal: controller.signal });
@@ -367,8 +431,14 @@ export default function SearchScreen() {
           onSubmitEditing={runNameSearch}
         />
 
-        {nameSuggestionsOpen && nameSuggestions.length ? (
+        {nameSuggestionsOpen && (nameSuggestionsLoading || nameSuggestions.length) ? (
           <View style={styles.nameSuggestList}>
+            {nameSuggestionsLoading ? (
+              <View style={styles.nameSuggestLoadingRow}>
+                <ActivityIndicator size="small" color={theme.gold2} />
+                <Text style={styles.nameSuggestLoadingText}>Loading suggestions...</Text>
+              </View>
+            ) : null}
             {nameSuggestions.map((item, idx) => (
               <Pressable
                 key={item.apiId || `${item.name}-${item.setCode}-${idx}`}
@@ -376,6 +446,7 @@ export default function SearchScreen() {
                 onPress={() => {
                   setNameQuery(item.name || '');
                   setNameSuggestionsOpen(false);
+                  openCardDetails(item);
                 }}
               >
                 <View style={styles.nameSuggestThumbWrap}>
@@ -470,9 +541,40 @@ export default function SearchScreen() {
             style={styles.modalInput}
             value={query}
             onChangeText={setQuery}
+            onFocus={() => setSetSuggestionsOpen(true)}
+            onBlur={() => setTimeout(() => setSetSuggestionsOpen(false), 120)}
             placeholder="Filter sets..."
             placeholderTextColor="#7f8797"
           />
+          {setSuggestionsOpen && setSuggestions.length ? (
+            <View style={styles.setSuggestList}>
+              {setSuggestions.map((item, idx) => (
+                <Pressable
+                  key={item.id || `${item.name}-${idx}`}
+                  style={styles.setSuggestItem}
+                  onPress={() => {
+                    setQuery(item.name || '');
+                    setSetSuggestionsOpen(false);
+                    openSet(item);
+                  }}
+                >
+                  <View style={styles.setSuggestThumbWrap}>
+                    {item.iconUrl ? (
+                      <Image source={{ uri: item.iconUrl }} style={styles.setSuggestThumb} resizeMode="contain" />
+                    ) : (
+                      <View style={styles.setSuggestThumbFallback}>
+                        <Text style={styles.setSuggestThumbFallbackText}>SET</Text>
+                      </View>
+                    )}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.setSuggestName} numberOfLines={1}>{item.name || 'Unnamed set'}</Text>
+                    <Text style={styles.setSuggestMeta} numberOfLines={1}>{[item.code, item.releaseDate].filter(Boolean).join(' • ')}</Text>
+                  </View>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
           </>
           ) : null}
         </View>
@@ -617,6 +719,16 @@ function createStyles(theme: Theme) {
     nameSuggestThumbFallbackText: { color: theme.text3, fontSize: 7, fontWeight: '800' },
     nameSuggestName: { color: theme.text, fontSize: 12, fontWeight: '700' },
     nameSuggestMeta: { color: theme.text3, marginTop: 2, fontSize: 10 },
+    nameSuggestLoadingRow: { paddingHorizontal: 10, paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: theme.border, flexDirection: 'row', alignItems: 'center', gap: 8 },
+    nameSuggestLoadingText: { color: theme.text3, fontSize: 11, fontWeight: '600' },
+    setSuggestList: { marginTop: -2, marginBottom: 4, borderWidth: 1, borderColor: theme.border, borderRadius: 10, overflow: 'hidden', backgroundColor: theme.bg },
+    setSuggestItem: { paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: theme.border, flexDirection: 'row', alignItems: 'center', gap: 8 },
+    setSuggestThumbWrap: { width: 30, height: 30, borderRadius: 6, overflow: 'hidden', borderWidth: 1, borderColor: theme.border, backgroundColor: theme.bg2, alignItems: 'center', justifyContent: 'center' },
+    setSuggestThumb: { width: '100%', height: '100%' },
+    setSuggestThumbFallback: { width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' },
+    setSuggestThumbFallbackText: { color: theme.text3, fontSize: 8, fontWeight: '800' },
+    setSuggestName: { color: theme.text, fontSize: 12, fontWeight: '700' },
+    setSuggestMeta: { color: theme.text3, marginTop: 2, fontSize: 10 },
     nameGameRow: { flexDirection: 'row', gap: 8, paddingTop: 10, paddingBottom: 4 },
     nameGameChip: { backgroundColor: theme.bg, borderWidth: 1, borderColor: theme.border, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 7 },
     nameGameChipActive: { borderColor: theme.gold, backgroundColor: theme.bg4 },
