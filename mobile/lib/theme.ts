@@ -1,5 +1,15 @@
-// Theme definitions matching web app: Obsidian, Ivory, Forest, Sunset
-export type ThemeType = 'obsidian' | 'ivory' | 'forest' | 'sunset';
+// Theme definitions matching web app presets plus a user-defined custom theme.
+export type PresetThemeType =
+  | 'obsidian'
+  | 'ivory'
+  | 'forest'
+  | 'sunset'
+  | 'aurora'
+  | 'graphite'
+  | 'rosewood'
+  | 'glacier';
+
+export type ThemeType = PresetThemeType | 'custom';
 
 export interface Theme {
   bg: string;
@@ -20,7 +30,7 @@ export interface Theme {
   border2: string;
 }
 
-export const THEMES: Record<ThemeType, Theme> = {
+export const THEME_PRESETS: Record<PresetThemeType, Theme> = {
   obsidian: {
     bg: '#0f1117',
     bg2: '#181c27',
@@ -93,6 +103,93 @@ export const THEMES: Record<ThemeType, Theme> = {
     border: '#5b3941',
     border2: '#71464f',
   },
+  aurora: {
+    bg: '#101626',
+    bg2: '#172039',
+    bg3: '#1d2b49',
+    bg4: '#23365b',
+    gold: '#68d6ff',
+    gold2: '#9be7ff',
+    gold3: '#c9f4ff',
+    text: '#edf5ff',
+    text2: '#b2c4da',
+    text3: '#7d91ab',
+    green: '#65d8b5',
+    red: '#ff7e8b',
+    blue: '#7ab0ff',
+    purple: '#b198ff',
+    border: '#314566',
+    border2: '#3d5580',
+  },
+  graphite: {
+    bg: '#121212',
+    bg2: '#1b1b1d',
+    bg3: '#242428',
+    bg4: '#2d2d33',
+    gold: '#f2c879',
+    gold2: '#ffdca3',
+    gold3: '#ffeac3',
+    text: '#f1f1f2',
+    text2: '#b8b8be',
+    text3: '#8e8e97',
+    green: '#6ecf98',
+    red: '#ef7a7a',
+    blue: '#7ca8ff',
+    purple: '#b59ae8',
+    border: '#3d3d45',
+    border2: '#4b4b56',
+  },
+  rosewood: {
+    bg: '#1a1014',
+    bg2: '#26171e',
+    bg3: '#322029',
+    bg4: '#402832',
+    gold: '#f0b27a',
+    gold2: '#f6c99a',
+    gold3: '#fde1c3',
+    text: '#f9ebe8',
+    text2: '#d1b2aa',
+    text3: '#a07f79',
+    green: '#8cc8a8',
+    red: '#f07f7f',
+    blue: '#8cabf0',
+    purple: '#c19cdc',
+    border: '#543642',
+    border2: '#694552',
+  },
+  glacier: {
+    bg: '#f1f7fb',
+    bg2: '#e6f0f7',
+    bg3: '#d9e8f3',
+    bg4: '#cbdfed',
+    gold: '#2d6b8f',
+    gold2: '#3f85aa',
+    gold3: '#5aa2c7',
+    text: '#1d2b35',
+    text2: '#415766',
+    text3: '#6d8190',
+    green: '#2f8f75',
+    red: '#c45462',
+    blue: '#3f78d4',
+    purple: '#7b68c2',
+    border: '#b7ccdb',
+    border2: '#9eb8cc',
+  },
 };
 
-export const THEME_OPTIONS: ThemeType[] = ['obsidian', 'ivory', 'forest', 'sunset'];
+export const THEMES: Record<ThemeType, Theme> = {
+  ...THEME_PRESETS,
+  custom: { ...THEME_PRESETS.obsidian },
+};
+
+export const THEME_OPTIONS: ThemeType[] = [
+  'obsidian',
+  'ivory',
+  'forest',
+  'sunset',
+  'aurora',
+  'graphite',
+  'rosewood',
+  'glacier',
+  'custom',
+];

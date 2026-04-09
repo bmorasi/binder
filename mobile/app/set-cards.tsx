@@ -236,6 +236,13 @@ export default function SetCardsScreen() {
     setLists(await getAllLists(nextOwned));
   }
 
+  function openCardDetails(item: BinderCard) {
+    const ownedCard = existingOwned(item);
+    router.push({ pathname: '/card-details', params: {
+      name: item.name || '', game: item.game || game, set: item.set || '', setCode: item.setCode || '', number: item.number || '', rarity: item.rarity || '', typeLine: item.typeLine || '', language: item.language || lang, description: item.description || '', imageUrl: item.imageUrl || '', cardId: ownedCard?._id || '', quantity: ownedCard?.quantity?.toString() || '', condition: ownedCard?.condition || '', foil: ownedCard?.foil ? '1' : '0', notes: ownedCard?.notes || '', priority: ownedCard?.priority || '', listId: ownedCard?.listId || ''
+    } });
+  }
+
   return (
     <View style={styles.screen}>
       <View style={styles.topRow}>
@@ -297,6 +304,7 @@ export default function SetCardsScreen() {
               onPress={() => {
                 setFilter(String(item.name || ''));
                 setFilterSuggestOpen(false);
+                openCardDetails(item);
               }}
             >
               <View style={styles.suggestThumbWrap}>

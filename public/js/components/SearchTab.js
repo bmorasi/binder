@@ -54,6 +54,7 @@ function SearchTab({
   const [cardAutoCompleteQuery, setCardAutoCompleteQuery] = useState('');
   const [cardAutoCompleteOpen, setCardAutoCompleteOpen] = useState(false);
   const [cardSuggestions, setCardSuggestions] = useState([]);
+  const [cardSuggestionsLoading, setCardSuggestionsLoading] = useState(false);
   const [setAutoCompleteOpen, setSetAutoCompleteOpen] = useState(false);
   const [setViewAutoCompleteOpen, setSetViewAutoCompleteOpen] = useState(false);
   const globalSearchInFlightRef = useRef(false);
@@ -61,6 +62,8 @@ function SearchTab({
   const globalSearchRequestIdRef = useRef(0);
   const cardSuggestAbortRef = useRef(null);
   const cardSuggestCacheRef = useRef(new Map());
+  const cardSuggestPrefetchInFlightRef = useRef(new Set());
+  const cardSuggestRequestIdRef = useRef(0);
   const lastCardSuggestRef = useRef({ q: '', results: [] });
 
   useEffect(() => {
@@ -71,27 +74,125 @@ function SearchTab({
       if (cardSuggestAbortRef.current) {
         cardSuggestAbortRef.current.abort();
       }
+      cardSuggestPrefetchInFlightRef.current.clear();
+      setCardSuggestionsLoading(false);
       globalSearchInFlightRef.current = false;
     };
   }, []);
 
   useEffect(() => {
     const q = globalSearchQuery.trim();
-    const id = setTimeout(() => setCardAutoCompleteQuery(q), 140);
+    const id = setTimeout(() => setCardAutoCompleteQuery(q), 90);
     return () => clearTimeout(id);
   }, [globalSearchQuery]);
 
+  function getCachedPrefixSuggestions(cache, gameKey, q, maxItems = 8) {
+    const normalizedQ = String(q || '').toLowerCase();
+    for (let i = normalizedQ.length - 1; i >= 2; i -= 1) {
+      const prefixKey = `${gameKey}|${normalizedQ.slice(0, i)}`;
+      const cached = cache.get(prefixKey);
+      if (!Array.isArray(cached) || !cached.length) continue;
+      return cached
+        .filter((card) => String(card?.name || '').toLowerCase().includes(normalizedQ))
+        .slice(0, maxItems);
+    }
+    return [];
+  }
+
+  function dedupeSuggestions(list = [], maxItems = 8) {
+    const deduped = [];
+    const seen = new Set();
+    for (const card of list) {
+      const key = `${card?.name || ''}|${card?.set || ''}|${card?.game || ''}`;
+      if (!card?.name || seen.has(key)) continue;
+      seen.add(key);
+      deduped.push(card);
+      if (deduped.length >= maxItems) break;
+    }
+    return deduped;
+  }
+
+  function balanceSuggestionsByGame(list = [], maxItems = 8) {
+    const grouped = new Map();
+    for (const card of dedupeSuggestions(list, 120)) {
+      const game = String(card?.game || 'Unknown');
+      if (!grouped.has(game)) grouped.set(game, []);
+      grouped.get(game).push(card);
+    }
+    const games = Array.from(grouped.keys());
+    const balanced = [];
+    while (balanced.length < maxItems && games.length) {
+      let progressed = false;
+      for (const game of games) {
+        const queue = grouped.get(game) || [];
+        if (!queue.length) continue;
+        balanced.push(queue.shift());
+        progressed = true;
+        if (balanced.length >= maxItems) break;
+      }
+      if (!progressed) break;
+    }
+    return dedupeSuggestions(balanced, maxItems);
+  }
+
+  function getLikelyNextQueries(q, results = [], maxItems = 2) {
+    const normalizedQ = String(q || '').toLowerCase();
+    if (normalizedQ.length < 2) return [];
+    const counts = new Map();
+    for (const card of results || []) {
+      const name = String(card?.name || '').toLowerCase();
+      if (!name.startsWith(normalizedQ)) continue;
+      const nextChar = name.charAt(normalizedQ.length);
+      if (!nextChar || !/[a-z0-9]/.test(nextChar)) continue;
+      counts.set(nextChar, (counts.get(nextChar) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, maxItems)
+      .map(([ch]) => `${q}${ch}`);
+  }
+
+  async function prefetchLikelyCardSuggestions(q, seedResults, gameKey, allGames) {
+    const nextQueries = getLikelyNextQueries(q, seedResults, 2);
+    if (!nextQueries.length) return;
+
+    for (const nextQ of nextQueries) {
+      const cacheKey = `${gameKey}|${String(nextQ).toLowerCase()}`;
+      if (cardSuggestCacheRef.current.has(cacheKey)) continue;
+      if (cardSuggestPrefetchInFlightRef.current.has(cacheKey)) continue;
+
+      cardSuggestPrefetchInFlightRef.current.add(cacheKey);
+      try {
+        const raw = allGames
+          ? await API.searchCards(nextQ, 'MTG', true, {}, 24)
+          : await API.searchCards(nextQ, gameKey, false, {}, 12);
+        const nextList = allGames
+          ? balanceSuggestionsByGame(Array.isArray(raw) ? raw : [], 8)
+          : dedupeSuggestions(Array.isArray(raw) ? raw : [], 8);
+        cardSuggestCacheRef.current.set(cacheKey, nextList);
+      } catch {
+      } finally {
+        cardSuggestPrefetchInFlightRef.current.delete(cacheKey);
+      }
+    }
+  }
+
   useEffect(() => {
     const q = cardAutoCompleteQuery;
+    const allGames = globalSearchGame === 'All';
     if (q.length < 2) {
       setCardSuggestions([]);
+      setCardSuggestionsLoading(false);
       return;
     }
 
     const cacheKey = `${globalSearchGame}|${q.toLowerCase()}`;
     if (cardSuggestCacheRef.current.has(cacheKey)) {
-      setCardSuggestions(cardSuggestCacheRef.current.get(cacheKey) || []);
-      lastCardSuggestRef.current = { q, results: cardSuggestCacheRef.current.get(cacheKey) || [] };
+      const cachedList = cardSuggestCacheRef.current.get(cacheKey) || [];
+      setCardSuggestions(cachedList);
+      lastCardSuggestRef.current = { q, results: cachedList };
+      prefetchLikelyCardSuggestions(q, cachedList, globalSearchGame, allGames);
+      setCardSuggestionsLoading(false);
       return;
     }
 
@@ -103,68 +204,27 @@ function SearchTab({
       if (instant.length) setCardSuggestions(instant);
     }
 
+    const cachedPrefix = getCachedPrefixSuggestions(cardSuggestCacheRef.current, globalSearchGame, q, 8);
+    if (cachedPrefix.length) setCardSuggestions(cachedPrefix);
+
     if (cardSuggestAbortRef.current) {
       cardSuggestAbortRef.current.abort();
     }
+    const requestId = ++cardSuggestRequestIdRef.current;
     const controller = new AbortController();
     cardSuggestAbortRef.current = controller;
-
-    const allGames = globalSearchGame === 'All';
-    const dedupeSuggestions = (list = [], maxItems = 8) => {
-      const deduped = [];
-      const seen = new Set();
-      for (const card of list) {
-        const key = `${card?.name || ''}|${card?.set || ''}|${card?.game || ''}`;
-        if (!card?.name || seen.has(key)) continue;
-        seen.add(key);
-        deduped.push(card);
-        if (deduped.length >= maxItems) break;
-      }
-      return deduped;
-    };
-
-    const balanceSuggestionsByGame = (list = [], maxItems = 8) => {
-      const grouped = new Map();
-      for (const card of dedupeSuggestions(list, 120)) {
-        const game = String(card?.game || 'Unknown');
-        if (!grouped.has(game)) grouped.set(game, []);
-        grouped.get(game).push(card);
-      }
-      const games = Array.from(grouped.keys());
-      const balanced = [];
-      while (balanced.length < maxItems && games.length) {
-        let progressed = false;
-        for (const game of games) {
-          const queue = grouped.get(game) || [];
-          if (!queue.length) continue;
-          balanced.push(queue.shift());
-          progressed = true;
-          if (balanced.length >= maxItems) break;
-        }
-        if (!progressed) break;
-      }
-      return dedupeSuggestions(balanced, maxItems);
-    };
+    setCardSuggestionsLoading(true);
 
     const run = async () => {
       try {
         if (allGames) {
-          let merged = [];
-          await Promise.allSettled(
-            TCG_GAMES.map(async (game) => {
-              const batch = await API.searchCards(q, game, false, { signal: controller.signal }, 12);
-              if (controller.signal.aborted) return;
-              if (Array.isArray(batch) && batch.length) {
-                merged = dedupeSuggestions([...merged, ...batch], 120);
-                setCardSuggestions(balanceSuggestionsByGame(merged, 8));
-              }
-            })
-          );
+          const merged = await API.searchCards(q, 'MTG', true, { signal: controller.signal }, 24);
           if (controller.signal.aborted) return;
-          const finalList = balanceSuggestionsByGame(merged, 8);
+          const finalList = balanceSuggestionsByGame(Array.isArray(merged) ? merged : [], 8);
           cardSuggestCacheRef.current.set(cacheKey, finalList);
           lastCardSuggestRef.current = { q, results: finalList };
           setCardSuggestions(finalList);
+          prefetchLikelyCardSuggestions(q, finalList, globalSearchGame, allGames);
           return;
         }
 
@@ -174,9 +234,14 @@ function SearchTab({
         cardSuggestCacheRef.current.set(cacheKey, finalList);
         lastCardSuggestRef.current = { q, results: finalList };
         setCardSuggestions(finalList);
+        prefetchLikelyCardSuggestions(q, finalList, globalSearchGame, allGames);
       } catch (err) {
         if (err?.name === 'AbortError') return;
         setCardSuggestions([]);
+      } finally {
+        if (requestId === cardSuggestRequestIdRef.current) {
+          setCardSuggestionsLoading(false);
+        }
       }
     };
     run();
@@ -194,6 +259,7 @@ function SearchTab({
       .map((set) => ({
         label: [set?.name, set?.code].filter(Boolean).join(' • '),
         value: String(set?.name || ''),
+        set,
       }));
   })();
 
@@ -253,31 +319,14 @@ function SearchTab({
     try {
       const allGames = globalSearchGame === 'All';
       if (allGames) {
-        let merged = [];
-        const gameErrors = [];
-        await Promise.allSettled(
-          TCG_GAMES.map(async (game) => {
-            try {
-              const batch = await API.searchCards(q, game, false, { signal: controller.signal });
-              if (requestId !== globalSearchRequestIdRef.current || controller.signal.aborted) return;
-              if (Array.isArray(batch) && batch.length) {
-                merged = mergeUniqueCards(merged, batch);
-                setGlobalSearchResults(merged);
-              }
-            } catch (err) {
-              if (err?.name !== 'AbortError') gameErrors.push(err);
-            }
-          })
-        );
+        const merged = await API.searchCards(q, 'MTG', true, { signal: controller.signal });
 
         if (requestId !== globalSearchRequestIdRef.current || controller.signal.aborted) return;
+        const nextResults = mergeUniqueCards([], Array.isArray(merged) ? merged : []);
+        setGlobalSearchResults(nextResults);
 
-        if (!merged.length) {
-          if (gameErrors.length === TCG_GAMES.length) {
-            setGlobalSearchError('Card name search failed.');
-          } else {
-            setGlobalSearchError('No matching cards found. Try card name, set name, or a combined query like "Pikachu Base Set".');
-          }
+        if (!nextResults.length) {
+          setGlobalSearchError('No matching cards found. Try card name, set name, or a combined query like "Pikachu Base Set".');
         }
       } else {
         const results = await API.searchCards(q, globalSearchGame, false, { signal: controller.signal });
@@ -338,6 +387,20 @@ function SearchTab({
   function handleAdvancedSearchToggle(enabled) {
     setAdvancedSearch(enabled);
     if (!enabled) setSelectedSearchSet('');
+  }
+
+  function handleSetSuggestionSelect(set) {
+    if (!set) return;
+    setSearchSetFilter(String(set?.name || ''));
+    setSetAutoCompleteOpen(false);
+    setSelectedSearchSet(set.id);
+  }
+
+  function handleCardSuggestionSelect(card, querySetter, closeSetter) {
+    if (!card) return;
+    if (typeof querySetter === 'function') querySetter(String(card?.name || ''));
+    if (typeof closeSetter === 'function') closeSetter(false);
+    if (typeof onPreviewCard === 'function') onPreviewCard(card);
   }
 
   return (
@@ -407,10 +470,7 @@ function SearchTab({
                     <div
                       key={`set-suggest-${idx}`}
                       className="search-result-item"
-                      onMouseDown={() => {
-                        setSearchSetFilter(item.value);
-                        setSetAutoCompleteOpen(false);
-                      }}
+                      onMouseDown={() => handleSetSuggestionSelect(item.set)}
                     >
                       <div className="sri-info">
                         <div className="sri-name">{item.label}</div>
@@ -441,16 +501,19 @@ function SearchTab({
                   if (e.key === 'Enter') runGlobalCardSearch();
                 }}
               />
-              {cardAutoCompleteOpen && cardSuggestions.length ? (
+              {cardAutoCompleteOpen && (cardSuggestionsLoading || cardSuggestions.length) ? (
                 <div className="search-results">
+                  {cardSuggestionsLoading ? (
+                    <div className="search-loading-row">
+                      <span className="search-loading-dot" />
+                      <span>Loading suggestions…</span>
+                    </div>
+                  ) : null}
                   {cardSuggestions.map((card, idx) => (
                     <div
                       key={`card-suggest-${card.apiId || `${card.name}-${card.setCode}-${idx}`}`}
                       className="search-result-item"
-                      onMouseDown={() => {
-                        setGlobalSearchQuery(card?.name || '');
-                        setCardAutoCompleteOpen(false);
-                      }}
+                      onMouseDown={() => handleCardSuggestionSelect(card, setGlobalSearchQuery, setCardAutoCompleteOpen)}
                     >
                       {card?.imageUrl ? (
                         <img className="sri-thumb" src={card.imageUrl} alt={card?.name || 'Card'} loading="lazy" />
@@ -585,10 +648,7 @@ function SearchTab({
                       <div
                         key={`set-card-suggest-${card.apiId || `${card.name}-${card.setCode}-${idx}`}`}
                         className="search-result-item"
-                        onMouseDown={() => {
-                          setSearchSetQuery(card?.name || '');
-                          setSetViewAutoCompleteOpen(false);
-                        }}
+                        onMouseDown={() => handleCardSuggestionSelect(card, setSearchSetQuery, setSetViewAutoCompleteOpen)}
                       >
                         {card?.imageUrl ? (
                           <img className="sri-thumb" src={card.imageUrl} alt={card?.name || 'Card'} loading="lazy" />

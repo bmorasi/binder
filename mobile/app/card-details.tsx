@@ -30,19 +30,21 @@ export default function CardDetailsScreen() {
   }>();
 
   const description = String(params.description || '').trim();
-  const isOwned = !!params.cardId;
-  const quantity = parseInt(String(params.quantity || '1'), 10);
-  const condition = String(params.condition || 'NM');
-  const foil = String(params.foil || '0') === '1';
-  const notes = String(params.notes || '');
-  const priority = String(params.priority || 'medium');
-  const listId = String(params.listId || 'collection');
+  const initialQuantity = Math.max(1, parseInt(String(params.quantity || '1'), 10) || 1);
+  const initialCondition = String(params.condition || 'NM');
+  const initialFoil = String(params.foil || '0') === '1';
+  const initialNotes = String(params.notes || '');
+  const initialPriority = String(params.priority || 'medium');
+  const initialListId = String(params.listId || 'collection');
 
   const [lists, setLists] = useState<MobileList[]>([]);
+  const [currentCardId, setCurrentCardId] = useState(String(params.cardId || ''));
   const [showEditModal, setShowEditModal] = useState(false);
-  const [editForm, setEditForm] = useState({ quantity, condition, foil, notes, priority, listId });
+  const [editForm, setEditForm] = useState({ quantity: initialQuantity, condition: initialCondition, foil: initialFoil, notes: initialNotes, priority: initialPriority, listId: initialListId });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  const isOwned = !!currentCardId;
 
   const cardmarketGamePath: Record<string, string> = {
     MTG: 'Magic',
@@ -68,14 +70,27 @@ export default function CardDetailsScreen() {
         console.error('Failed to load lists:', err);
       }
     };
-    if (isOwned) loadLists();
-  }, [isOwned]);
+    loadLists();
+  }, []);
+
+  useEffect(() => {
+    setCurrentCardId(String(params.cardId || ''));
+    setEditForm({
+      quantity: initialQuantity,
+      condition: initialCondition,
+      foil: initialFoil,
+      notes: initialNotes,
+      priority: initialPriority,
+      listId: initialListId,
+    });
+    setError('');
+    setShowEditModal(false);
+  }, [params.cardId, params.quantity, params.condition, params.foil, params.notes, params.priority, params.listId]);
 
   const activeList = lists.find((list) => list.id === editForm.listId) || lists[0];
   const isWishlist = !!activeList?.isWishlist || activeList?.name?.toLowerCase() === 'wishlist';
 
   async function saveEdit() {
-    if (!params.cardId) return;
     try {
       setSaving(true);
       setError('');
@@ -90,7 +105,7 @@ export default function CardDetailsScreen() {
         rarity: String(params.rarity || ''),
         typeLine: String(params.typeLine || ''),
         language: editForm.listId.startsWith('wishlist') ? String(params.language || 'EN') : String(params.language || 'EN'),
-        apiId: '', // Not needed for update
+        apiId: '',
         description: String(params.description || ''),
         userId: session.userId,
         listId: editForm.listId,
@@ -103,15 +118,18 @@ export default function CardDetailsScreen() {
         maxPrice: null,
       };
 
-      await BinderApi.updateCard(params.cardId, payload);
+      if (currentCardId) {
+        const updated = await BinderApi.updateCard(currentCardId, payload);
+        setCurrentCardId(updated?._id || currentCardId);
+      } else {
+        const created = await BinderApi.addCard(payload);
+        setCurrentCardId(created?._id || '');
+      }
+
       setShowEditModal(false);
-      // Note: In a real app, we'd refetch data or update local state
-      // For now, the change is persisted to backend
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to save';
       setError(message);
-      // Fallback: changes will be synced on next app restart
-      // Or user can retry the update
     } finally {
       setSaving(false);
     }
@@ -138,11 +156,9 @@ export default function CardDetailsScreen() {
             <Pressable style={styles.marketBtn} onPress={openCardmarket}>
               <Text style={styles.marketBtnText}>Cardmarket</Text>
             </Pressable>
-            {isOwned && (
-              <Pressable style={styles.editBtn} onPress={() => setShowEditModal(true)}>
-                <Text style={styles.editBtnText}>Edit</Text>
-              </Pressable>
-            )}
+            <Pressable style={styles.editBtn} onPress={() => setShowEditModal(true)}>
+              <Text style={styles.editBtnText}>{isOwned ? 'Edit' : 'Add'}</Text>
+            </Pressable>
           </View>
         </View>
 
@@ -166,12 +182,12 @@ export default function CardDetailsScreen() {
           <View style={styles.ownedSection}>
             <Text style={styles.sectionTitle}>Your Copy</Text>
             <View style={styles.grid}>
-              {renderRow('Quantity', String(quantity))}
-              {renderRow('Condition', condition)}
-              {foil && renderRow('Foil', 'Yes')}
+              {renderRow('Quantity', String(editForm.quantity))}
+              {renderRow('Condition', editForm.condition)}
+              {editForm.foil && renderRow('Foil', 'Yes')}
               {renderRow('List', activeList?.name)}
-              {notes && renderRow('Notes', notes)}
-              {priority !== 'medium' && renderRow('Priority', priority)}
+              {editForm.notes && renderRow('Notes', editForm.notes)}
+              {editForm.priority !== 'medium' && renderRow('Priority', editForm.priority)}
             </View>
           </View>
         )}
@@ -187,7 +203,7 @@ export default function CardDetailsScreen() {
       <Modal visible={showEditModal} transparent animationType="slide">
         <View style={styles.modalOverlay}>
           <View style={styles.modal}>
-            <Text style={styles.modalTitle}>Edit Card</Text>
+            <Text style={styles.modalTitle}>{isOwned ? 'Edit Card' : 'Add Card'}</Text>
 
             <ScrollView contentContainerStyle={styles.modalContent}>
               {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -301,7 +317,7 @@ export default function CardDetailsScreen() {
                 disabled={saving}
               >
                 <Text style={styles.actionBtnText}>
-                  {saving ? 'Saving...' : 'Save Changes'}
+                  {saving ? 'Saving...' : isOwned ? 'Save Changes' : 'Add Card'}
                 </Text>
               </Pressable>
             </View>
