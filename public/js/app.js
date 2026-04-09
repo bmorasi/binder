@@ -1,10 +1,96 @@
 function App() {
   const STORAGE_KEY = `tcg-vault-state-${CLIENT_ID}`;
+  const THEME_PRESETS = {
+    obsidian: {
+      bg: '#0f1117', bg2: '#181c27', bg3: '#1e2336', bg4: '#252a3f',
+      gold: '#c9a84c', gold2: '#e8c97a', gold3: '#f5e0a8',
+      text: '#e8e4d9', text2: '#9b9486', text3: '#6b6660',
+      green: '#4caf82', red: '#e05c5c', blue: '#5b8ef0', purple: '#9b7fe8',
+      border: '#2e3347', border2: '#3a4060',
+    },
+    ivory: {
+      bg: '#f4f2ec', bg2: '#ebe8df', bg3: '#e4dfd2', bg4: '#dcd4c2',
+      gold: '#2f7f73', gold2: '#3d9487', gold3: '#1f6c61',
+      text: '#232015', text2: '#615946', text3: '#8b806c',
+      green: '#2d8f63', red: '#c84f4f', blue: '#3f78d4', purple: '#7565b8',
+      border: '#ccc4b2', border2: '#b6ad97',
+    },
+    forest: {
+      bg: '#0f1814', bg2: '#18251f', bg3: '#223329', bg4: '#2a4032',
+      gold: '#d0ad57', gold2: '#eccf84', gold3: '#fae7b8',
+      text: '#e9f0e7', text2: '#a7baa4', text3: '#6d876e',
+      green: '#5ec18b', red: '#de6c58', blue: '#6ea5f2', purple: '#9e8ae0',
+      border: '#32503d', border2: '#40664d',
+    },
+    sunset: {
+      bg: '#1e1316', bg2: '#2b1b20', bg3: '#3a2429', bg4: '#4a2d33',
+      gold: '#ff9b54', gold2: '#ffbf77', gold3: '#ffd6a3',
+      text: '#f6e8df', text2: '#ccad9a', text3: '#9e7f6e',
+      green: '#70c49a', red: '#f56e62', blue: '#6f96e8', purple: '#b985d6',
+      border: '#5b3941', border2: '#71464f',
+    },
+    aurora: {
+      bg: '#101626', bg2: '#172039', bg3: '#1d2b49', bg4: '#23365b',
+      gold: '#68d6ff', gold2: '#9be7ff', gold3: '#c9f4ff',
+      text: '#edf5ff', text2: '#b2c4da', text3: '#7d91ab',
+      green: '#65d8b5', red: '#ff7e8b', blue: '#7ab0ff', purple: '#b198ff',
+      border: '#314566', border2: '#3d5580',
+    },
+    graphite: {
+      bg: '#121212', bg2: '#1b1b1d', bg3: '#242428', bg4: '#2d2d33',
+      gold: '#f2c879', gold2: '#ffdca3', gold3: '#ffeac3',
+      text: '#f1f1f2', text2: '#b8b8be', text3: '#8e8e97',
+      green: '#6ecf98', red: '#ef7a7a', blue: '#7ca8ff', purple: '#b59ae8',
+      border: '#3d3d45', border2: '#4b4b56',
+    },
+    rosewood: {
+      bg: '#1a1014', bg2: '#26171e', bg3: '#322029', bg4: '#402832',
+      gold: '#f0b27a', gold2: '#f6c99a', gold3: '#fde1c3',
+      text: '#f9ebe8', text2: '#d1b2aa', text3: '#a07f79',
+      green: '#8cc8a8', red: '#f07f7f', blue: '#8cabf0', purple: '#c19cdc',
+      border: '#543642', border2: '#694552',
+    },
+    glacier: {
+      bg: '#f1f7fb', bg2: '#e6f0f7', bg3: '#d9e8f3', bg4: '#cbdfed',
+      gold: '#2d6b8f', gold2: '#3f85aa', gold3: '#5aa2c7',
+      text: '#1d2b35', text2: '#415766', text3: '#6d8190',
+      green: '#2f8f75', red: '#c45462', blue: '#3f78d4', purple: '#7b68c2',
+      border: '#b7ccdb', border2: '#9eb8cc',
+    },
+  };
+  const THEME_VAR_KEYS = Object.keys(THEME_PRESETS.obsidian);
+
+  function normalizeHex(value, fallback) {
+    const raw = String(value || '').trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(raw)) return raw.toLowerCase();
+    if (/^#[0-9a-fA-F]{3}$/.test(raw)) {
+      const r = raw[1];
+      const g = raw[2];
+      const b = raw[3];
+      return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+    }
+    return fallback;
+  }
+
+  function normalizeCustomTheme(input) {
+    const base = THEME_PRESETS.obsidian;
+    const next = {};
+    THEME_VAR_KEYS.forEach((key) => {
+      next[key] = normalizeHex(input?.[key], base[key]);
+    });
+    return next;
+  }
+
   const THEME_OPTIONS = [
     { id: 'obsidian', label: 'Obsidian Gold' },
     { id: 'ivory', label: 'Ivory Mint' },
     { id: 'forest', label: 'Forest Atlas' },
     { id: 'sunset', label: 'Sunset Ember' },
+    { id: 'aurora', label: 'Aurora Drift' },
+    { id: 'graphite', label: 'Graphite Glow' },
+    { id: 'rosewood', label: 'Rosewood Dust' },
+    { id: 'glacier', label: 'Glacier Tide' },
+    { id: 'custom', label: 'Custom Colors' },
   ];
   const [tab, setTab] = useState(() => {
     try {
@@ -22,6 +108,14 @@ function App() {
       return THEME_OPTIONS.some(option => option.id === nextTheme) ? nextTheme : 'obsidian';
     } catch {
       return 'obsidian';
+    }
+  });
+  const [customTheme, setCustomTheme] = useState(() => {
+    try {
+      const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
+      return normalizeCustomTheme(data?.customTheme || {});
+    } catch {
+      return { ...THEME_PRESETS.obsidian };
     }
   });
   const [activeList, setActiveList] = useState(() => {
@@ -42,6 +136,7 @@ function App() {
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
   const [filterGame, setFilterGame] = useState('');
+  const [filterType, setFilterType] = useState('');
   const [targetList, setTargetList] = useState(() => {
     try {
       const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -145,12 +240,35 @@ function App() {
   } = useSearchState({ cards, isWishlistCard });
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ tab, activeList, targetList, manualLists, theme }));
-  }, [tab, activeList, targetList, manualLists, theme]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ tab, activeList, targetList, manualLists, theme, customTheme }));
+  }, [tab, activeList, targetList, manualLists, theme, customTheme]);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme || 'obsidian');
-  }, [theme]);
+    const root = document.documentElement;
+    const activeTheme = theme || 'obsidian';
+    const preset = THEME_PRESETS[activeTheme];
+
+    if (activeTheme === 'custom') {
+      root.setAttribute('data-theme', 'custom');
+      THEME_VAR_KEYS.forEach((key) => {
+        root.style.setProperty(`--${key}`, normalizeHex(customTheme?.[key], THEME_PRESETS.obsidian[key]));
+      });
+      return;
+    }
+
+    if (preset) {
+      root.setAttribute('data-theme', activeTheme);
+      THEME_VAR_KEYS.forEach((key) => {
+        root.style.setProperty(`--${key}`, preset[key]);
+      });
+      return;
+    }
+
+    root.setAttribute('data-theme', 'obsidian');
+    THEME_VAR_KEYS.forEach((key) => {
+      root.style.removeProperty(`--${key}`);
+    });
+  }, [theme, customTheme]);
 
   useEffect(() => {
     if (lists.length && !lists.some(list => list.id === activeList)) setActiveList(lists[0].id);
@@ -184,28 +302,36 @@ function App() {
     return cards.find(item => getCardListId(item) === listId && cardMatches(item, card));
   }
 
-  async function addCardToList(card, listId) {
+  async function addCardToList(card, listId, options = {}) {
     if (!card || !listId) return;
     const list = lists.find(l => l.id === listId);
     if (!list) return;
+    const quantity = Math.max(1, parseInt(String(options?.quantity || 1), 10) || 1);
+    const condition = CONDITIONS.includes(String(options?.condition || '')) ? String(options.condition) : 'NM';
+    const priority = list.isWishlist
+      ? (['high', 'medium', 'low'].includes(String(options?.priority || '')) ? String(options.priority) : 'medium')
+      : undefined;
     const payload = {
       ...card,
       list: list.name,
       listId,
-      quantity: 1,
-      condition: 'NM',
+      quantity,
+      condition,
       language: card.language || 'EN',
       foil: false,
       notes: '',
-      priority: 'medium',
+      priority,
       maxPrice: null,
     };
     try {
       const saved = await API.addCard(payload);
       if (!saved || saved.error) throw new Error(saved?.error || 'Could not add card.');
+      setCards(p => p.some(c => c._id === saved._id) ? p : [saved, ...p]);
       showToast(`${card.name} added to ${list.name}.`);
+      return saved;
     } catch (err) {
       showToast(err.message || 'Could not add card.', true);
+      return null;
     }
   }
 
@@ -259,13 +385,22 @@ function App() {
     return !!findExistingCard(card, listId);
   }
 
+  function getCardTypeLabel(card) {
+    const raw = String(card?.typeLine || '').trim();
+    if (!raw) return '';
+    const base = raw.split(/\s[—-]\s/)[0] || raw;
+    return String(base || '').trim();
+  }
+
   const activeCards = cards.filter(c => getCardListId(c) === activeList);
   const activeListMeta = lists.find(list => list.id === activeList);
   const activeListIsWishlist = !!activeListMeta?.isWishlist;
+  const cardTypes = [...new Set(activeCards.map(getCardTypeLabel).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const currentList = activeCards.filter(c => {
     const q = search.toLowerCase();
     return (c.name.toLowerCase().includes(q) || (c.set||'').toLowerCase().includes(q))
-      && (!filterGame || c.game === filterGame);
+      && (!filterGame || c.game === filterGame)
+      && (!filterType || getCardTypeLabel(c) === filterType);
   });
   const games = [...new Set(cards.map(c => c.game).filter(Boolean))];
   const listCounts = lists.reduce((acc, list) => {
@@ -432,6 +567,9 @@ function App() {
           games={games}
           filterGame={filterGame}
           setFilterGame={setFilterGame}
+          filterType={filterType}
+          setFilterType={setFilterType}
+          cardTypes={cardTypes}
           activeList={activeList}
           setActiveList={setActiveList}
           lists={lists}
@@ -460,6 +598,9 @@ function App() {
           theme={theme}
           setTheme={setTheme}
           themeOptions={THEME_OPTIONS}
+          customTheme={customTheme}
+          setCustomTheme={setCustomTheme}
+          themePresets={THEME_PRESETS}
         />
       )}
 
@@ -467,7 +608,7 @@ function App() {
         <CardModal mode={activeList} lists={lists}
           initial={modal.initial} onSave={saveCard} onClose={() => setModal(null)} saving={saving} />
       )}
-      {previewCard && <CardDetailsModal card={previewCard} onClose={() => setPreviewCard(null)} />}
+      {previewCard && <CardDetailsModal card={previewCard} onClose={() => setPreviewCard(null)} lists={lists} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} />}
       {shareOpen && <ShareModal listName={lists.find(l => l.id === activeList)?.name || ''} listId={activeList} itemCount={activeCards.length} onClose={() => setShareOpen(false)} />}
       {toast.msg && <div className={`toast${toast.err?' err':''}`}>{toast.msg}</div>}
     </div>
