@@ -1,6 +1,9 @@
-function SettingsTab({ nickname, onSaveNickname, theme, setTheme, themeOptions, customTheme, setCustomTheme, themePresets }) {
+function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePicture, theme, setTheme, themeOptions, customTheme, setCustomTheme, themePresets, onOpenProfileShare }) {
   const [draft, setDraft] = useState(nickname);
   const [saved, setSaved] = useState(false);
+  const [currentProfilePicture, setCurrentProfilePicture] = useState(() => getProfilePicture());
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef(null);
 
   const CUSTOM_THEME_FIELDS = [
     { key: 'bg', label: 'Base Background' },
@@ -26,6 +29,37 @@ function SettingsTab({ nickname, onSaveNickname, theme, setTheme, themeOptions, 
     onSaveNickname(draft.trim());
     setSaved(true);
     setTimeout(() => setSaved(false), 1800);
+  }
+
+  async function handleProfilePictureUpload(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    // Validate file type
+    if (!file.type.startsWith('image/')) {
+      alert('Please select an image file');
+      return;
+    }
+
+    // Validate file size (2MB limit)
+    if (file.size > 2 * 1024 * 1024) {
+      alert('File size must be less than 2MB');
+      return;
+    }
+
+    setUploading(true);
+    try {
+      const result = await API.uploadProfilePicture(file);
+      setCurrentProfilePicture(result.profilePicture);
+      saveProfilePicture(result.profilePicture);
+      onSaveProfilePicture(result.profilePicture); // Update main app state
+      alert('Profile picture uploaded successfully!');
+    } catch (err) {
+      console.error('Upload failed:', err);
+      alert('Failed to upload profile picture: ' + err.message);
+    } finally {
+      setUploading(false);
+    }
   }
 
   function handleCustomThemeColorChange(key, value) {
@@ -67,6 +101,56 @@ function SettingsTab({ nickname, onSaveNickname, theme, setTheme, themeOptions, 
               {saved ? '✓ Saved' : 'Save'}
             </button>
           </form>
+
+          <div style={{ marginTop: 16 }}>
+            <label style={{ display: 'block', fontSize: 13, color: 'var(--text2)', marginBottom: 8 }}>
+              Profile Picture <span style={{ color: 'var(--text3)', fontWeight: 400 }}>(shown when sharing your profile)</span>
+            </label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              {currentProfilePicture && (
+                <img
+                  src={currentProfilePicture}
+                  alt="Profile"
+                  style={{
+                    width: 48,
+                    height: 48,
+                    borderRadius: '50%',
+                    objectFit: 'cover',
+                    border: '2px solid var(--border)'
+                  }}
+                />
+              )}
+              <div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleProfilePictureUpload}
+                  style={{ display: 'none' }}
+                />
+                <button
+                  className="btn-cancel"
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploading}
+                  style={{ opacity: uploading ? 0.6 : 1 }}
+                >
+                  {uploading ? 'Uploading...' : 'Upload Picture'}
+                </button>
+                <p style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>
+                  Max 2MB, image files only
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {onOpenProfileShare && (
+            <div style={{ marginTop: 12 }}>
+              <button className="add-btn" type="button" onClick={onOpenProfileShare}>
+                Share profile ↗
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
