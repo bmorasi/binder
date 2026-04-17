@@ -27,6 +27,11 @@ export default function ListCardsScreen() {
   const [query, setQuery] = useState('');
   const [filterGame, setFilterGame] = useState('');
   const [filterType, setFilterType] = useState('');
+  const [cardImageErrors, setCardImageErrors] = useState<Set<string>>(new Set());
+
+  function setCardImageError(id: string) {
+    setCardImageErrors((prev) => new Set([...prev, id]));
+  }
 
   function getCardTypeLabel(card: BinderCard) {
     const raw = String(card?.typeLine || '').trim();
@@ -164,11 +169,12 @@ export default function ListCardsScreen() {
             })}
           >
             <View style={styles.thumbWrap}>
-              {item.imageUrl ? (
-                <Image source={{ uri: item.imageUrl }} style={styles.thumb} resizeMode="cover" />
+              {item.imageUrl && !cardImageErrors.has(item._id || '') ? (
+                <Image source={{ uri: item.imageUrl }} style={styles.thumb} resizeMode="cover" onError={() => setCardImageError(item._id || '')} />
               ) : (
                 <View style={styles.thumbFallback}>
-                  <Text style={styles.thumbFallbackText}>No image</Text>
+                  <Text style={styles.thumbFallbackIcon}>♠</Text>
+                  <Text style={styles.thumbFallbackText}>{item.game || 'Card'}</Text>
                 </View>
               )}
             </View>
@@ -239,8 +245,9 @@ function createStyles(theme: Theme) {
       justifyContent: 'center',
     },
     thumb: { width: '100%', height: '100%' },
-    thumbFallback: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
-    thumbFallbackText: { color: theme.text3, fontSize: 9, textAlign: 'center', fontWeight: '700' },
+    thumbFallback: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, gap: 4, flex: 1 },
+    thumbFallbackIcon: { color: theme.text3, fontSize: 20, opacity: 0.4 },
+    thumbFallbackText: { color: theme.text3, fontSize: 8, textAlign: 'center', fontWeight: '700', opacity: 0.5 },
     cardName: { color: theme.text, fontSize: 14, fontWeight: '700' },
     cardMeta: { color: theme.text3, fontSize: 12, marginTop: 4 },
     qtyPill: {

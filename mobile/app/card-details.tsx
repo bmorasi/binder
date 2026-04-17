@@ -207,7 +207,8 @@ export default function CardDetailsScreen() {
           <Image source={{ uri: String(params.imageUrl) }} style={styles.image} />
         ) : (
           <View style={styles.imagePlaceholder}>
-            <Text style={styles.imagePlaceholderText}>No image</Text>
+            <Text style={styles.imagePlaceholderIcon}>♠</Text>
+            <Text style={styles.imagePlaceholderText}>{params.game || 'Card'}</Text>
           </View>
         )}
 
@@ -400,8 +401,9 @@ const styles = StyleSheet.create({
   title: { color: '#efe6d1', fontSize: 24, fontWeight: '700' },
   subtitle: { color: '#9ca3b4', marginTop: 4, marginBottom: 12 },
   image: { width: '100%', aspectRatio: 3 / 4.2, borderRadius: 12, backgroundColor: '#1d2333' },
-  imagePlaceholder: { width: '100%', aspectRatio: 3 / 4.2, borderRadius: 12, backgroundColor: '#1d2333', alignItems: 'center', justifyContent: 'center' },
-  imagePlaceholderText: { color: '#9ca3b4' },
+  imagePlaceholder: { width: '100%', aspectRatio: 3 / 4.2, borderRadius: 12, backgroundColor: '#1d2333', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  imagePlaceholderIcon: { color: '#9ca3b4', fontSize: 32, opacity: 0.3 },
+  imagePlaceholderText: { color: '#9ca3b4', fontSize: 10, opacity: 0.4, fontFamily: 'monospace' },
   grid: { marginTop: 12, gap: 8 },
   row: { borderWidth: 1, borderColor: '#2a3146', borderRadius: 10, backgroundColor: '#1b2030', padding: 10 },
   label: { color: '#9ca3b4', fontSize: 11, textTransform: 'uppercase', marginBottom: 4 },
