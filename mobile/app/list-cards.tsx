@@ -25,6 +25,7 @@ export default function ListCardsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
+  const [filterGame, setFilterGame] = useState('');
   const [filterType, setFilterType] = useState('');
 
   function getCardTypeLabel(card: BinderCard) {
@@ -63,8 +64,9 @@ export default function ListCardsScreen() {
   const filteredCards = useMemo(() => {
     const q = query.trim().toLowerCase();
     const byName = cards.filter((card) => {
+      const matchesGame = !filterGame || card.game === filterGame;
       const matchesType = !filterType || getCardTypeLabel(card) === filterType;
-      if (!matchesType) return false;
+      if (!matchesGame || !matchesType) return false;
       if (!q) return true;
       return String(card.name || '').toLowerCase().includes(q)
         || String(card.set || '').toLowerCase().includes(q)
@@ -72,10 +74,16 @@ export default function ListCardsScreen() {
         || String(card.number || '').toLowerCase().includes(q);
     });
     return byName.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-  }, [cards, query, filterType]);
+  }, [cards, query, filterGame, filterType]);
+
+  const cardGames = useMemo(() => {
+    const games = [...new Set(cards.map((c) => c.game).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b));
+    return games;
+  }, [cards]);
 
   const cardTypes = useMemo(() => {
-    return [...new Set(cards.map(getCardTypeLabel).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const types = [...new Set(cards.map(getCardTypeLabel).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b));
+    return types;
   }, [cards]);
 
   return (
@@ -93,6 +101,19 @@ export default function ListCardsScreen() {
         placeholder="Search cards in this list..."
         placeholderTextColor={theme.text3}
       />
+
+      {cardGames.length > 0 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.typeChipsRow}>
+          <Pressable style={[styles.typeChip, !filterGame && styles.typeChipActive]} onPress={() => setFilterGame('')}>
+            <Text style={[styles.typeChipText, !filterGame && styles.typeChipTextActive]}>All games</Text>
+          </Pressable>
+          {cardGames.map((game) => (
+            <Pressable key={game} style={[styles.typeChip, filterGame === game && styles.typeChipActive]} onPress={() => setFilterGame(game)}>
+              <Text style={[styles.typeChipText, filterGame === game && styles.typeChipTextActive]}>{game}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      )}
 
       {cardTypes.length ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.typeChipsRow}>

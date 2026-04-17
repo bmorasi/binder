@@ -43,6 +43,8 @@ export default function CardDetailsScreen() {
   const [editForm, setEditForm] = useState({ quantity: initialQuantity, condition: initialCondition, foil: initialFoil, notes: initialNotes, priority: initialPriority, listId: initialListId });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [marketPriceLoading, setMarketPriceLoading] = useState(false);
+  const [marketPriceHint, setMarketPriceHint] = useState('');
 
   const isOwned = !!currentCardId;
 
@@ -144,6 +146,36 @@ export default function CardDetailsScreen() {
     }
   }
 
+  async function fetchMarketPrice() {
+    const queryName = String(params.name || '').trim();
+    if (!queryName) {
+      setError('Enter or select a card first.');
+      return;
+    }
+
+    setMarketPriceLoading(true);
+    setError('');
+    setMarketPriceHint('');
+    try {
+      const data = await BinderApi.getTcgplayerMarketPrice(
+        queryName,
+        String(params.game || 'MTG'),
+        String(params.setCode || ''),
+        String(params.number || '')
+      );
+      const marketPrice = Number(data?.marketPrice || 0);
+      if (!Number.isFinite(marketPrice) || marketPrice <= 0) {
+        throw new Error('No market price available for this card.');
+      }
+      setEditForm((prev) => ({ ...prev, maxPrice: marketPrice }));
+      setMarketPriceHint(`Market Price: $${marketPrice.toFixed(2)} (${data?.productName || 'TCGplayer'})`);
+    } catch (err) {
+      setError((err instanceof Error ? err.message : 'Could not fetch market price.'));
+    } finally {
+      setMarketPriceLoading(false);
+    }
+  }
+
   return (
     <>
       <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -156,6 +188,15 @@ export default function CardDetailsScreen() {
             <Pressable style={styles.marketBtn} onPress={openCardmarket}>
               <Text style={styles.marketBtnText}>Cardmarket</Text>
             </Pressable>
+            {isOwned && (
+              <Pressable
+                style={[styles.marketBtn, marketPriceLoading && { opacity: 0.6 }]}
+                onPress={fetchMarketPrice}
+                disabled={marketPriceLoading}
+              >
+                <Text style={styles.marketBtnText}>{marketPriceLoading ? 'Fetching...' : 'TCGplayer'}</Text>
+              </Pressable>
+            )}
             <Pressable style={styles.editBtn} onPress={() => setShowEditModal(true)}>
               <Text style={styles.editBtnText}>{isOwned ? 'Edit' : 'Add'}</Text>
             </Pressable>
@@ -301,6 +342,14 @@ export default function CardDetailsScreen() {
                   multiline
                 />
               </View>
+
+              {marketPriceHint ? (
+                <View style={styles.field}>
+                  <Text style={{ color: 'var(--green)', fontSize: 13, fontWeight: '600' }}>
+                    {marketPriceHint}
+                  </Text>
+                </View>
+              ) : null}
             </ScrollView>
 
             <View style={styles.modalActions}>
