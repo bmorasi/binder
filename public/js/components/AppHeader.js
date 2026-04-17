@@ -4,11 +4,28 @@ function AppHeader({
   currentListLength,
   onOpenShare,
   nickname,
+  profilePicture,
 }) {
   return (
     <div className="header">
       <div className="logo">
-        <div className="logo-icon">♠</div>
+        <div className="logo-icon">
+          {profilePicture ? (
+            <img
+              src={profilePicture}
+              alt="Profile"
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: '50%',
+                objectFit: 'cover',
+                border: '2px solid var(--gold)'
+              }}
+            />
+          ) : (
+            '♠'
+          )}
+        </div>
         <div>
           <h1>Binder</h1>
           <span>{nickname || 'Your Digital Card Binder'}</span>

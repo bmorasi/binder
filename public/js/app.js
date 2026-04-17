@@ -1,4 +1,5 @@
 function App() {
+  const { useState, useEffect } = React;
   const STORAGE_KEY = `tcg-vault-state-${CLIENT_ID}`;
   const THEME_PRESETS = {
     obsidian: {
@@ -57,6 +58,48 @@ function App() {
       green: '#2f8f75', red: '#c45462', blue: '#3f78d4', purple: '#7b68c2',
       border: '#b7ccdb', border2: '#9eb8cc',
     },
+    lavender: {
+      bg: '#f8f5ff', bg2: '#f0ebfc', bg3: '#e6e0f9', bg4: '#dcd4f5',
+      gold: '#8b7cf6', gold2: '#a699f8', gold3: '#c1b5fa',
+      text: '#2d1b69', text2: '#5a4a8c', text3: '#8b7bb0',
+      green: '#7cb518', red: '#e63946', blue: '#457b9d', purple: '#9d4edd',
+      border: '#d0c4e8', border2: '#b8a8d4',
+    },
+    mint: {
+      bg: '#f0fdf4', bg2: '#e6f9ea', bg3: '#d3f0dd', bg4: '#c0e6cf',
+      gold: '#059669', gold2: '#10b981', gold3: '#34d399',
+      text: '#064e3b', text2: '#065f46', text3: '#047857',
+      green: '#16a34a', red: '#dc2626', blue: '#2563eb', purple: '#7c3aed',
+      border: '#a7f3d0', border2: '#6ee7b7',
+    },
+    peach: {
+      bg: '#fef7ed', bg2: '#fdf3e7', bg3: '#fce7d3', bg4: '#f9d3b4',
+      gold: '#ea580c', gold2: '#f97316', gold3: '#fb923c',
+      text: '#9a3412', text2: '#c2410c', text3: '#ea580c',
+      green: '#16a34a', red: '#dc2626', blue: '#2563eb', purple: '#9333ea',
+      border: '#fed7aa', border2: '#fdba74',
+    },
+    sky: {
+      bg: '#f0f9ff', bg2: '#e0f2fe', bg3: '#bae6fd', bg4: '#7dd3fc',
+      gold: '#0369a1', gold2: '#0284c7', gold3: '#0ea5e9',
+      text: '#0c4a6e', text2: '#075985', text3: '#0369a1',
+      green: '#059669', red: '#dc2626', blue: '#1d4ed8', purple: '#7c3aed',
+      border: '#7dd3fc', border2: '#38bdf8',
+    },
+    lilac: {
+      bg: '#faf5ff', bg2: '#f3e8ff', bg3: '#e9d5ff', bg4: '#d8b4fe',
+      gold: '#a855f7', gold2: '#c084fc', gold3: '#d946ef',
+      text: '#581c87', text2: '#7c2d92', text3: '#a855f7',
+      green: '#16a34a', red: '#dc2626', blue: '#2563eb', purple: '#c026d3',
+      border: '#d8b4fe', border2: '#c084fc',
+    },
+    sage: {
+      bg: '#f7f9f7', bg2: '#eff2ef', bg3: '#e5e9e5', bg4: '#dadedb',
+      gold: '#16a34a', gold2: '#22c55e', gold3: '#4ade80',
+      text: '#14532d', text2: '#166534', text3: '#15803d',
+      green: '#16a34a', red: '#dc2626', blue: '#2563eb', purple: '#7c3aed',
+      border: '#bbf7d0', border2: '#86efac',
+    },
   };
   const THEME_VAR_KEYS = Object.keys(THEME_PRESETS.obsidian);
 
@@ -90,14 +133,20 @@ function App() {
     { id: 'graphite', label: 'Graphite Glow' },
     { id: 'rosewood', label: 'Rosewood Dust' },
     { id: 'glacier', label: 'Glacier Tide' },
+    { id: 'lavender', label: 'Lavender Dream' },
+    { id: 'mint', label: 'Mint Breeze' },
+    { id: 'peach', label: 'Peach Blossom' },
+    { id: 'sky', label: 'Sky Horizon' },
+    { id: 'lilac', label: 'Lilac Whisper' },
+    { id: 'sage', label: 'Sage Meadow' },
     { id: 'custom', label: 'Custom Colors' },
   ];
   const [tab, setTab] = useState(() => {
     try {
       const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      return data?.tab || 'lists';
+      return data?.tab || 'search';
     } catch {
-      return 'lists';
+      return 'search';
     }
   });
   const [cards, setCards] = useState([]);
@@ -127,11 +176,15 @@ function App() {
     }
   });
   const [newListName, setNewListName] = useState('');
+  const [newListPrivate, setNewListPrivate] = useState(false);
   const [stats, setStats] = useState({ totalCards: 0, totalCopies: 0, foilCount: 0, listCounts: {} });
   const [loading, setLoading] = useState(true);
   const [nickname, setNickname] = useState(() => getNickname());
+  const [profilePicture, setProfilePicture] = useState(() => getProfilePicture());
   const [modal, setModal] = useState(null);
   const [shareOpen, setShareOpen] = useState(false);
+  const [profileShareOpen, setProfileShareOpen] = useState(false);
+  const [createListOpen, setCreateListOpen] = useState(false);
   const [previewCard, setPreviewCard] = useState(null);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
@@ -157,6 +210,7 @@ function App() {
         return {
           ...item,
           isWishlist: typeof item?.isWishlist === 'boolean' ? item.isWishlist : String(item?.name || '').toLowerCase() === 'wishlist',
+          isPrivate: typeof item?.isPrivate === 'boolean' ? item.isPrivate : !!item?.private,
         };
       });
     } catch {
@@ -185,9 +239,12 @@ function App() {
   });
   manualLists.forEach(list => {
     if (!list?.id || !list?.name) return;
-    listMap.set(list.id, { id: list.id, name: list.name, isWishlist: !!list.isWishlist });
+    listMap.set(list.id, { id: list.id, name: list.name, isWishlist: !!list.isWishlist, isPrivate: !!list.isPrivate });
   });
-  const lists = [...listMap.values()].sort((a,b) => a.name.localeCompare(b.name));
+  const lists = [...listMap.values()].map(list => ({
+    ...list,
+    cardCount: cards.filter(c => getCardListId(c) === list.id).length
+  })).sort((a,b) => a.name.localeCompare(b.name));
   const wishlistListIds = new Set(lists.filter(list => list.isWishlist).map(list => list.id));
 
   function isWishlistCard(card) {
@@ -271,7 +328,7 @@ function App() {
   }, [theme, customTheme]);
 
   useEffect(() => {
-    if (lists.length && !lists.some(list => list.id === activeList)) setActiveList(lists[0].id);
+    if (activeList && lists.length && !lists.some(list => list.id === activeList)) setActiveList('');
     if (lists.length && !lists.some(list => list.id === targetList)) setTargetList(lists[0].id);
   }, [lists.map(list => list.id).join('|')]);
 
@@ -395,6 +452,7 @@ function App() {
   const activeCards = cards.filter(c => getCardListId(c) === activeList);
   const activeListMeta = lists.find(list => list.id === activeList);
   const activeListIsWishlist = !!activeListMeta?.isWishlist;
+  const activeListIsPrivate = !!activeListMeta?.isPrivate;
   const cardTypes = [...new Set(activeCards.map(getCardTypeLabel).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const currentList = activeCards.filter(c => {
     const q = search.toLowerCase();
@@ -410,17 +468,25 @@ function App() {
 
   function createList() {
     const name = newListName.trim();
-    if (!name) return;
+    if (!name) return false;
     if (lists.some(l => l.name.toLowerCase() === name.toLowerCase())) {
       showToast('List already exists.', true);
-      return;
+      return false;
     }
     const id = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `l_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
-    setManualLists(p => [...p, { id, name, isWishlist: false }]);
+    setManualLists(p => [...p, { id, name, isWishlist: false, isPrivate: newListPrivate }]);
     setNewListName('');
+    setNewListPrivate(false);
     setActiveList(id);
     setTargetList(id);
     showToast(`Created list ${name}.`);
+    return true;
+  }
+
+  function handleCreateList() {
+    if (createList()) {
+      setCreateListOpen(false);
+    }
   }
 
   function setListWishlist(listId, isWishlist) {
@@ -436,6 +502,21 @@ function App() {
       return [...prev, { id: list.id, name: list.name, isWishlist: !!isWishlist }];
     });
     showToast(`${list.name} marked as ${isWishlist ? 'wishlist' : 'collection list'}.`);
+  }
+
+  function setListPrivate(listId, isPrivate) {
+    const list = lists.find(item => item.id === listId);
+    if (!list) return;
+    setManualLists(prev => {
+      const index = prev.findIndex(item => item.id === listId);
+      if (index >= 0) {
+        const next = [...prev];
+        next[index] = { ...next[index], isPrivate: !!isPrivate };
+        return next;
+      }
+      return [...prev, { id: list.id, name: list.name, isPrivate: !!isPrivate }];
+    });
+    showToast(`${list.name} marked as ${isPrivate ? 'private' : 'public'}.`);
   }
 
   async function deleteList(listId) {
@@ -488,6 +569,7 @@ function App() {
         currentListLength={activeCards.length}
         onOpenShare={() => setShareOpen(true)}
         nickname={nickname}
+        profilePicture={profilePicture}
       />
 
       <AppTabs
@@ -542,6 +624,7 @@ function App() {
           removeCardFromList={removeCardFromList}
           onBackToSets={backToSetsFromCards}
           onPreviewCard={setPreviewCard}
+          onOpenCreateList={() => setCreateListOpen(true)}
         />
       )}
 
@@ -575,8 +658,8 @@ function App() {
           lists={lists}
           activeListIsWishlist={activeListIsWishlist}
           setListWishlist={setListWishlist}
-          newListName={newListName}
-          setNewListName={setNewListName}
+          activeListIsPrivate={activeListIsPrivate}
+          setListPrivate={setListPrivate}
           createList={createList}
           deleteList={deleteList}
           loading={loading}
@@ -586,21 +669,26 @@ function App() {
           newIds={newIds}
           removeCardFromList={removeCardFromList}
           onPreviewCard={setPreviewCard}
+          onOpenCreateList={() => setCreateListOpen(true)}
         />
       )}
 
+      {/* Persist shared profile code across tab switches using sessionStorage */}
       {tab === 'shared' && <ViewShared />}
 
       {tab === 'settings' && (
         <SettingsTab
           nickname={nickname}
           onSaveNickname={handleRenameNickname}
+          profilePicture={profilePicture}
+          onSaveProfilePicture={setProfilePicture}
           theme={theme}
           setTheme={setTheme}
           themeOptions={THEME_OPTIONS}
           customTheme={customTheme}
           setCustomTheme={setCustomTheme}
           themePresets={THEME_PRESETS}
+          onOpenProfileShare={() => setProfileShareOpen(true)}
         />
       )}
 
@@ -609,7 +697,32 @@ function App() {
           initial={modal.initial} onSave={saveCard} onClose={() => setModal(null)} saving={saving} />
       )}
       {previewCard && <CardDetailsModal card={previewCard} onClose={() => setPreviewCard(null)} lists={lists} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} />}
-      {shareOpen && <ShareModal listName={lists.find(l => l.id === activeList)?.name || ''} listId={activeList} itemCount={activeCards.length} onClose={() => setShareOpen(false)} />}
+      {shareOpen && <ShareModal listName={lists.find(l => l.id === activeList)?.name || ''} listId={activeList} itemCount={activeCards.length} onClose={() => setShareOpen(false)} manualLists={manualLists} />}
+      {profileShareOpen && <ShareModal profile onClose={() => setProfileShareOpen(false)} manualLists={manualLists} nickname={nickname} />}
+      {createListOpen && (
+        <div className="overlay" onClick={e => e.target === e.currentTarget && setCreateListOpen(false)}>
+          <div className="modal">
+            <h2>Create a list</h2>
+            <div className="field" style={{ marginBottom: 14 }}>
+              <label>List name</label>
+              <input className="search-input" value={newListName} onChange={e => setNewListName(e.target.value)} placeholder="New list name…" autoFocus />
+            </div>
+            <div className="toggle-row" style={{ marginBottom: 14 }}>
+              <span style={{ fontSize:13, color:'var(--text2)' }}>Private list</span>
+              <label className="toggle">
+                <input type="checkbox" checked={newListPrivate} onChange={e => setNewListPrivate(e.target.checked)} />
+                <div className="toggle-track"><div className="toggle-thumb" /></div>
+              </label>
+            </div>
+            <div className="modal-actions">
+              <button className="btn-cancel" onClick={() => { setCreateListOpen(false); setNewListName(''); setNewListPrivate(false); }}>Cancel</button>
+              <button className="btn-save" disabled={!newListName.trim()} onClick={handleCreateList}>
+                Create list
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {toast.msg && <div className={`toast${toast.err?' err':''}`}>{toast.msg}</div>}
     </div>
   );

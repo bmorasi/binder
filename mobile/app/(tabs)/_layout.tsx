@@ -22,6 +22,7 @@ export default function TabLayout() {
 
   return (
     <Tabs
+      initialRouteName="two"
       screenOptions={{
         tabBarActiveTintColor: Colors[colorScheme ?? 'light'].tint,
         tabBarInactiveTintColor: theme.text3,

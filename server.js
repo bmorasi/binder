@@ -24,6 +24,27 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 8 * 1024 * 1024 },
 });
+const profilePictureUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => {
+      cb(null, path.join(__dirname, 'public', 'uploads'));
+    },
+    filename: (req, file, cb) => {
+      const userId = req.body.userId || 'unknown';
+      const ext = path.extname(file.originalname) || '.jpg';
+      const filename = `profile-${userId}-${Date.now()}${ext}`;
+      cb(null, filename);
+    }
+  }),
+  limits: { fileSize: 2 * 1024 * 1024 }, // 2MB limit for profile pictures
+  fileFilter: (req, file, cb) => {
+    if (file.mimetype.startsWith('image/')) {
+      cb(null, true);
+    } else {
+      cb(new Error('Only image files are allowed'));
+    }
+  }
+});
 const SCAN_FEEDBACK_FILE = path.join(__dirname, "scan-feedback.jsonl");
 const SEARCH_CACHE_TTL_MS = 30 * 1000;
 const SEARCH_CACHE_MAX_ENTRIES = 400;
@@ -307,13 +328,16 @@ const cardSchema = new mongoose.Schema(
 );
 
 const shareSchema = new mongoose.Schema({
-  code:      { type: String, required: true, unique: true, uppercase: true },
-  list:      { type: String, required: true },
-  listId:    { type: String, default: '' },
-  userId:    { type: String, default: '' },
-  type:      { type: String, enum: ['snapshot', 'live'], default: 'snapshot' },
-  cards:     [Object],
-  createdAt: { type: Date, default: Date.now, expires: 60 * 60 * 24 * 30 },
+  code:         { type: String, required: true, unique: true, uppercase: true },
+  list:         { type: String, default: '' },
+  listId:       { type: String, default: '' },
+  userId:       { type: String, default: '' },
+  type:         { type: String, enum: ['snapshot', 'live', 'profile'], default: 'snapshot' },
+  cards:        [Object],
+  privateLists: { type: [String], default: [] },
+  nickname:     { type: String, default: '' },
+  profilePicture: { type: String, default: '' },
+  createdAt:    { type: Date, default: Date.now, expires: 60 * 60 * 24 * 30 },
 });
 
 const Card  = mongoose.model("Card",  cardSchema);
@@ -1617,8 +1641,41 @@ app.post("/api/share", async (req, res) => {
     if (!userId) return res.status(400).json({ error: "Missing userId" });
     const list = String(req.body.list || "wishlist");
     const listId = String(req.body.listId || "");
-    const shareType = req.body.type === "live" ? "live" : "snapshot";
+    const shareType = req.body.type === "live" ? "live" : req.body.type === "profile" ? "profile" : "snapshot";
     const code = uuidv4().replace(/-/g, "").slice(0, 6).toUpperCase();
+
+    if (shareType === "profile") {
+      const privateLists = Array.isArray(req.body.privateLists) ? req.body.privateLists : [];
+      const nickname = String(req.body.nickname || "");
+
+      // Get the current profile picture from existing profile shares
+      const existingProfileShare = await Share.findOne({ userId, type: "profile" }).sort({ createdAt: -1 });
+      const profilePicture = existingProfileShare?.profilePicture || "";
+
+      // Persist a snapshot of currently shareable cards for profile shares.
+      const normalizeToken = (value) => String(value || "").trim().toLowerCase();
+      const privateSet = new Set(privateLists.map(normalizeToken).filter(Boolean));
+      const allUserCards = await Card.find({ userId }).sort({ list: 1, createdAt: -1 }).lean();
+      const profileCards = allUserCards.filter((card) => {
+        if (!privateSet.size) return true;
+        const cardListId = normalizeToken(card.listId);
+        const cardListName = normalizeToken(card.list);
+        return !privateSet.has(cardListId) && !privateSet.has(cardListName);
+      });
+
+      const share = await Share.create({
+        code,
+        list: "",
+        listId: "",
+        userId,
+        type: "profile",
+        cards: profileCards,
+        privateLists,
+        nickname,
+        profilePicture
+      });
+      return res.status(201).json({ code: share.code, type: share.type });
+    }
 
     if (shareType === "live") {
       const share = await Share.create({ code, list, listId, userId, type: "live", cards: [] });
@@ -1631,6 +1688,45 @@ app.post("/api/share", async (req, res) => {
     if (!cards.length) return res.status(400).json({ error: `${list} is empty` });
     const share = await Share.create({ code, list, listId, userId, type: "snapshot", cards });
     res.status(201).json({ code: share.code, type: share.type, count: cards.length, list: share.list, listId: share.listId });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/profile-picture", profilePictureUpload.single("profilePicture"), async (req, res) => {
+  try {
+    const userId = req.body.userId;
+    if (!userId) return res.status(400).json({ error: "User ID required" });
+    if (!req.file) return res.status(400).json({ error: "No file uploaded" });
+
+    // Delete old profile picture if it exists
+    const oldShares = await Share.find({ userId, type: "profile" });
+    const oldPictures = new Set();
+    for (const share of oldShares) {
+      if (share.profilePicture) {
+        oldPictures.add(share.profilePicture);
+      }
+    }
+
+    // Delete old files
+    for (const oldPicture of oldPictures) {
+      try {
+        const filePath = path.join(__dirname, 'public', oldPicture);
+        await fs.access(filePath); // Check if file exists
+        await fs.unlink(filePath);
+      } catch (err) {
+        // File doesn't exist or can't be deleted, continue silently
+      }
+    }
+
+    // Update all profile shares with the new picture
+    const filename = req.file.filename;
+    await Share.updateMany(
+      { userId, type: "profile" },
+      { $set: { profilePicture: `uploads/${filename}` } }
+    );
+
+    res.json({ profilePicture: `uploads/${filename}` });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1649,11 +1745,41 @@ app.get("/api/share/:code", async (req, res) => {
 app.get("/api/share/:code/cards", async (req, res) => {
   try {
     const share = await Share.findOne({ code: req.params.code.toUpperCase() });
-    if (!share || share.type !== "live") return res.status(404).json({ error: "Live share not found" });
-    const filter = { userId: share.userId, list: share.list };
-    if (share.listId) filter.listId = share.listId;
-    const cards = await Card.find(filter).sort({ createdAt: -1 }).lean();
-    res.json(cards);
+    if (!share || (share.type !== "live" && share.type !== "profile")) return res.status(404).json({ error: "Shared cards not found" });
+    const filter = { userId: share.userId };
+    const normalizeToken = (value) => String(value || "").trim().toLowerCase();
+    if (share.type === "live") {
+      filter.list = share.list;
+      if (share.listId) filter.listId = share.listId;
+      const cards = await Card.find(filter).sort({ list: 1, createdAt: -1 }).lean();
+      return res.json(cards);
+    }
+
+    // Profile share: prefer live cards from Card collection, but fall back to stored snapshot.
+    let cards = [];
+    if (share.userId) {
+      cards = await Card.find(filter).sort({ list: 1, createdAt: -1 }).lean();
+    }
+    if (!cards.length && Array.isArray(share.cards) && share.cards.length > 0) {
+      cards = [...share.cards];
+    }
+
+    const privateSet = new Set((Array.isArray(share.privateLists) ? share.privateLists : []).map(normalizeToken).filter(Boolean));
+    const filteredCards = cards.filter((card) => {
+      if (!privateSet.size) return true;
+      const cardListId = normalizeToken(card.listId);
+      const cardListName = normalizeToken(card.list);
+      return !privateSet.has(cardListId) && !privateSet.has(cardListName);
+    });
+
+    // Self-heal older profile shares that were created with empty cards snapshots.
+    const shouldUpdateSnapshot = !Array.isArray(share.cards)
+      || share.cards.length !== filteredCards.length;
+    if (shouldUpdateSnapshot) {
+      await Share.updateOne({ _id: share._id }, { $set: { cards: filteredCards } });
+    }
+
+    res.json(filteredCards);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
