@@ -14,8 +14,8 @@ function ListsTab({
   lists,
   activeListIsWishlist,
   setListWishlist,
-  newListName,
-  setNewListName,
+  activeListIsPrivate,
+  setListPrivate,
   createList,
   deleteList,
   loading,
@@ -25,7 +25,14 @@ function ListsTab({
   newIds,
   removeCardFromList,
   onPreviewCard,
+  onOpenCreateList,
 }) {
+  const selectedListObj = lists.find(l => l.id === activeList);
+  const selectedListName = selectedListObj?.name || activeList;
+  const listCardCount = lists.length > 0 && activeList 
+    ? lists.find(l => l.id === activeList)?.cardCount || 0 
+    : 0;
+
   return (
     <>
       <div className="stats-bar">
@@ -34,55 +41,98 @@ function ListsTab({
         <div className="stat-card"><div className="stat-num">{wishlistCount}</div><div className="stat-label">Wishlist items</div></div>
       </div>
 
-      <div className="toolbar">
-        <input className="search-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name or set…" />
-        {games.length > 0 && (
-          <select className="filter-select" value={filterGame} onChange={e => setFilterGame(e.target.value)}>
-            <option value="">All games</option>
-            {games.map(g => <option key={g}>{g}</option>)}
-          </select>
-        )}
-        {cardTypes.length > 0 && (
-          <select className="filter-select" value={filterType} onChange={e => setFilterType(e.target.value)}>
-            <option value="">All card types</option>
-            {cardTypes.map(type => <option key={type} value={type}>{type}</option>)}
-          </select>
-        )}
-        <button className="add-btn" onClick={() => activeList ? setModal({ initial: null }) : showToast('Select or create a list first.', true)} disabled={!activeList}>+ Add card</button>
-      </div>
+      {!activeList ? (
+        <>
+          <div className="toolbar">
+            <input className="search-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search lists…" />
+            <button className="add-btn" onClick={onOpenCreateList}>+ Create list</button>
+          </div>
 
-      <div className="toolbar" style={{ marginTop: 10, gap: 6 }}>
-        <select className="filter-select" value={activeList} onChange={e => setActiveList(e.target.value)}>
-          <option value="">Select a list…</option>
-          {lists.map(list => <option key={list.id} value={list.id}>{list.name}</option>)}
-        </select>
-        <label className="list-wishlist-toggle">
-          <span>Wishlist list</span>
-          <input type="checkbox" checked={activeListIsWishlist} disabled={!activeList} onChange={e => setListWishlist(activeList, e.target.checked)} />
-        </label>
-        <input className="search-input" value={newListName} onChange={e => setNewListName(e.target.value)} placeholder="New list name…" />
-        <button className="add-btn" onClick={createList}>Create list</button>
-        <button className="add-btn" style={{ background:'#e05c5c', color:'#fff' }} disabled={!activeList} onClick={() => deleteList(activeList)}>
-          Delete list
-        </button>
-      </div>
-
-      {loading ? <div className="loading-ring" /> : currentList.length === 0 ? (
-        <div className="empty">
-          <div className="empty-icon">♦</div>
-          <h3>{search ? 'No cards match' : activeList ? `${activeList} is empty` : 'No list selected'}</h3>
-          <p style={{ marginTop:8 }}>{search ? 'Try a different search term.' : 'Use the add button or import cards.'}</p>
-        </div>
+          <div style={{ marginTop: 16 }}>
+            {loading ? <div className="loading-ring" /> : lists.length === 0 ? (
+              <div className="empty">
+                <div className="empty-icon">♦</div>
+                <h3>No lists yet</h3>
+                <p style={{ marginTop: 8 }}>Create a list to get started.</p>
+              </div>
+            ) : (
+              <div className="set-picker-grid">
+                {lists
+                  .filter(list => !search || list.name.toLowerCase().includes(search.toLowerCase()))
+                  .map(list => {
+                    const cardsInList = list.cardCount || 0;
+                    return (
+                      <button
+                        key={list.id}
+                        type="button"
+                        className="set-picker-card"
+                        onClick={() => setActiveList(list.id)}
+                      >
+                        <div className="set-picker-title">{list.name}</div>
+                        <div className="set-picker-meta">{cardsInList} card{cardsInList !== 1 ? 's' : ''}</div>
+                        <div className="set-picker-meta">{list.isWishlist ? 'Wishlist' : 'Collection'}{list.isPrivate ? ' • Private' : ''}</div>
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        </>
       ) : (
-        <div className="card-grid">
-          {currentList.map(card => (
-            <CardItem key={card._id} card={card} isNew={newIds.has(card._id)}
-              isWishlist={activeListIsWishlist}
-              onPreview={onPreviewCard}
-              onEdit={c => setModal({ initial: c })}
-              onDelete={card => removeCardFromList(card, activeList)} />
-          ))}
-        </div>
+        <>
+          <div className="toolbar" style={{ alignItems: 'center' }}>
+            <button className="add-btn" type="button" onClick={() => setActiveList('')}>← Back to lists</button>
+            <div className="search-view-title">{selectedListName} {activeListIsWishlist ? '(Wishlist)' : '(Collection)'}</div>
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+              <label className="list-wishlist-toggle">
+                <span>Private list</span>
+                <input type="checkbox" checked={activeListIsPrivate} onChange={e => setListPrivate(activeList, e.target.checked)} />
+              </label>
+              <label className="list-wishlist-toggle">
+                <span>Wishlist list</span>
+                <input type="checkbox" checked={activeListIsWishlist} onChange={e => setListWishlist(activeList, e.target.checked)} />
+              </label>
+              <button className="add-btn" style={{ background:'#e05c5c', color:'#fff' }} onClick={() => deleteList(activeList)}>
+                Delete list
+              </button>
+            </div>
+          </div>
+
+          <div className="toolbar" style={{ marginTop: 10 }}>
+            <input className="search-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name or set…" />
+            {games.length > 0 && (
+              <select className="filter-select" value={filterGame} onChange={e => setFilterGame(e.target.value)}>
+                <option value="">All games</option>
+                {games.map(g => <option key={g}>{g}</option>)}
+              </select>
+            )}
+            {cardTypes.length > 0 && (
+              <select className="filter-select" value={filterType} onChange={e => setFilterType(e.target.value)}>
+                <option value="">All card types</option>
+                {cardTypes.map(type => <option key={type} value={type}>{type}</option>)}
+              </select>
+            )}
+            <button className="add-btn" onClick={() => setModal({ initial: null })}>+ Add card</button>
+          </div>
+
+          {loading ? <div className="loading-ring" /> : currentList.length === 0 ? (
+            <div className="empty">
+              <div className="empty-icon">♦</div>
+              <h3>{search ? 'No cards match' : `${selectedListName} is empty`}</h3>
+              <p style={{ marginTop: 8 }}>{search ? 'Try a different search term.' : 'Click "+ Add card" to add cards to this list.'}</p>
+            </div>
+          ) : (
+            <div className="card-grid">
+              {currentList.map(card => (
+                <CardItem key={card._id} card={card} isNew={newIds.has(card._id)}
+                  isWishlist={activeListIsWishlist}
+                  onPreview={onPreviewCard}
+                  onEdit={c => setModal({ initial: c })}
+                  onDelete={card => removeCardFromList(card, activeList)} />
+              ))}
+            </div>
+          )}
+        </>
       )}
     </>
   );
