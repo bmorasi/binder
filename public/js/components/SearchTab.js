@@ -43,6 +43,7 @@ function SearchTab({
   removeCardFromList,
   onBackToSets,
   onPreviewCard,
+  onOpenCreateList,
 }) {
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
   const [globalSearchGame, setGlobalSearchGame] = useState('All');
@@ -373,11 +374,8 @@ function SearchTab({
 
   function handleTargetListChange(value) {
     if (value === '__CREATE__') {
-      const name = prompt('Enter new list name:');
-      if (name && name.trim()) {
-        const id = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `l_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
-        setManualLists(p => [...p, { id, name: name.trim(), isWishlist: false }]);
-        setTargetList(id);
+      if (typeof onOpenCreateList === 'function') {
+        onOpenCreateList();
       }
       return;
     }

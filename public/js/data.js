@@ -24,6 +24,10 @@ const NICKNAME_KEY = 'tcg-vault-nickname';
 function getNickname() { return localStorage.getItem(NICKNAME_KEY) || ''; }
 function saveNickname(name) { localStorage.setItem(NICKNAME_KEY, String(name || '').trim()); }
 
+const PROFILE_PICTURE_KEY = 'tcg-vault-profile-picture';
+function getProfilePicture() { return localStorage.getItem(PROFILE_PICTURE_KEY) || ''; }
+function saveProfilePicture(url) { localStorage.setItem(PROFILE_PICTURE_KEY, String(url || '')); }
+
 function appendQuery(url, params = {}) {
   const q = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
@@ -48,8 +52,9 @@ const API = {
   updateCard:   (id,data) => requestJson(`/api/cards/${id}`, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ ...data, userId: CLIENT_ID }) }),
   deleteCard:   (id) => requestJson(appendQuery(`/api/cards/${id}`, { userId: CLIENT_ID }), { method:'DELETE' }),
   getStats:     () => requestJson(appendQuery('/api/stats', { userId: CLIENT_ID })),
-  createShare:  (list, listId, type='snapshot') => requestJson('/api/share', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ list, listId, type, userId: CLIENT_ID }) }),
+  createShare:  (list, listId, type='snapshot', privateLists=[], nickname='') => requestJson('/api/share', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ list, listId, type, userId: CLIENT_ID, privateLists, nickname }) }),
   getShare:     (code) => requestJson(`/api/share/${code}`),
+  getShareCards: (code) => requestJson(`/api/share/${code}/cards`),
   getLiveShareCards:      (code) => requestJson(`/api/share/${code}/cards`),
   addCardToLiveShare:     (code, card) => requestJson(`/api/share/${code}/cards`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(card) }),
   deleteCardFromLiveShare:(code, cardId) => requestJson(`/api/share/${code}/cards/${cardId}`, { method:'DELETE' }),
@@ -72,6 +77,12 @@ const API = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload || {}),
   }),
+  uploadProfilePicture: (file) => {
+    const form = new FormData();
+    form.append('profilePicture', file);
+    form.append('userId', CLIENT_ID);
+    return requestJson('/api/profile-picture', { method: 'POST', body: form });
+  },
   getSets:      (game, lang='EN') => requestJson(`/api/sets?game=${encodeURIComponent(game)}&lang=${encodeURIComponent(lang)}`),
   getSetCards:  (game, setCode, lang='EN', setName='') => requestJson(`/api/set-cards?game=${encodeURIComponent(game)}&setCode=${encodeURIComponent(setCode || '')}&setName=${encodeURIComponent(setName || '')}&lang=${encodeURIComponent(lang)}`),
   getTcgplayerMarketPrice: (q, game='MTG', setCode='', number='') => requestJson(appendQuery('/api/tcgplayer/market-price', {
