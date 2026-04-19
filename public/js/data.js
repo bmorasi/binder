@@ -55,6 +55,7 @@ const API = {
   createShare:  (list, listId, type='snapshot', privateLists=[], nickname='') => requestJson('/api/share', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ list, listId, type, userId: CLIENT_ID, privateLists, nickname }) }),
   getShare:     (code) => requestJson(`/api/share/${code}`),
   getShareCards: (code) => requestJson(`/api/share/${code}/cards`),
+  getShareLists: (code) => requestJson(`/api/share/${code}/lists`),
   getLiveShareCards:      (code) => requestJson(`/api/share/${code}/cards`),
   addCardToLiveShare:     (code, card) => requestJson(`/api/share/${code}/cards`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(card) }),
   deleteCardFromLiveShare:(code, cardId) => requestJson(`/api/share/${code}/cards/${cardId}`, { method:'DELETE' }),
@@ -91,7 +92,111 @@ const API = {
     setCode,
     number,
   })),
+  upsertUser: (nickname, profilePicture) => requestJson('/api/users/upsert', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, nickname, profilePicture }),
+  }),
+  searchUsers: (q) => requestJson(appendQuery('/api/users/search', { q, excludeId: CLIENT_ID })),
+  getUser: (userId) => requestJson(`/api/users/${encodeURIComponent(userId)}`),
+  syncLists: (lists) => requestJson('/api/lists', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, lists }),
+  }),
+  getMyLists: () => requestJson(appendQuery('/api/lists', { userId: CLIENT_ID })),
+  uploadListLogo: (file) => {
+    const form = new FormData();
+    form.append('logo', file);
+    form.append('userId', CLIENT_ID);
+    return requestJson('/api/list-logo', { method: 'POST', body: form });
+  },
+  sendFriendRequest: (toUserId) => requestJson('/api/friends/request', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fromUserId: CLIENT_ID, toUserId }),
+  }),
+  respondFriendRequest: (requestId, accept) => requestJson('/api/friends/respond', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, requestId, accept }),
+  }),
+  cancelFriendRequest: (requestId) => requestJson(
+    appendQuery(`/api/friends/requests/${requestId}`, { userId: CLIENT_ID }),
+    { method: 'DELETE' }
+  ),
+  getFriends: () => requestJson(appendQuery('/api/friends', { userId: CLIENT_ID })),
+  getFriendRequests: () => requestJson(appendQuery('/api/friends/requests', { userId: CLIENT_ID })),
+  removeFriend: (friendId) => requestJson(
+    appendQuery(`/api/friends/${encodeURIComponent(friendId)}`, { userId: CLIENT_ID }),
+    { method: 'DELETE' }
+  ),
+  getFriendLists: (friendId) => requestJson(
+    appendQuery(`/api/friends/${encodeURIComponent(friendId)}/lists`, { viewerId: CLIENT_ID })
+  ),
+  createPost: ({ text, imageUrl, cardRef } = {}) => requestJson('/api/posts', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, text, imageUrl, cardRef }),
+  }),
+  uploadPostImage: (file) => {
+    const form = new FormData();
+    form.append('image', file);
+    form.append('userId', CLIENT_ID);
+    return requestJson('/api/posts/image', { method: 'POST', body: form });
+  },
+  getFeed: ({ before, limit } = {}) => requestJson(appendQuery('/api/posts/feed', {
+    userId: CLIENT_ID, before, limit,
+  })),
+  getUserPosts: (userId) => requestJson(appendQuery(
+    `/api/posts/user/${encodeURIComponent(userId)}`,
+    { viewerId: CLIENT_ID }
+  )),
+  likePost: (postId) => requestJson(`/api/posts/${encodeURIComponent(postId)}/like`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID }),
+  }),
+  reportPost: (postId) => requestJson(`/api/posts/${encodeURIComponent(postId)}/report`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID }),
+  }),
+  addPostComment: (postId, text) => requestJson(`/api/posts/${encodeURIComponent(postId)}/comments`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, text }),
+  }),
+  deletePost: (postId) => requestJson(
+    appendQuery(`/api/posts/${encodeURIComponent(postId)}`, { userId: CLIENT_ID }),
+    { method: 'DELETE' }
+  ),
+  getNotifications: ({ sincePosts, sinceFriends } = {}) => requestJson(
+    appendQuery('/api/notifications', {
+      userId: CLIENT_ID,
+      sincePosts: sincePosts || '',
+      sinceFriends: sinceFriends || '',
+    })
+  ),
+  listConventions: ({ mineOnly, attendingOnly, region } = {}) => requestJson(
+    appendQuery('/api/conventions', {
+      userId: CLIENT_ID,
+      mineOnly: mineOnly ? '1' : '',
+      attendingOnly: attendingOnly ? '1' : '',
+      region: Array.isArray(region) ? region.join(',') : (region || ''),
+    })
+  ),
+  getConventionRegions: () => requestJson('/api/conventions/regions'),
+  createConvention: (payload) => requestJson('/api/conventions', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...payload, userId: CLIENT_ID }),
+  }),
+  setConventionAttendance: (id, attending) => requestJson(
+    `/api/conventions/${encodeURIComponent(id)}/attend`,
+    {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: CLIENT_ID, attending }),
+    }
+  ),
+  deleteConvention: (id) => requestJson(
+    appendQuery(`/api/conventions/${encodeURIComponent(id)}`, { userId: CLIENT_ID }),
+    { method: 'DELETE' }
+  ),
 };
+
+const GRADING_COMPANIES = ['PSA', 'BGS', 'CGC', 'SGC', 'TAG', 'GMA', 'HGA', 'Other'];
 
 function cmLink(name, game='Pokémon', setCode='') {
   const gameMap = {

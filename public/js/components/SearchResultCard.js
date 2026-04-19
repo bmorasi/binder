@@ -18,7 +18,7 @@ function SearchResultCard({ card, inList, listId, listName, onAdd, onRemove, onP
           {inList ? (
             <button className="action-btn remove" onClick={e => { e.stopPropagation(); onRemove(card, listId); }}>Remove from {listName || 'list'}</button>
           ) : (
-            <button className="action-btn add" onClick={e => { e.stopPropagation(); onAdd(card, listId); }} disabled={!listId}>Add to {listName || 'list'}</button>
+            <button className="action-btn add" onClick={e => { e.stopPropagation(); onAdd(card, listId); }} disabled={!listId}>Add card to list</button>
           )}
         </div>
       </div>

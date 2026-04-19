@@ -45,6 +45,42 @@ const profilePictureUpload = multer({
     }
   }
 });
+const listLogoUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => {
+      cb(null, path.join(__dirname, 'public', 'uploads'));
+    },
+    filename: (req, file, cb) => {
+      const userId = req.body.userId || 'unknown';
+      const ext = path.extname(file.originalname) || '.jpg';
+      const filename = `listlogo-${userId}-${Date.now()}${ext}`;
+      cb(null, filename);
+    }
+  }),
+  limits: { fileSize: 3 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (file.mimetype.startsWith('image/')) cb(null, true);
+    else cb(new Error('Only image files are allowed'));
+  }
+});
+const postImageUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => {
+      cb(null, path.join(__dirname, 'public', 'uploads'));
+    },
+    filename: (req, file, cb) => {
+      const userId = req.body.userId || 'unknown';
+      const ext = path.extname(file.originalname) || '.jpg';
+      const filename = `post-${userId}-${Date.now()}${ext}`;
+      cb(null, filename);
+    }
+  }),
+  limits: { fileSize: 8 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (file.mimetype.startsWith('image/')) cb(null, true);
+    else cb(new Error('Only image files are allowed'));
+  }
+});
 const SCAN_FEEDBACK_FILE = path.join(__dirname, "scan-feedback.jsonl");
 const SEARCH_CACHE_TTL_MS = 30 * 1000;
 const SEARCH_CACHE_MAX_ENTRIES = 400;
@@ -323,9 +359,84 @@ const cardSchema = new mongoose.Schema(
     // Wishlist-only
     priority:  { type: String, enum: ["high","medium","low"], default: "medium" },
     maxPrice:  { type: Number, default: null },
+    // Grading
+    graded:          { type: Boolean, default: false },
+    grade:           { type: String, default: "" },
+    gradingCompany:  { type: String, default: "" },
   },
   { timestamps: true }
 );
+
+const userSchema = new mongoose.Schema({
+  userId:         { type: String, required: true, unique: true, index: true },
+  nickname:       { type: String, default: "" },
+  nicknameLower:  { type: String, default: "", index: true },
+  profilePicture: { type: String, default: "" },
+}, { timestamps: true });
+
+const listSchema = new mongoose.Schema({
+  userId:     { type: String, required: true, index: true },
+  listId:     { type: String, required: true },
+  name:       { type: String, default: "" },
+  isPrivate:  { type: Boolean, default: false },
+  isWishlist: { type: Boolean, default: false },
+  logoUrl:    { type: String, default: "" },
+}, { timestamps: true });
+listSchema.index({ userId: 1, listId: 1 }, { unique: true });
+
+const friendRequestSchema = new mongoose.Schema({
+  fromUserId: { type: String, required: true, index: true },
+  toUserId:   { type: String, required: true, index: true },
+  status:     { type: String, enum: ["pending","accepted","declined","cancelled"], default: "pending" },
+}, { timestamps: true });
+friendRequestSchema.index({ fromUserId: 1, toUserId: 1, status: 1 });
+
+const friendSchema = new mongoose.Schema({
+  userA: { type: String, required: true, index: true },
+  userB: { type: String, required: true, index: true },
+}, { timestamps: true });
+friendSchema.index({ userA: 1, userB: 1 }, { unique: true });
+
+const postSchema = new mongoose.Schema({
+  userId:     { type: String, required: true, index: true },
+  text:       { type: String, default: "", maxlength: 4000 },
+  imageUrl:   { type: String, default: "" },
+  cardRef:    {
+    apiId:    { type: String, default: "" },
+    name:     { type: String, default: "" },
+    imageUrl: { type: String, default: "" },
+    set:      { type: String, default: "" },
+    game:     { type: String, default: "" },
+  },
+  likes:      { type: [String], default: [] },
+  reports:    { type: [String], default: [] },
+  comments:   [{
+    userId:   { type: String, required: true },
+    text:     { type: String, required: true, maxlength: 1000 },
+    createdAt:{ type: Date, default: Date.now },
+  }],
+}, { timestamps: true });
+postSchema.index({ userId: 1, createdAt: -1 });
+
+const CONVENTION_REGIONS = [
+  "North America",
+  "Europe",
+  "Asia",
+  "Oceania",
+];
+const conventionSchema = new mongoose.Schema({
+  userId:    { type: String, required: true, index: true },
+  title:     { type: String, required: true, maxlength: 200 },
+  location:  { type: String, default: "", maxlength: 300 },
+  region:    { type: String, enum: CONVENTION_REGIONS, default: "Other", index: true },
+  startDate: { type: Date, required: true },
+  endDate:   { type: Date, default: null },
+  url:       { type: String, default: "", maxlength: 500 },
+  notes:     { type: String, default: "", maxlength: 2000 },
+  attendees: { type: [String], default: [] },
+}, { timestamps: true });
+conventionSchema.index({ startDate: 1 });
+conventionSchema.index({ region: 1, startDate: 1 });
 
 const shareSchema = new mongoose.Schema({
   code:         { type: String, required: true, unique: true, uppercase: true },
@@ -342,6 +453,43 @@ const shareSchema = new mongoose.Schema({
 
 const Card  = mongoose.model("Card",  cardSchema);
 const Share = mongoose.model("Share", shareSchema);
+const User = mongoose.model("User", userSchema);
+const ListModel = mongoose.model("List", listSchema);
+const FriendRequest = mongoose.model("FriendRequest", friendRequestSchema);
+const Friend = mongoose.model("Friend", friendSchema);
+const Post = mongoose.model("Post", postSchema);
+const Convention = mongoose.model("Convention", conventionSchema);
+
+function sortPair(a, b) {
+  return String(a) < String(b) ? [String(a), String(b)] : [String(b), String(a)];
+}
+async function areFriends(userA, userB) {
+  if (!userA || !userB || userA === userB) return false;
+  const [a, b] = sortPair(userA, userB);
+  const f = await Friend.findOne({ userA: a, userB: b }).lean();
+  return !!f;
+}
+
+async function listFriendIds(userId) {
+  if (!userId) return [];
+  const rows = await Friend.find({ $or: [{ userA: userId }, { userB: userId }] }).lean();
+  return rows.map(r => (r.userA === userId ? r.userB : r.userA));
+}
+
+async function attachAuthors(posts) {
+  const ids = Array.from(new Set(posts.map(p => p.userId)));
+  const users = await User.find({ userId: { $in: ids } }).lean();
+  const byId = new Map(users.map(u => [u.userId, u]));
+  return posts.map(p => {
+    const u = byId.get(p.userId);
+    return {
+      ...p,
+      author: u
+        ? { userId: u.userId, nickname: u.nickname || "", profilePicture: u.profilePicture || "" }
+        : { userId: p.userId, nickname: "", profilePicture: "" },
+    };
+  });
+}
 
 // ─── MongoDB Connection ───────────────────────────────────────────────────────
 async function connectDB() {
@@ -1742,6 +1890,36 @@ app.get("/api/share/:code", async (req, res) => {
   }
 });
 
+app.get("/api/share/:code/lists", async (req, res) => {
+  try {
+    const share = await Share.findOne({ code: req.params.code.toUpperCase() });
+    if (!share || share.type !== "profile") return res.status(404).json({ error: "Profile share not found" });
+    const normalizeToken = (value) => String(value || "").trim().toLowerCase();
+    const privateSet = new Set(
+      (Array.isArray(share.privateLists) ? share.privateLists : [])
+        .map(normalizeToken)
+        .filter(Boolean)
+    );
+    const rows = await ListModel.find({ userId: share.userId }).lean();
+    const filtered = rows
+      .filter((l) => !l.isPrivate)
+      .filter((l) => {
+        const idTok = normalizeToken(l.listId);
+        const nameTok = normalizeToken(l.name);
+        return !privateSet.has(idTok) && !privateSet.has(nameTok);
+      })
+      .map((l) => ({
+        listId: String(l.listId || ""),
+        name: String(l.name || ""),
+        isWishlist: !!l.isWishlist,
+        logoUrl: String(l.logoUrl || ""),
+      }));
+    res.json(filtered);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get("/api/share/:code/cards", async (req, res) => {
   try {
     const share = await Share.findOne({ code: req.params.code.toUpperCase() });
@@ -1859,7 +2037,541 @@ app.get("/api/stats", async (req, res) => {
   }
 });
 
-// ─── Fallback → frontend ──────────────────────────────────────────────────────
+// ─── REST API: Users (profile directory) ─────────────────────────────────────
+app.post("/api/users/upsert", async (req, res) => {
+  try {
+    const userId = String(req.body.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const nickname = String(req.body.nickname || "").trim();
+    const profilePicture = String(req.body.profilePicture || "");
+    const user = await User.findOneAndUpdate(
+      { userId },
+      { userId, nickname, nicknameLower: nickname.toLowerCase(), profilePicture },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
+    res.json({ userId: user.userId, nickname: user.nickname, profilePicture: user.profilePicture });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/users/search", async (req, res) => {
+  try {
+    const q = String(req.query.q || "").trim().toLowerCase();
+    const excludeId = String(req.query.excludeId || "");
+    if (!q) return res.json([]);
+    const safe = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const filter = { nicknameLower: { $regex: safe } };
+    if (excludeId) filter.userId = { $ne: excludeId };
+    const users = await User.find(filter).limit(20).lean();
+    res.json(users.map(u => ({ userId: u.userId, nickname: u.nickname, profilePicture: u.profilePicture })));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/users/:userId", async (req, res) => {
+  try {
+    const user = await User.findOne({ userId: req.params.userId }).lean();
+    if (!user) return res.status(404).json({ error: "User not found" });
+    res.json({ userId: user.userId, nickname: user.nickname, profilePicture: user.profilePicture });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── REST API: Lists (server-side mirror for sharing / friends) ──────────────
+app.put("/api/lists", async (req, res) => {
+  try {
+    const userId = String(req.body.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const lists = Array.isArray(req.body.lists) ? req.body.lists : [];
+    const ops = [];
+    const keepIds = [];
+    for (const raw of lists) {
+      const listId = String(raw?.listId || raw?.id || "").trim();
+      if (!listId) continue;
+      keepIds.push(listId);
+      ops.push({
+        updateOne: {
+          filter: { userId, listId },
+          update: {
+            $set: {
+              userId,
+              listId,
+              name: String(raw?.name || ""),
+              isPrivate: !!raw?.isPrivate,
+              isWishlist: !!raw?.isWishlist,
+              logoUrl: String(raw?.logoUrl || ""),
+            },
+          },
+          upsert: true,
+        },
+      });
+    }
+    if (ops.length) await ListModel.bulkWrite(ops, { ordered: false });
+    await ListModel.deleteMany({ userId, listId: { $nin: keepIds } });
+    const out = await ListModel.find({ userId }).lean();
+    res.json(out);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/lists", async (req, res) => {
+  try {
+    const userId = String(req.query.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const out = await ListModel.find({ userId }).lean();
+    res.json(out);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/list-logo", listLogoUpload.single("logo"), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: "No file uploaded" });
+    res.json({ logoUrl: `uploads/${req.file.filename}` });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── REST API: Friends ───────────────────────────────────────────────────────
+app.post("/api/friends/request", async (req, res) => {
+  try {
+    const fromUserId = String(req.body.fromUserId || "").trim();
+    const toUserId = String(req.body.toUserId || "").trim();
+    if (!fromUserId || !toUserId) return res.status(400).json({ error: "Missing user ids" });
+    if (fromUserId === toUserId) return res.status(400).json({ error: "Cannot friend yourself" });
+    if (await areFriends(fromUserId, toUserId)) return res.status(400).json({ error: "Already friends" });
+    const existing = await FriendRequest.findOne({
+      status: "pending",
+      $or: [
+        { fromUserId, toUserId },
+        { fromUserId: toUserId, toUserId: fromUserId },
+      ],
+    });
+    if (existing) return res.status(400).json({ error: "Request already exists" });
+    const doc = await FriendRequest.create({ fromUserId, toUserId, status: "pending" });
+    res.status(201).json(doc);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/friends/respond", async (req, res) => {
+  try {
+    const requestId = String(req.body.requestId || "");
+    const userId = String(req.body.userId || "");
+    const accept = !!req.body.accept;
+    if (!requestId || !userId) return res.status(400).json({ error: "Missing parameters" });
+    const doc = await FriendRequest.findById(requestId);
+    if (!doc) return res.status(404).json({ error: "Request not found" });
+    if (doc.toUserId !== userId) return res.status(403).json({ error: "Not the recipient" });
+    if (doc.status !== "pending") return res.status(400).json({ error: "Request already handled" });
+    doc.status = accept ? "accepted" : "declined";
+    await doc.save();
+    if (accept) {
+      const [a, b] = sortPair(doc.fromUserId, doc.toUserId);
+      await Friend.updateOne({ userA: a, userB: b }, { $setOnInsert: { userA: a, userB: b } }, { upsert: true });
+    }
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/friends", async (req, res) => {
+  try {
+    const userId = String(req.query.userId || "");
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const friends = await Friend.find({ $or: [{ userA: userId }, { userB: userId }] }).lean();
+    const friendIds = friends.map(f => (f.userA === userId ? f.userB : f.userA));
+    const users = await User.find({ userId: { $in: friendIds } }).lean();
+    const map = new Map(users.map(u => [u.userId, u]));
+    res.json(friendIds.map(id => {
+      const u = map.get(id) || {};
+      return { userId: id, nickname: u.nickname || "", profilePicture: u.profilePicture || "" };
+    }));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/friends/requests", async (req, res) => {
+  try {
+    const userId = String(req.query.userId || "");
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const [incoming, outgoing] = await Promise.all([
+      FriendRequest.find({ toUserId: userId, status: "pending" }).sort({ createdAt: -1 }).lean(),
+      FriendRequest.find({ fromUserId: userId, status: "pending" }).sort({ createdAt: -1 }).lean(),
+    ]);
+    const otherIds = Array.from(new Set([
+      ...incoming.map(r => r.fromUserId),
+      ...outgoing.map(r => r.toUserId),
+    ]));
+    const users = await User.find({ userId: { $in: otherIds } }).lean();
+    const map = new Map(users.map(u => [u.userId, u]));
+    const decorate = (r, peerId) => {
+      const u = map.get(peerId) || {};
+      return {
+        _id: r._id, fromUserId: r.fromUserId, toUserId: r.toUserId, status: r.status,
+        peerId, nickname: u.nickname || "", profilePicture: u.profilePicture || "",
+        createdAt: r.createdAt,
+      };
+    };
+    res.json({
+      incoming: incoming.map(r => decorate(r, r.fromUserId)),
+      outgoing: outgoing.map(r => decorate(r, r.toUserId)),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete("/api/friends/requests/:requestId", async (req, res) => {
+  try {
+    const userId = String(req.query.userId || "");
+    const doc = await FriendRequest.findById(req.params.requestId);
+    if (!doc) return res.status(404).json({ error: "Request not found" });
+    if (doc.fromUserId !== userId && doc.toUserId !== userId) return res.status(403).json({ error: "Not allowed" });
+    await FriendRequest.deleteOne({ _id: doc._id });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete("/api/friends/:friendId", async (req, res) => {
+  try {
+    const userId = String(req.query.userId || "");
+    const friendId = req.params.friendId;
+    if (!userId || !friendId) return res.status(400).json({ error: "Missing parameters" });
+    const [a, b] = sortPair(userId, friendId);
+    await Friend.deleteOne({ userA: a, userB: b });
+    await FriendRequest.deleteMany({
+      $or: [
+        { fromUserId: userId, toUserId: friendId },
+        { fromUserId: friendId, toUserId: userId },
+      ],
+    });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/friends/:friendId/lists", async (req, res) => {
+  try {
+    const viewerId = String(req.query.viewerId || "");
+    const friendId = req.params.friendId;
+    if (!viewerId || !friendId) return res.status(400).json({ error: "Missing parameters" });
+    if (!(await areFriends(viewerId, friendId))) return res.status(403).json({ error: "Not friends" });
+    const [user, lists, cards] = await Promise.all([
+      User.findOne({ userId: friendId }).lean(),
+      ListModel.find({ userId: friendId, isPrivate: { $ne: true } }).lean(),
+      Card.find({ userId: friendId }).sort({ createdAt: -1 }).lean(),
+    ]);
+    const publicListIds = new Set(lists.map(l => l.listId));
+    const visibleCards = cards.filter(c => publicListIds.has(String(c.listId)));
+    res.json({
+      user: user
+        ? { userId: user.userId, nickname: user.nickname, profilePicture: user.profilePicture }
+        : { userId: friendId, nickname: "", profilePicture: "" },
+      lists,
+      cards: visibleCards,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── REST API: Blog / Feed ───────────────────────────────────────────────────
+app.post("/api/posts/image", postImageUpload.single("image"), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: "No file uploaded" });
+    res.json({ imageUrl: `uploads/${req.file.filename}` });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/posts", async (req, res) => {
+  try {
+    const userId = String(req.body?.userId || "").trim();
+    const text = String(req.body?.text || "").trim();
+    const imageUrl = String(req.body?.imageUrl || "").trim();
+    const cardRefRaw = req.body?.cardRef || null;
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    if (!text && !imageUrl && !cardRefRaw) return res.status(400).json({ error: "Post is empty" });
+    if (text.length > 4000) return res.status(400).json({ error: "Post text too long" });
+    const cardRef = cardRefRaw && typeof cardRefRaw === "object" ? {
+      apiId:    String(cardRefRaw.apiId || ""),
+      name:     String(cardRefRaw.name || ""),
+      imageUrl: String(cardRefRaw.imageUrl || ""),
+      set:      String(cardRefRaw.set || ""),
+      game:     String(cardRefRaw.game || ""),
+    } : undefined;
+    const doc = await Post.create({ userId, text, imageUrl, cardRef });
+    const [withAuthor] = await attachAuthors([doc.toObject()]);
+    res.json(withAuthor);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/posts/feed", async (req, res) => {
+  try {
+    const userId = String(req.query.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || "50"), 10) || 50));
+    const before = req.query.before ? new Date(String(req.query.before)) : null;
+    const friendIds = await listFriendIds(userId);
+    const authorIds = Array.from(new Set([userId, ...friendIds]));
+    const query = { userId: { $in: authorIds } };
+    if (before && !isNaN(+before)) query.createdAt = { $lt: before };
+    const rows = await Post.find(query).sort({ createdAt: -1 }).limit(limit).lean();
+    const withAuthors = await attachAuthors(rows);
+    res.json(withAuthors);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/posts/user/:userId", async (req, res) => {
+  try {
+    const authorId = req.params.userId;
+    const viewerId = String(req.query.viewerId || "").trim();
+    if (!authorId) return res.status(400).json({ error: "Missing userId" });
+    if (viewerId && viewerId !== authorId) {
+      if (!(await areFriends(viewerId, authorId))) return res.status(403).json({ error: "Not friends" });
+    }
+    const rows = await Post.find({ userId: authorId }).sort({ createdAt: -1 }).limit(100).lean();
+    const withAuthors = await attachAuthors(rows);
+    res.json(withAuthors);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/posts/:postId/like", async (req, res) => {
+  try {
+    const postId = req.params.postId;
+    const userId = String(req.body?.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const post = await Post.findById(postId);
+    if (!post) return res.status(404).json({ error: "Post not found" });
+    const has = post.likes.includes(userId);
+    if (has) post.likes = post.likes.filter(u => u !== userId);
+    else post.likes.push(userId);
+    await post.save();
+    res.json({ liked: !has, likes: post.likes.length });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+
+app.post("/api/posts/:postId/report", async (req, res) => {
+  try {
+    const postId = req.params.postId;
+    const userId = String(req.body?.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const post = await Post.findById(postId);
+    if (!post) return res.status(404).json({ error: "Post not found" });
+    if (post.userId === userId) return res.status(400).json({ error: "Cannot report your own post" });
+    if (!post.reports.includes(userId)) {
+      post.reports.push(userId);
+      await post.save();
+    }
+    res.json({ reported: true, reports: post.reports.length });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+});
+
+app.post("/api/posts/:postId/comments", async (req, res) => {
+  try {
+    const postId = req.params.postId;
+    const userId = String(req.body?.userId || "").trim();
+    const text = String(req.body?.text || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    if (!text) return res.status(400).json({ error: "Missing text" });
+    if (text.length > 1000) return res.status(400).json({ error: "Comment too long" });
+    const post = await Post.findById(postId);
+    if (!post) return res.status(404).json({ error: "Post not found" });
+    post.comments.push({ userId, text });
+    await post.save();
+    const [withAuthor] = await attachAuthors([post.toObject()]);
+    res.json(withAuthor);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete("/api/posts/:postId", async (req, res) => {
+  try {
+    const postId = req.params.postId;
+    const userId = String(req.query.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const post = await Post.findById(postId);
+    if (!post) return res.status(404).json({ error: "Post not found" });
+    if (post.userId !== userId) return res.status(403).json({ error: "Not your post" });
+    await Post.deleteOne({ _id: postId });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── REST API: Notifications ─────────────────────────────────────────────────
+app.get("/api/notifications", async (req, res) => {
+  try {
+    const userId = String(req.query.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const sincePosts = req.query.sincePosts ? new Date(String(req.query.sincePosts)) : null;
+    const sinceFriends = req.query.sinceFriends ? new Date(String(req.query.sinceFriends)) : null;
+    const friendIds = await listFriendIds(userId);
+    const [incomingCount, newPostsCount, newFriends] = await Promise.all([
+      FriendRequest.countDocuments({ toUserId: userId, status: "pending" }),
+      friendIds.length && sincePosts && !isNaN(+sincePosts)
+        ? Post.countDocuments({ userId: { $in: friendIds }, createdAt: { $gt: sincePosts } })
+        : Promise.resolve(0),
+      sinceFriends && !isNaN(+sinceFriends)
+        ? Friend.find({
+            $or: [{ userA: userId }, { userB: userId }],
+            createdAt: { $gt: sinceFriends },
+          }).lean()
+        : Promise.resolve([]),
+    ]);
+    const newFriendIds = (newFriends || []).map(f => (f.userA === userId ? f.userB : f.userA));
+    const newFriendUsers = newFriendIds.length
+      ? await User.find({ userId: { $in: newFriendIds } }).lean()
+      : [];
+    res.json({
+      incomingRequests: incomingCount,
+      newPosts: newPostsCount,
+      newFriends: newFriendUsers.map(u => ({
+        userId: u.userId,
+        nickname: u.nickname || "",
+        profilePicture: u.profilePicture || "",
+      })),
+      now: new Date().toISOString(),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── REST API: Conventions ───────────────────────────────────────────────────
+app.get("/api/conventions", async (req, res) => {
+  try {
+    const filter = {};
+    if (String(req.query.mineOnly || "") === "1" && req.query.userId) {
+      filter.userId = String(req.query.userId);
+    }
+    if (String(req.query.attendingOnly || "") === "1" && req.query.userId) {
+      filter.attendees = String(req.query.userId);
+    }
+    if (req.query.region) {
+      const raw = Array.isArray(req.query.region)
+        ? req.query.region
+        : String(req.query.region).split(",");
+      const regions = raw
+        .map(r => String(r).trim())
+        .filter(r => CONVENTION_REGIONS.includes(r));
+      if (regions.length === 1) filter.region = regions[0];
+      else if (regions.length > 1) filter.region = { $in: regions };
+    }
+    const rows = await Convention.find(filter).sort({ startDate: 1 }).lean();
+    const authorIds = rows.map(r => r.userId);
+    const attendeeIds = rows.flatMap(r => Array.isArray(r.attendees) ? r.attendees : []);
+    const ids = Array.from(new Set([...authorIds, ...attendeeIds]));
+    const users = await User.find({ userId: { $in: ids } }).lean();
+    const byId = new Map(users.map(u => [u.userId, u]));
+    const toLite = (uid) => {
+      const u = byId.get(uid);
+      return u
+        ? { userId: u.userId, nickname: u.nickname || "", profilePicture: u.profilePicture || "" }
+        : { userId: uid, nickname: "", profilePicture: "" };
+    };
+    res.json(rows.map(r => ({
+      ...r,
+      attendees: Array.isArray(r.attendees) ? r.attendees : [],
+      attendeeCount: Array.isArray(r.attendees) ? r.attendees.length : 0,
+      attendeesInfo: (Array.isArray(r.attendees) ? r.attendees : []).map(toLite),
+      author: toLite(r.userId),
+    })));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/conventions/regions", (_req, res) => {
+  res.json({ regions: CONVENTION_REGIONS });
+});
+
+app.post("/api/conventions", async (req, res) => {
+  try {
+    const userId = String(req.body?.userId || "").trim();
+    const title = String(req.body?.title || "").trim();
+    const location = String(req.body?.location || "").trim();
+    const regionRaw = String(req.body?.region || "").trim();
+    const region = CONVENTION_REGIONS.includes(regionRaw) ? regionRaw : "Other";
+    const startDate = req.body?.startDate ? new Date(String(req.body.startDate)) : null;
+    const endDate = req.body?.endDate ? new Date(String(req.body.endDate)) : null;
+    const url = String(req.body?.url || "").trim();
+    const notes = String(req.body?.notes || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    if (!title) return res.status(400).json({ error: "Missing title" });
+    if (!startDate || isNaN(+startDate)) return res.status(400).json({ error: "Invalid start date" });
+    if (endDate && isNaN(+endDate)) return res.status(400).json({ error: "Invalid end date" });
+    const doc = await Convention.create({
+      userId, title, location, region,
+      startDate, endDate: endDate || null, url, notes,
+      attendees: [userId],
+    });
+    res.json(doc.toObject());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/conventions/:id/attend", async (req, res) => {
+  try {
+    const id = req.params.id;
+    const userId = String(req.body?.userId || "").trim();
+    const attending = req.body?.attending;
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const conv = await Convention.findById(id);
+    if (!conv) return res.status(404).json({ error: "Not found" });
+    const set = new Set(conv.attendees || []);
+    const want = attending === undefined ? !set.has(userId) : !!attending;
+    if (want) set.add(userId); else set.delete(userId);
+    conv.attendees = Array.from(set);
+    await conv.save();
+    res.json({ ok: true, attending: want, attendeeCount: conv.attendees.length });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete("/api/conventions/:id", async (req, res) => {
+  try {
+    const id = req.params.id;
+    const userId = String(req.query.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const conv = await Convention.findById(id);
+    if (!conv) return res.status(404).json({ error: "Not found" });
+    if (conv.userId !== userId) return res.status(403).json({ error: "Not your convention" });
+    await Convention.deleteOne({ _id: id });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get("*", (_, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
 
 // ─── Socket.io ────────────────────────────────────────────────────────────────
