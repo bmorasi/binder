@@ -166,4 +166,14 @@ export const BinderApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload || {}),
     }),
+  getTcgplayerMarketPrice: (q: string, game = 'MTG', setCode = '', number = '') =>
+    requestJson<{ marketPrice?: number; productName?: string }>(appendQuery('/api/tcgplayer/market-price', { q, game, setCode, number })),
+  createShareWithProfile: (userId: string, type: 'snapshot' | 'live' | 'profile' = 'snapshot', list = '', listId = '', privateLists: string[] = [], nickname = '') =>
+    requestJson<{ code: string; type?: string; error?: string }>('/api/share', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ listId, list, userId, type, privateLists, nickname }),
+    }),
+  getShareCards: (code: string) =>
+    requestJson<BinderCard[]>(`/api/share/${code}/cards`),
 };
