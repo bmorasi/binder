@@ -136,16 +136,16 @@
     return (
       <>
         <div className="toolbar" style={{ alignItems:'center' }}>
-          <button className="add-btn" type="button" onClick={closeFriend}>â† Back to socials</button>
+          <button className="add-btn" type="button" onClick={closeFriend}>← Back to socials</button>
           <div className="search-view-title">
-            {selectedFriend.nickname || selectedFriend.userId.slice(0, 8)} â€” Public lists
+            {selectedFriend.nickname || selectedFriend.userId.slice(0, 8)} — Public lists
           </div>
         </div>
         {friendDataLoading ? <div className="loading-ring" /> : (
           !friendActiveListId ? (
             visibleLists.length === 0 ? (
               <div className="empty">
-                <div className="empty-icon">â™¦</div>
+                <div className="empty-icon">♦</div>
                 <h3>No public lists</h3>
                 <p style={{ marginTop:8 }}>This friend has no public lists to share.</p>
               </div>
@@ -163,7 +163,7 @@
                       onClick={() => setFriendActiveListId(list.listId)}
                     >
                       <div className="list-pill-logo">
-                        {hasLogo ? <img src={list.logoUrl} alt="" /> : <span className="list-pill-logo-placeholder">â™¦</span>}
+                        {hasLogo ? <img src={list.logoUrl} alt="" /> : <span className="list-pill-logo-placeholder">♦</span>}
                       </div>
                       <div className="list-pill-title">{list.name}</div>
                       <div className="list-pill-meta">{count} card{count !== 1 ? 's' : ''}</div>
@@ -176,14 +176,14 @@
           ) : (
             <>
               <div className="toolbar" style={{ alignItems:'center', marginTop:10 }}>
-                <button className="add-btn" type="button" onClick={() => setFriendActiveListId('')}>â† Back to lists</button>
+                <button className="add-btn" type="button" onClick={() => setFriendActiveListId('')}>← Back to lists</button>
                 <div className="search-view-title">
                   {activeListMeta?.name || 'List'} {activeListMeta?.isWishlist ? '(Wishlist)' : '(Collection)'}
                 </div>
               </div>
               {listCards.length === 0 ? (
                 <div className="empty">
-                  <div className="empty-icon">â™¦</div>
+                  <div className="empty-icon">♦</div>
                   <h3>List is empty</h3>
                 </div>
               ) : (
@@ -198,11 +198,11 @@
                         <div className="card-set">{formatCardSet(card)}</div>
                         <div className="card-tags">
                           {card.condition && !activeListMeta?.isWishlist && <span className="tag tag-cond">{card.condition}</span>}
-                          {!activeListMeta?.isWishlist && card.quantity > 1 && <span className="tag tag-qty">Ã—{card.quantity}</span>}
-                          {card.graded && <span className="tag tag-graded">â—† {[card.gradingCompany, card.grade].filter(Boolean).join(' ') || 'Graded'}</span>}
+                          {!activeListMeta?.isWishlist && card.quantity > 1 && <span className="tag tag-qty">×{card.quantity}</span>}
+                          {card.graded && <span className="tag tag-graded">◆ {[card.gradingCompany, card.grade].filter(Boolean).join(' ') || 'Graded'}</span>}
                           {card.rarity && <span className={`tag ${rarityClass(card.rarity, card.game)}`}>{card.rarity}</span>}
                           {card.language && card.language !== 'EN' && <span className="tag tag-lang">{card.language}</span>}
-                          {card.foil && <span className="tag tag-foil">âœ¦ Foil</span>}
+                          {card.foil && <span className="tag tag-foil">✦ Foil</span>}
                         </div>
                         {card.notes && <div className="card-notes">"{card.notes}"</div>}
                       </div>
@@ -266,7 +266,7 @@
         {searching && <div className="loading-ring" />}
         {!searching && debouncedQuery && searchResults.length === 0 && (
           <div className="empty">
-            <div className="empty-icon">â—Œ</div>
+            <div className="empty-icon">◌</div>
             <h3>No users found</h3>
             <p style={{ marginTop:8 }}>Try a different nickname.</p>
           </div>
@@ -283,7 +283,7 @@
                       : <div className="socials-avatar socials-avatar-ph">{(user.nickname || '?').slice(0,1).toUpperCase()}</div>}
                     <div>
                       <div className="socials-name">{user.nickname || '(no nickname)'}</div>
-                      <div className="socials-sub">{user.userId.slice(0, 12)}â€¦</div>
+                      <div className="socials-sub">{user.userId.slice(0, 12)}…</div>
                     </div>
                   </div>
                   <div className="socials-actions">
@@ -358,7 +358,7 @@
         <h3 className="socials-heading">Friends ({friends.length})</h3>
         {loading && friends.length === 0 ? <div className="loading-ring" /> : friends.length === 0 ? (
           <div className="empty">
-            <div className="empty-icon">â™¢</div>
+            <div className="empty-icon">♢</div>
             <h3>No friends yet</h3>
             <p style={{ marginTop:8 }}>Search for people above to send a friend request.</p>
           </div>
@@ -1009,7 +1009,7 @@ function ConventionsTab({ showToast }) {
             <div className="modal-actions">
               <button className="btn-cancel" onClick={() => setComposerOpen(false)}>Cancel</button>
               <button className="btn-save" onClick={submit} disabled={saving}>
-                {saving ? 'Savingâ€¦' : 'Add convention'}
+                {saving ? 'Saving…' : 'Add convention'}
               </button>
             </div>
           </div>
