@@ -59,7 +59,7 @@ function App() {
       border: '#b7ccdb', border2: '#9eb8cc',
     },
     lavender: {
-      bg: '#f8f5ff', bg2: '#f0ebfc', bg3: '#e6e0f9', bg4: '#dcd4f5',
+      bg: '#d4cde5', bg2: '#f0ebfc', bg3: '#e6e0f9', bg4: '#dcd4f5',
       gold: '#8b7cf6', gold2: '#a699f8', gold3: '#c1b5fa',
       text: '#2d1b69', text2: '#5a4a8c', text3: '#8b7bb0',
       green: '#7cb518', red: '#e63946', blue: '#457b9d', purple: '#9d4edd',
@@ -221,6 +221,10 @@ function App() {
   const [newIds, setNewIds] = useState(new Set());
   const [toast, setToast] = useState({ msg:'', err:false });
   const toastRef = useRef();
+  const [pendingAddCard, setPendingAddCard] = useState(null); // { card, defaultListId }
+  const [logoModalList, setLogoModalList] = useState(null);
+  const [friendRequestCount, setFriendRequestCount] = useState(0);
+  const [newPostsCount, setNewPostsCount] = useState(0);
 
   const manualListByName = new Map(manualLists.map(item => [item.name.toLowerCase(), item]));
   function getCardListId(card) {
@@ -228,18 +232,20 @@ function App() {
     return card.listId || manualListByName.get(name.toLowerCase())?.id || name;
   }
 
+  const manualListById = new Map(manualLists.map(item => [item.id, item]));
+
   const listMap = new Map();
   cards.forEach(c => {
     const id = getCardListId(c);
     if (!id) return;
-    const knownList = manualListByName.get((c.list || '').toLowerCase());
+    const knownList = manualListByName.get((c.list || '').toLowerCase()) || manualListById.get(id);
     const name = c.list || knownList?.name || c.listId || '';
     const isWishlist = !!knownList?.isWishlist || name.toLowerCase() === 'wishlist';
-    if (!listMap.has(id)) listMap.set(id, { id, name, isWishlist });
+    if (!listMap.has(id)) listMap.set(id, { id, name, isWishlist, logoUrl: knownList?.logoUrl || '' });
   });
   manualLists.forEach(list => {
     if (!list?.id || !list?.name) return;
-    listMap.set(list.id, { id: list.id, name: list.name, isWishlist: !!list.isWishlist, isPrivate: !!list.isPrivate });
+    listMap.set(list.id, { id: list.id, name: list.name, isWishlist: !!list.isWishlist, isPrivate: !!list.isPrivate, logoUrl: list.logoUrl || '' });
   });
   const lists = [...listMap.values()].map(list => ({
     ...list,
@@ -332,6 +338,74 @@ function App() {
     if (lists.length && !lists.some(list => list.id === targetList)) setTargetList(lists[0].id);
   }, [lists.map(list => list.id).join('|')]);
 
+  // Sync user profile (nickname + pfp) to server so others can find them.
+  useEffect(() => {
+    const trimmed = String(nickname || '').trim();
+    if (!trimmed) return;
+    const timer = setTimeout(() => {
+      API.upsertUser(trimmed, profilePicture || '').catch(() => {});
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [nickname, profilePicture]);
+
+  // Sync list metadata (including logo, privacy) to server for sharing with friends.
+  useEffect(() => {
+    const payload = manualLists
+      .filter(l => l?.id && l?.name)
+      .map(l => ({
+        listId: l.id,
+        name: l.name,
+        isPrivate: !!l.isPrivate,
+        isWishlist: !!l.isWishlist,
+        logoUrl: l.logoUrl || '',
+      }));
+    const timer = setTimeout(() => {
+      API.syncLists(payload).catch(() => {});
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [manualLists]);
+
+  // Poll / refresh pending friend request count (incoming only for badge).
+  useEffect(() => {
+    let cancelled = false;
+    async function refresh() {
+      try {
+        const sincePosts = localStorage.getItem('tcgvault.lastSeenPosts') || new Date(Date.now() - 7 * 86400000).toISOString();
+        const sinceFriends = localStorage.getItem('tcgvault.lastSeenFriends') || new Date(Date.now() - 7 * 86400000).toISOString();
+        const n = await API.getNotifications({ sincePosts, sinceFriends });
+        if (cancelled || !n || n.error) return;
+        setFriendRequestCount(Number(n.incomingRequests) || 0);
+        setNewPostsCount(Number(n.newPosts) || 0);
+        const newFriends = Array.isArray(n.newFriends) ? n.newFriends : [];
+        // Toast for each brand-new accepted friend (once per session).
+        const seenKey = 'tcgvault.seenNewFriendIds';
+        const seen = new Set(JSON.parse(sessionStorage.getItem(seenKey) || '[]'));
+        for (const f of newFriends) {
+          if (!seen.has(f.userId)) {
+            seen.add(f.userId);
+            showToast(`♦ ${f.nickname || 'Someone'} accepted your friend request.`);
+          }
+        }
+        sessionStorage.setItem(seenKey, JSON.stringify(Array.from(seen)));
+        // Toast on new incoming request count rising.
+        const prevIncoming = Number(sessionStorage.getItem('tcgvault.lastIncoming') || '0');
+        if (n.incomingRequests > prevIncoming) {
+          showToast(`♦ You have ${n.incomingRequests} friend request${n.incomingRequests === 1 ? '' : 's'}.`);
+        }
+        sessionStorage.setItem('tcgvault.lastIncoming', String(n.incomingRequests));
+        // Toast on new posts count rising.
+        const prevPosts = Number(sessionStorage.getItem('tcgvault.lastNewPosts') || '0');
+        if (n.newPosts > prevPosts && n.newPosts > 0) {
+          showToast(`✦ ${n.newPosts} new post${n.newPosts === 1 ? '' : 's'} from your friends.`);
+        }
+        sessionStorage.setItem('tcgvault.lastNewPosts', String(n.newPosts));
+      } catch {}
+    }
+    refresh();
+    const id = setInterval(refresh, 30000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, []);
+
   function showToast(msg, err=false) {
     setToast({ msg, err });
     clearTimeout(toastRef.current);
@@ -375,10 +449,13 @@ function App() {
       quantity,
       condition,
       language: card.language || 'EN',
-      foil: false,
-      notes: '',
+      foil: !!options?.foil,
+      notes: String(options?.notes || ''),
       priority,
       maxPrice: null,
+      graded: !list.isWishlist && !!options?.graded,
+      grade: (!list.isWishlist && options?.graded) ? String(options?.grade || '') : '',
+      gradingCompany: (!list.isWishlist && options?.graded) ? String(options?.gradingCompany || '') : '',
     };
     try {
       const saved = await API.addCard(payload);
@@ -390,6 +467,40 @@ function App() {
       showToast(err.message || 'Could not add card.', true);
       return null;
     }
+  }
+
+  function openAddCardConfirm(card, defaultListId) {
+    if (!card) return;
+    const id = defaultListId || targetList || lists[0]?.id || '';
+    setPendingAddCard({ card, defaultListId: id });
+  }
+
+  async function handleConfirmAddCard(options) {
+    if (!pendingAddCard) return;
+    const listId = options?.listId || pendingAddCard.defaultListId;
+    const card = pendingAddCard.card;
+    setSaving(true);
+    try {
+      await addCardToList(card, listId, options);
+    } finally {
+      setSaving(false);
+      setPendingAddCard(null);
+    }
+  }
+
+  function updateListLogo(listId, logoUrl) {
+    const list = lists.find(l => l.id === listId);
+    if (!list) return;
+    setManualLists(prev => {
+      const index = prev.findIndex(item => item.id === listId);
+      if (index >= 0) {
+        const next = [...prev];
+        next[index] = { ...next[index], logoUrl: logoUrl || '' };
+        return next;
+      }
+      return [...prev, { id: list.id, name: list.name, isWishlist: !!list.isWishlist, isPrivate: !!list.isPrivate, logoUrl: logoUrl || '' }];
+    });
+    showToast(logoUrl ? `Updated logo for ${list.name}.` : `Removed logo from ${list.name}.`);
   }
 
   async function removeCardFromList(card, listId) {
@@ -565,9 +676,6 @@ function App() {
     <div className="app">
       <AppHeader
         connected={connected}
-        activeList={lists.find(l => l.id === activeList)?.name || activeList}
-        currentListLength={activeCards.length}
-        onOpenShare={() => setShareOpen(true)}
         nickname={nickname}
         profilePicture={profilePicture}
       />
@@ -576,6 +684,8 @@ function App() {
         tab={tab}
         setTab={setTab}
         listCount={lists.length}
+        friendRequestCount={friendRequestCount}
+        socialBadge={friendRequestCount + newPostsCount}
       />
 
       {tab === 'search' && (
@@ -620,7 +730,7 @@ function App() {
           resetSearchViewForSourceChange={resetSearchViewForSourceChange}
           getOwnedCountForSet={getOwnedCountForSet}
           isInList={isInList}
-          addCardToList={addCardToList}
+          addCardToList={openAddCardConfirm}
           removeCardFromList={removeCardFromList}
           onBackToSets={backToSetsFromCards}
           onPreviewCard={setPreviewCard}
@@ -629,13 +739,23 @@ function App() {
       )}
 
       {tab === 'scanner' && (
+        <div className="empty scanner-wip">
+          <div className="empty-icon">🚧</div>
+          <h3>Scanner is under construction</h3>
+          <p style={{ marginTop: 8, maxWidth: 420, marginLeft: 'auto', marginRight: 'auto' }}>
+            We're still fine-tuning the card scanner. It isn't ready for use yet — please check back soon.
+          </p>
+        </div>
+      )}
+
+      {false && tab === 'scanner' && (
         <ScannerTab
           targetList={targetList}
           setTargetList={setTargetList}
           lists={lists}
           setManualLists={setManualLists}
           isInList={isInList}
-          addCardToList={addCardToList}
+          addCardToList={openAddCardConfirm}
           removeCardFromList={removeCardFromList}
           onPreviewCard={setPreviewCard}
         />
@@ -670,6 +790,25 @@ function App() {
           removeCardFromList={removeCardFromList}
           onPreviewCard={setPreviewCard}
           onOpenCreateList={() => setCreateListOpen(true)}
+          onEditListLogo={(list) => setLogoModalList(list)}
+          onOpenShare={() => setShareOpen(true)}
+        />
+      )}
+
+      {tab === 'socials' && (
+        <SocialsTab
+          nickname={nickname}
+          showToast={showToast}
+          onPreviewCard={setPreviewCard}
+          newPostsCount={newPostsCount}
+          onFeedViewed={() => {
+            localStorage.setItem('tcgvault.lastSeenPosts', new Date().toISOString());
+            sessionStorage.setItem('tcgvault.lastNewPosts', '0');
+            setNewPostsCount(0);
+          }}
+          onFriendsViewed={() => {
+            localStorage.setItem('tcgvault.lastSeenFriends', new Date().toISOString());
+          }}
         />
       )}
 
@@ -722,6 +861,27 @@ function App() {
             </div>
           </div>
         </div>
+      )}
+      {pendingAddCard && (
+        <AddCardConfirmModal
+          card={pendingAddCard.card}
+          lists={lists}
+          defaultListId={pendingAddCard.defaultListId}
+          onConfirm={handleConfirmAddCard}
+          onClose={() => setPendingAddCard(null)}
+          saving={saving}
+        />
+      )}
+      {logoModalList && (
+        <ListLogoModal
+          list={logoModalList}
+          cards={cards}
+          onSave={(url) => {
+            updateListLogo(logoModalList.id, url);
+            setLogoModalList(null);
+          }}
+          onClose={() => setLogoModalList(null)}
+        />
       )}
       {toast.msg && <div className={`toast${toast.err?' err':''}`}>{toast.msg}</div>}
     </div>

@@ -1,7 +1,7 @@
 function CardModal({ mode, lists = [], initial, onSave, onClose, saving }) {
   const defaultListId = initial?.listId || mode || lists[0]?.id || '';
   const defaultListName = initial?.list || lists.find(l => l.id === defaultListId)?.name || '';
-  const blank = { name:'', set:'', setCode:'', game:'MTG', quantity:1, condition:'NM', language:'EN', foil:false, notes:'', priority:'medium', maxPrice:'', imageUrl:'', apiId:'', typeLine:'', rarity:'', description:'', list: defaultListName, listId: defaultListId };
+  const blank = { name:'', set:'', setCode:'', game:'MTG', quantity:1, condition:'NM', language:'EN', foil:false, notes:'', priority:'medium', maxPrice:'', imageUrl:'', apiId:'', typeLine:'', rarity:'', description:'', list: defaultListName, listId: defaultListId, graded:false, grade:'', gradingCompany:'' };
   const [form, setForm]           = useState(initial ? { ...blank, ...initial } : blank);
   const [manualMode, setManualMode] = useState(!!initial);
   const [selectedList, setSelectedList] = useState(defaultListId);
@@ -185,6 +185,28 @@ function CardModal({ mode, lists = [], initial, onSave, onClose, saving }) {
               <div className="toggle-track"><div className="toggle-thumb" /></div>
             </label>
           </div>
+          {!isWL && <div className="toggle-row">
+            <span style={{ fontSize:13, color:'var(--text2)' }}>Graded</span>
+            <label className="toggle">
+              <input type="checkbox" checked={!!form.graded} onChange={e => f('graded', e.target.checked)} />
+              <div className="toggle-track"><div className="toggle-thumb" /></div>
+            </label>
+          </div>}
+          {!isWL && form.graded && (
+            <div className="field-row">
+              <div className="field">
+                <label>Grading company</label>
+                <select value={form.gradingCompany || ''} onChange={e => f('gradingCompany', e.target.value)}>
+                  <option value="">— Select —</option>
+                  {GRADING_COMPANIES.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+              <div className="field">
+                <label>Grade</label>
+                <input value={form.grade || ''} onChange={e => f('grade', e.target.value)} placeholder="e.g. 10, 9.5, Pristine" />
+              </div>
+            </div>
+          )}
           <div className="field" style={{marginTop:6}}>
             <label>Notes</label>
             <textarea value={form.notes} onChange={e => f('notes', e.target.value)} placeholder="Any extra info…" />

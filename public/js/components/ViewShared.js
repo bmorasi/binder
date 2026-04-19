@@ -15,6 +15,9 @@ function ViewShared() {
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileErr, setProfileErr]       = useState(() => persistentState?.profileErr || '');
   const [profileActiveList, setProfileActiveList] = useState(() => persistentState?.profileActiveList || '');
+  const [profileListMeta, setProfileListMeta] = useState(() => persistentState?.profileListMeta || []);
+  const [profileSearch, setProfileSearch] = useState('');
+  const [profileFilterGame, setProfileFilterGame] = useState('');
   const previousProfileCodeRef = useRef(
     persistentState?.result?.type === 'profile' ? String(persistentState.result.code || '') : ''
   );
@@ -28,6 +31,9 @@ function ViewShared() {
       setProfileCards([]);
       setProfileActiveList('');
       setProfileErr('');
+      setProfileListMeta([]);
+      setProfileSearch('');
+      setProfileFilterGame('');
     }
     previousProfileCodeRef.current = currentCode;
   }, [result]);
@@ -48,9 +54,10 @@ function ViewShared() {
       profileCards,
       profileErr,
       profileActiveList,
+      profileListMeta,
     };
     saveViewSharedPersistentState(stateToSave);
-  }, [input, result, err, liveCards, liveErr, profileCards, profileErr, profileActiveList]);
+  }, [input, result, err, liveCards, liveErr, profileCards, profileErr, profileActiveList, profileListMeta]);
 
   async function load() {
     if (input.trim().length < 4) return;
@@ -59,6 +66,7 @@ function ViewShared() {
     setResult(null);
     setLiveCards([]);
     setProfileCards([]);
+    setProfileListMeta([]);
     setAddOpen(false);
     try {
       const data = await API.getShare(input.trim());
@@ -95,8 +103,12 @@ function ViewShared() {
     setProfileLoading(true);
     setProfileErr('');
     try {
-      const cards = await API.getShareCards(code);
+      const [cards, listMeta] = await Promise.all([
+        API.getShareCards(code),
+        API.getShareLists(code).catch(() => []),
+      ]);
       setProfileCards(Array.isArray(cards) ? cards : []);
+      setProfileListMeta(Array.isArray(listMeta) ? listMeta : []);
     } catch (e) {
       setProfileErr(e.message || 'Could not load profile cards.');
     }
@@ -192,10 +204,29 @@ function ViewShared() {
     const cards  = isLive ? liveCards : isProfile ? profileCards : (result.cards || []);
     const date   = new Date(result.createdAt).toLocaleDateString('en-GB', { day:'numeric', month:'short', year:'numeric' });
     
-    const profileLists = isProfile ? buildProfileLists(cards, result.privateLists) : [];
+    const profileLists = isProfile ? buildProfileLists(cards, result.privateLists, profileListMeta) : [];
 
     const currentProfileList = profileLists.find((l) => l.key === profileActiveList) || null;
-    const currentProfileCards = currentProfileList ? currentProfileList.cards : [];
+    const rawProfileCards = currentProfileList ? currentProfileList.cards : [];
+    const profileGames = isProfile
+      ? Array.from(new Set(cards.map((c) => c.game).filter(Boolean))).sort()
+      : [];
+    const searchLower = profileSearch.trim().toLowerCase();
+    const currentProfileCards = rawProfileCards.filter((c) => {
+      if (profileFilterGame && String(c.game || '') !== profileFilterGame) return false;
+      if (!searchLower) return true;
+      const hay = `${c.name || ''} ${c.set || ''} ${c.setCode || ''}`.toLowerCase();
+      return hay.includes(searchLower);
+    });
+    const profileTotalCards = isProfile
+      ? profileLists.reduce((s, l) => s + l.cardCount, 0)
+      : 0;
+    const profileTotalCopies = isProfile
+      ? profileLists.reduce((s, l) => s + (l.totalCopies || 0), 0)
+      : 0;
+    const profileWishlistCount = isProfile
+      ? profileLists.filter((l) => l.isWishlist).reduce((s, l) => s + l.cardCount, 0)
+      : 0;
     
     return (
       <div>
@@ -258,7 +289,12 @@ function ViewShared() {
 
         {isProfile && !profileActiveList ? (
           <>
-            <div style={{ marginTop: 16 }}>
+            <div className="stats-bar" style={{ marginTop: 12 }}>
+              <div className="stat-card"><div className="stat-num">{profileTotalCards}</div><div className="stat-label">Total cards</div></div>
+              <div className="stat-card"><div className="stat-num">{profileTotalCopies}</div><div className="stat-label">Total copies</div></div>
+              <div className="stat-card"><div className="stat-num">{profileWishlistCount}</div><div className="stat-label">Wishlist items</div></div>
+            </div>
+            <div style={{ marginTop: 12 }}>
               {profileLoading ? <div className="loading-ring" /> : profileLists.length === 0 ? (
                 <div className="empty">
                   <div className="empty-icon">♦</div>
@@ -266,20 +302,28 @@ function ViewShared() {
                   <p style={{ marginTop: 8 }}>This profile does not have any shared lists yet.</p>
                 </div>
               ) : (
-                <div className="set-picker-grid">
-                  {profileLists.map(list => {
+                <div className="list-pill-grid">
+                  {profileLists.map((list) => {
                     const cardsInList = list.cardCount || 0;
+                    const hasLogo = !!list.logoUrl;
                     return (
-                      <button
-                        key={list.key}
-                        type="button"
-                        className="set-picker-card"
-                        onClick={() => setProfileActiveList(list.key)}
-                      >
-                        <div className="set-picker-title">{list.name}</div>
-                        <div className="set-picker-meta">{cardsInList} card{cardsInList !== 1 ? 's' : ''}</div>
-                        <div className="set-picker-meta" style={{ fontSize: 11, color: 'var(--text3)' }}>{list.name}</div>
-                      </button>
+                      <div key={list.key} className="list-pill-wrap">
+                        <button
+                          type="button"
+                          className={`list-pill-card${hasLogo ? ' has-logo' : ''}`}
+                          style={hasLogo ? { '--list-bg': `url(${list.logoUrl})` } : undefined}
+                          onClick={() => setProfileActiveList(list.key)}
+                        >
+                          <div className="list-pill-logo">
+                            {hasLogo
+                              ? <img src={list.logoUrl} alt="" />
+                              : <span className="list-pill-logo-placeholder">♦</span>}
+                          </div>
+                          <div className="list-pill-title">{list.name}</div>
+                          <div className="list-pill-meta">{cardsInList} card{cardsInList !== 1 ? 's' : ''}</div>
+                          <div className="list-pill-meta">{list.isWishlist ? 'Wishlist' : 'Collection'}</div>
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -289,18 +333,41 @@ function ViewShared() {
         ) : isProfile && profileActiveList ? (
           <>
             <div className="toolbar" style={{ alignItems: 'center', marginTop: 16 }}>
-              <button className="add-btn" type="button" onClick={() => setProfileActiveList('')}>← Back to lists</button>
-              <div className="search-view-title">{currentProfileList?.name || 'List'}</div>
+              <button className="add-btn" type="button" onClick={() => { setProfileActiveList(''); setProfileSearch(''); setProfileFilterGame(''); }}>← Back to lists</button>
+              <div className="search-view-title">
+                {currentProfileList?.name || 'List'} {currentProfileList?.isWishlist ? '(Wishlist)' : '(Collection)'}
+              </div>
             </div>
-            <div style={{ fontWeight: 600, fontSize: 18, margin: '12px 0 8px 0', color: 'var(--text2)' }}>
-              {currentProfileList?.name || 'List'}
+
+            <div className="toolbar" style={{ marginTop: 10 }}>
+              <input
+                className="search-input"
+                value={profileSearch}
+                onChange={(e) => setProfileSearch(e.target.value)}
+                placeholder="Search by name or set…"
+              />
+              {profileGames.length > 0 && (
+                <select
+                  className="filter-select"
+                  value={profileFilterGame}
+                  onChange={(e) => setProfileFilterGame(e.target.value)}
+                >
+                  <option value="">All games</option>
+                  {profileGames.map((g) => <option key={g}>{g}</option>)}
+                </select>
+              )}
             </div>
+
             {profileLoading && <div className="loading-ring" />}
             {currentProfileCards.length === 0 && !profileLoading ? (
               <div className="empty">
                 <div className="empty-icon">♦</div>
-                <h3>No cards in this list</h3>
-                <p style={{ marginTop: 8 }}>This list doesn't have any shared cards.</p>
+                <h3>{(profileSearch || profileFilterGame) ? 'No cards match' : 'No cards in this list'}</h3>
+                <p style={{ marginTop: 8 }}>
+                  {(profileSearch || profileFilterGame)
+                    ? 'Try a different search term or filter.'
+                    : "This list doesn't have any shared cards."}
+                </p>
               </div>
             ) : (
               <SharedCardGrid
