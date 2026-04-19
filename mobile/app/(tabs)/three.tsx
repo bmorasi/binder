@@ -2,12 +2,41 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { BinderApi, BinderCard, SharedWishlist } from '@/lib/api';
+import { getAllLists, MobileList } from '@/lib/lists';
+import { getSessionState } from '@/lib/session';
+
+type Mode = 'view' | 'generate';
 
 export default function SharedScreen() {
+  const [mode, setMode] = useState<Mode>('view');
   const [code, setCode] = useState('');
   const [shared, setShared] = useState<(SharedWishlist & { cards: BinderCard[] }) | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  // Generate mode state
+  const [lists, setLists] = useState<MobileList[]>([]);
+  const [selectedList, setSelectedList] = useState('');
+  const [shareType, setShareType] = useState<'snapshot' | 'live'>('snapshot');
+  const [generatedCode, setGeneratedCode] = useState('');
+  const [generateLoading, setGenerateLoading] = useState(false);
+  const [generateError, setGenerateError] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const loadLists = async () => {
+      try {
+        const allLists = await getAllLists();
+        setLists(allLists);
+        if (allLists.length > 0) {
+          setSelectedList(allLists[0].id);
+        }
+      } catch (err) {
+        console.error('Failed to load lists:', err);
+      }
+    };
+    loadLists();
+  }, []);
 
   async function loadShared() {
     const trimmedCode = code.trim().toUpperCase();
@@ -30,6 +59,44 @@ export default function SharedScreen() {
     } finally {
       setLoading(false);
     }
+  }
+
+  async function generateCode() {
+    if (!selectedList) {
+      setGenerateError('Please select a list');
+      return;
+    }
+
+    try {
+      setGenerateLoading(true);
+      setGenerateError('');
+      const session = await getSessionState();
+      const list = lists.find((l) => l.id === selectedList);
+      const data = await BinderApi.createShareWithProfile(
+        session.userId,
+        shareType,
+        list?.name || '',
+        selectedList,
+        [],
+        ''
+      );
+      if (data.error) {
+        setGenerateError(data.error);
+      } else {
+        setGeneratedCode(data.code);
+      }
+    } catch (err) {
+      setGenerateError(err instanceof Error ? err.message : 'Could not generate share code');
+    } finally {
+      setGenerateLoading(false);
+    }
+  }
+
+  function copyCode() {
+    // In React Native, you'd use react-native-clipboard or similar
+    // For now, we'll just show a copied indicator
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   }
 
   if (shared) {
@@ -109,29 +176,158 @@ export default function SharedScreen() {
     );
   }
 
+  if (generatedCode) {
+    return (
+      <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+        <View style={styles.centerContent}>
+          <Text style={styles.icon}>✓</Text>
+          <Text style={styles.title}>Share Code Generated</Text>
+          <View style={styles.codeBox}>
+            <Text style={styles.code}>{generatedCode}</Text>
+          </View>
+          <Pressable style={styles.loadBtn} onPress={copyCode}>
+            <Text style={styles.loadBtnText}>{copied ? '✓ Copied!' : 'Copy Code'}</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.loadBtn, { backgroundColor: '#666' }]}
+            onPress={() => {
+              setGeneratedCode('');
+              setMode('view');
+            }}
+          >
+            <Text style={styles.loadBtnText}>Back</Text>
+          </Pressable>
+        </View>
+      </ScrollView>
+    );
+  }
+
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <View style={styles.centerContent}>
-        <Text style={styles.icon}>♦</Text>
-        <Text style={styles.title}>View a Shared Wishlist</Text>
-        <Text style={styles.subtitle}>Enter the code someone shared with you</Text>
-
-        <TextInput
-          style={styles.input}
-          value={code}
-          onChangeText={(v) => setCode(v.toUpperCase())}
-          placeholder="ABC123"
-          maxLength={8}
-          placeholderTextColor="#7f8797"
-          onSubmitEditing={loadShared}
-        />
-
-        {error ? <Text style={styles.errorText}>{error}</Text> : null}
-
-        <Pressable style={[styles.loadBtn, (loading || code.trim().length < 4) && styles.disabledBtn]} onPress={loadShared} disabled={loading || code.trim().length < 4}>
-          <Text style={styles.loadBtnText}>{loading ? 'Loading...' : 'View Wishlist'}</Text>
+      <View style={styles.tabButtons}>
+        <Pressable
+          style={[styles.tabButton, mode === 'view' && styles.tabButtonActive]}
+          onPress={() => setMode('view')}
+        >
+          <Text style={[styles.tabButtonText, mode === 'view' && styles.tabButtonTextActive]}>
+            View Shared
+          </Text>
+        </Pressable>
+        <Pressable
+          style={[styles.tabButton, mode === 'generate' && styles.tabButtonActive]}
+          onPress={() => setMode('generate')}
+        >
+          <Text style={[styles.tabButtonText, mode === 'generate' && styles.tabButtonTextActive]}>
+            Create Share
+          </Text>
         </Pressable>
       </View>
+
+      {mode === 'view' ? (
+        <View style={styles.centerContent}>
+          <Text style={styles.icon}>♦</Text>
+          <Text style={styles.title}>View a Shared Wishlist</Text>
+          <Text style={styles.subtitle}>Enter the code someone shared with you</Text>
+
+          <TextInput
+            style={styles.input}
+            value={code}
+            onChangeText={(v) => setCode(v.toUpperCase())}
+            placeholder="ABC123"
+            maxLength={8}
+            placeholderTextColor="#7f8797"
+            onSubmitEditing={loadShared}
+          />
+
+          {error ? <Text style={styles.errorText}>{error}</Text> : null}
+
+          <Pressable
+            style={[styles.loadBtn, (loading || code.trim().length < 4) && styles.disabledBtn]}
+            onPress={loadShared}
+            disabled={loading || code.trim().length < 4}
+          >
+            <Text style={styles.loadBtnText}>{loading ? 'Loading...' : 'View Wishlist'}</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <View style={styles.centerContent}>
+          <Text style={styles.icon}>✎</Text>
+          <Text style={styles.title}>Create a Share Code</Text>
+          <Text style={styles.subtitle}>Share your wishlist with others</Text>
+
+          <View style={styles.field}>
+            <Text style={styles.fieldLabel}>Select List</Text>
+            <ScrollView horizontal style={styles.listChips} showsHorizontalScrollIndicator={false}>
+              {lists.map((list) => (
+                <Pressable
+                  key={list.id}
+                  style={[styles.chip, selectedList === list.id && styles.chipActive]}
+                  onPress={() => setSelectedList(list.id)}
+                >
+                  <Text
+                    style={[
+                      styles.chipText,
+                      selectedList === list.id && styles.chipTextActive,
+                    ]}
+                  >
+                    {list.name}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+
+          <View style={styles.field}>
+            <Text style={styles.fieldLabel}>Share Type</Text>
+            <View style={styles.typeButtons}>
+              <Pressable
+                style={[
+                  styles.typeButton,
+                  shareType === 'snapshot' && styles.typeButtonActive,
+                ]}
+                onPress={() => setShareType('snapshot')}
+              >
+                <Text
+                  style={[
+                    styles.typeButtonText,
+                    shareType === 'snapshot' && styles.typeButtonTextActive,
+                  ]}
+                >
+                  📷 Read-only
+                </Text>
+              </Pressable>
+              <Pressable
+                style={[
+                  styles.typeButton,
+                  shareType === 'live' && styles.typeButtonActive,
+                ]}
+                onPress={() => setShareType('live')}
+              >
+                <Text
+                  style={[
+                    styles.typeButtonText,
+                    shareType === 'live' && styles.typeButtonTextActive,
+                  ]}
+                >
+                  ✏️ Live
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+
+          {generateError ? <Text style={styles.errorText}>{generateError}</Text> : null}
+
+          <Pressable
+            style={[styles.loadBtn, generateLoading && styles.disabledBtn]}
+            onPress={generateCode}
+            disabled={generateLoading || !selectedList}
+          >
+            <Text style={styles.loadBtnText}>
+              {generateLoading ? 'Generating...' : 'Generate Code'}
+            </Text>
+          </Pressable>
+        </View>
+      )}
     </ScrollView>
   );
 }
@@ -145,7 +341,7 @@ const styles = StyleSheet.create({
   subtitle: { color: '#9ca3b4', fontSize: 14, marginBottom: 24, textAlign: 'center' },
   input: { width: '100%', borderWidth: 1, borderColor: '#2a3146', borderRadius: 10, backgroundColor: '#1b2030', color: '#efe6d1', paddingHorizontal: 12, paddingVertical: 10, marginBottom: 12, fontSize: 16, textAlign: 'center', textTransform: 'uppercase', letterSpacing: 1 },
   errorText: { color: '#ff8f8f', fontSize: 13, marginBottom: 12, textAlign: 'center' },
-  loadBtn: { borderRadius: 8, backgroundColor: '#3f8e64', paddingHorizontal: 24, paddingVertical: 12, width: '100%', alignItems: 'center' },
+  loadBtn: { borderRadius: 8, backgroundColor: '#3f8e64', paddingHorizontal: 24, paddingVertical: 12, width: '100%', alignItems: 'center', marginBottom: 12 },
   loadBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
   disabledBtn: { opacity: 0.5 },
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: '#2a3146' },
@@ -171,4 +367,23 @@ const styles = StyleSheet.create({
   tagLow: { backgroundColor: '#2a2a3d' },
   tagLowText: { color: '#9999ff' },
   cardNotes: { color: '#9ca3b4', fontSize: 11, marginTop: 6, fontStyle: 'italic' },
+  tabButtons: { flexDirection: 'row', gap: 8, marginBottom: 24, width: '100%' },
+  tabButton: { flex: 1, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 8, backgroundColor: '#1b2030', borderWidth: 1, borderColor: '#2a3146' },
+  tabButtonActive: { backgroundColor: '#3f8e64', borderColor: '#3f8e64' },
+  tabButtonText: { color: '#9ca3b4', fontSize: 13, fontWeight: '600', textAlign: 'center' },
+  tabButtonTextActive: { color: '#fff' },
+  field: { width: '100%', marginBottom: 20 },
+  fieldLabel: { color: '#d8dfec', fontSize: 13, fontWeight: '600', marginBottom: 10 },
+  listChips: { marginBottom: 0 },
+  chip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 6, backgroundColor: '#1b2030', borderWidth: 1, borderColor: '#2a3146', marginRight: 8 },
+  chipActive: { backgroundColor: '#3f8e64', borderColor: '#3f8e64' },
+  chipText: { color: '#9ca3b4', fontSize: 12, fontWeight: '600' },
+  chipTextActive: { color: '#fff' },
+  typeButtons: { flexDirection: 'row', gap: 10 },
+  typeButton: { flex: 1, paddingHorizontal: 12, paddingVertical: 12, borderRadius: 8, backgroundColor: '#1b2030', borderWidth: 1, borderColor: '#2a3146' },
+  typeButtonActive: { backgroundColor: '#3f8e64', borderColor: '#3f8e64' },
+  typeButtonText: { color: '#9ca3b4', fontSize: 12, fontWeight: '600', textAlign: 'center' },
+  typeButtonTextActive: { color: '#fff' },
+  codeBox: { backgroundColor: '#1b2030', borderWidth: 1, borderColor: '#2a3146', borderRadius: 8, padding: 16, marginBottom: 20, width: '100%' },
+  code: { color: '#fff2d9', fontSize: 18, fontWeight: '700', letterSpacing: 2, textAlign: 'center', fontFamily: 'monospace' },
 });

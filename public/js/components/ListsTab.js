@@ -26,6 +26,8 @@ function ListsTab({
   removeCardFromList,
   onPreviewCard,
   onOpenCreateList,
+  onEditListLogo,
+  onOpenShare,
 }) {
   const selectedListObj = lists.find(l => l.id === activeList);
   const selectedListName = selectedListObj?.name || activeList;
@@ -56,22 +58,38 @@ function ListsTab({
                 <p style={{ marginTop: 8 }}>Create a list to get started.</p>
               </div>
             ) : (
-              <div className="set-picker-grid">
+              <div className="list-pill-grid">
                 {lists
                   .filter(list => !search || list.name.toLowerCase().includes(search.toLowerCase()))
                   .map(list => {
                     const cardsInList = list.cardCount || 0;
+                    const hasLogo = !!list.logoUrl;
                     return (
-                      <button
-                        key={list.id}
-                        type="button"
-                        className="set-picker-card"
-                        onClick={() => setActiveList(list.id)}
-                      >
-                        <div className="set-picker-title">{list.name}</div>
-                        <div className="set-picker-meta">{cardsInList} card{cardsInList !== 1 ? 's' : ''}</div>
-                        <div className="set-picker-meta">{list.isWishlist ? 'Wishlist' : 'Collection'}{list.isPrivate ? ' • Private' : ''}</div>
-                      </button>
+                      <div key={list.id} className="list-pill-wrap">
+                        <button
+                          type="button"
+                          className={`list-pill-card${hasLogo ? ' has-logo' : ''}`}
+                          style={hasLogo ? { '--list-bg': `url(${list.logoUrl})` } : undefined}
+                          onClick={() => setActiveList(list.id)}
+                        >
+                          <div className="list-pill-logo">
+                            {hasLogo
+                              ? <img src={list.logoUrl} alt="" />
+                              : <span className="list-pill-logo-placeholder">♦</span>}
+                          </div>
+                          <div className="list-pill-title">{list.name}</div>
+                          <div className="list-pill-meta">{cardsInList} card{cardsInList !== 1 ? 's' : ''}</div>
+                          <div className="list-pill-meta">{list.isWishlist ? 'Wishlist' : 'Collection'}{list.isPrivate ? ' • Private' : ''}</div>
+                        </button>
+                        <button
+                          type="button"
+                          className="list-pill-edit"
+                          onClick={e => { e.stopPropagation(); onEditListLogo && onEditListLogo(list); }}
+                          title="Edit logo"
+                        >
+                          ✎ Logo
+                        </button>
+                      </div>
                     );
                   })}
               </div>
@@ -84,6 +102,18 @@ function ListsTab({
             <button className="add-btn" type="button" onClick={() => setActiveList('')}>← Back to lists</button>
             <div className="search-view-title">{selectedListName} {activeListIsWishlist ? '(Wishlist)' : '(Collection)'}</div>
             <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+              <button
+                className="share-btn"
+                type="button"
+                onClick={() => onOpenShare && onOpenShare()}
+                disabled={!onOpenShare || listCardCount === 0}
+                title={listCardCount === 0 ? 'Add a card before sharing' : `Share ${selectedListName}`}
+              >
+                Share {selectedListName} ↗
+              </button>
+              <button className="add-btn" type="button" onClick={() => onEditListLogo && onEditListLogo(selectedListObj)}>
+                ✎ Logo
+              </button>
               <label className="list-wishlist-toggle">
                 <span>Private list</span>
                 <input type="checkbox" checked={activeListIsPrivate} onChange={e => setListPrivate(activeList, e.target.checked)} />

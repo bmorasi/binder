@@ -55,6 +55,9 @@ export default function SettingsScreen() {
   const [nickname, setNickname] = useState('');
   const [draft, setDraft] = useState('');
   const [nicknameSaved, setNicknameSaved] = useState(false);
+  const [profilePicture, setProfilePicture] = useState('');
+  const [profilePictureDraft, setProfilePictureDraft] = useState('');
+  const [profilePictureSaved, setProfilePictureSaved] = useState(false);
   const [customDraft, setCustomDraft] = useState<Theme>(customTheme);
 
   useEffect(() => {
@@ -62,6 +65,13 @@ export default function SettingsScreen() {
       setNickname(v);
       setDraft(v);
     });
+  }, []);
+
+  useEffect(() => {
+    // Load profile picture from storage
+    const stored = localStorage?.getItem?.('profile-picture') || '';
+    setProfilePicture(stored);
+    setProfilePictureDraft(stored);
   }, []);
 
   useEffect(() => {
@@ -74,6 +84,14 @@ export default function SettingsScreen() {
     setNickname(trimmed);
     setNicknameSaved(true);
     setTimeout(() => setNicknameSaved(false), 1800);
+  }
+
+  async function commitProfilePicture() {
+    const trimmed = profilePictureDraft.trim();
+    localStorage?.setItem?.('profile-picture', trimmed);
+    setProfilePicture(trimmed);
+    setProfilePictureSaved(true);
+    setTimeout(() => setProfilePictureSaved(false), 1800);
   }
 
   function updateCustomDraft(key: keyof Theme, value: string) {
@@ -116,6 +134,30 @@ export default function SettingsScreen() {
             onPress={commitNickname}
           >
             <Text style={styles.saveBtnText}>{nicknameSaved ? '✓ Saved' : 'Save'}</Text>
+          </Pressable>
+        </View>
+
+        <View style={{ marginTop: 16, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 12 }} />
+
+        <Text style={styles.label}>Profile Picture URL</Text>
+        <Text style={styles.hint}>Link to an image (PNG, JPG, etc.)</Text>
+        <View style={styles.row}>
+          <TextInput
+            style={styles.input}
+            value={profilePictureDraft}
+            onChangeText={setProfilePictureDraft}
+            placeholder="https://example.com/pic.jpg"
+            placeholderTextColor={theme.text3}
+            returnKeyType="done"
+            onSubmitEditing={commitProfilePicture}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          <Pressable
+            style={[styles.saveBtn, profilePictureSaved && styles.saveBtnDone]}
+            onPress={commitProfilePicture}
+          >
+            <Text style={styles.saveBtnText}>{profilePictureSaved ? '✓ Saved' : 'Save'}</Text>
           </Pressable>
         </View>
       </View>

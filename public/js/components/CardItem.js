@@ -15,6 +15,7 @@ function CardItem({ card, onEdit, onDelete, isNew, isWishlist = false, onPreview
         <div className="card-tags">
           {!isWL && <span className="tag tag-cond">{card.condition}</span>}
           {!isWL && card.quantity > 1 && <span className="tag tag-qty">×{card.quantity}</span>}
+          {card.graded && <span className="tag tag-graded">◆ {[card.gradingCompany, card.grade].filter(Boolean).join(' ') || 'Graded'}</span>}
           {card.rarity && <span className={`tag ${rarityClass(card.rarity, card.game)}`}>{card.rarity}</span>}
           {card.language && card.language !== 'EN' && <span className="tag tag-lang">{card.language}</span>}
           {card.foil && <span className="tag tag-foil">✦ Foil</span>}

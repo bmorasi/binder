@@ -1,8 +1,5 @@
 function AppHeader({
   connected,
-  activeList,
-  currentListLength,
-  onOpenShare,
   nickname,
   profilePicture,
 }) {
@@ -34,9 +31,6 @@ function AppHeader({
       <div className="header-right">
         <div className={`conn-dot${connected ? ' on' : ''}`} title={connected ? 'Live sync' : 'Connecting…'} />
         <span className="conn-label">{connected ? 'Live' : 'Connecting…'}</span>
-        {activeList && <button className="share-btn" onClick={onOpenShare} disabled={currentListLength === 0}>
-          Share {activeList} ↗
-        </button>}
       </div>
     </div>
   );
