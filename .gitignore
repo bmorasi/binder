@@ -5,3 +5,7 @@ scan-feedback.jsonl
 eng.traineddata
 data/scanner-dataset/
 data/public-tcg-dataset/
+
+# User-uploaded runtime artifacts
+/public/uploads/*
+!/public/uploads/.gitkeep
