@@ -1,0 +1,1098 @@
+﻿function SocialsTab({ nickname, showToast, onPreviewCard, newPostsCount = 0, onFeedViewed, onFriendsViewed }) {
+  const [subTab, setSubTab] = useState('feed');
+  const [query, setQuery] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [friends, setFriends] = useState([]);
+  const [incoming, setIncoming] = useState([]);
+  const [outgoing, setOutgoing] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [selectedFriend, setSelectedFriend] = useState(null);
+  const [friendData, setFriendData] = useState(null);
+  const [friendDataLoading, setFriendDataLoading] = useState(false);
+  const [friendActiveListId, setFriendActiveListId] = useState('');
+
+  const debouncedQuery = useDebounce(query, 300);
+
+  async function refresh() {
+    setLoading(true);
+    try {
+      const [fr, reqs] = await Promise.all([API.getFriends(), API.getFriendRequests()]);
+      setFriends(Array.isArray(fr) ? fr : []);
+      setIncoming(Array.isArray(reqs?.incoming) ? reqs.incoming : []);
+      setOutgoing(Array.isArray(reqs?.outgoing) ? reqs.outgoing : []);
+    } catch (err) {
+      showToast && showToast('Could not load socials.', true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { refresh(); }, []);
+
+  useEffect(() => {
+    const q = String(debouncedQuery || '').trim();
+    if (!q) { setSearchResults([]); return; }
+    let cancelled = false;
+    (async () => {
+      setSearching(true);
+      try {
+        const results = await API.searchUsers(q);
+        if (!cancelled) setSearchResults(Array.isArray(results) ? results : []);
+      } catch {
+        if (!cancelled) setSearchResults([]);
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [debouncedQuery]);
+
+  async function sendRequest(userId) {
+    try {
+      await API.sendFriendRequest(userId);
+      showToast && showToast('Friend request sent.');
+      refresh();
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not send request.', true);
+    }
+  }
+
+  async function respond(requestId, accept) {
+    try {
+      await API.respondFriendRequest(requestId, accept);
+      showToast && showToast(accept ? 'Friend added.' : 'Request declined.');
+      refresh();
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not respond to request.', true);
+    }
+  }
+
+  async function cancelRequest(requestId) {
+    try {
+      await API.cancelFriendRequest(requestId);
+      showToast && showToast('Request cancelled.');
+      refresh();
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not cancel request.', true);
+    }
+  }
+
+  async function removeFriend(friendId) {
+    if (!window.confirm('Remove this friend?')) return;
+    try {
+      await API.removeFriend(friendId);
+      showToast && showToast('Friend removed.');
+      if (selectedFriend?.userId === friendId) {
+        setSelectedFriend(null);
+        setFriendData(null);
+      }
+      refresh();
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not remove friend.', true);
+    }
+  }
+
+  async function openFriend(friend) {
+    setSelectedFriend(friend);
+    setFriendData(null);
+    setFriendActiveListId('');
+    setFriendDataLoading(true);
+    try {
+      const data = await API.getFriendLists(friend.userId);
+      setFriendData(data);
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not load friend lists.', true);
+      setFriendData({ user: friend, lists: [], cards: [] });
+    } finally {
+      setFriendDataLoading(false);
+    }
+  }
+
+  function closeFriend() {
+    setSelectedFriend(null);
+    setFriendData(null);
+    setFriendActiveListId('');
+  }
+
+  const outgoingIdSet = new Set(outgoing.map(r => r.peerId));
+  const incomingIdSet = new Set(incoming.map(r => r.peerId));
+  const friendIdSet = new Set(friends.map(f => f.userId));
+
+  function statusFor(userId) {
+    if (friendIdSet.has(userId)) return 'friend';
+    if (outgoingIdSet.has(userId)) return 'pending-out';
+    if (incomingIdSet.has(userId)) return 'pending-in';
+    return 'none';
+  }
+
+  if (selectedFriend) {
+    const visibleLists = friendData?.lists || [];
+    const activeListMeta = visibleLists.find(l => l.listId === friendActiveListId);
+    const friendCards = friendData?.cards || [];
+    const listCards = friendActiveListId
+      ? friendCards.filter(c => String(c.listId) === friendActiveListId)
+      : [];
+    return (
+      <>
+        <div className="toolbar" style={{ alignItems:'center' }}>
+          <button className="add-btn" type="button" onClick={closeFriend}>â† Back to socials</button>
+          <div className="search-view-title">
+            {selectedFriend.nickname || selectedFriend.userId.slice(0, 8)} â€” Public lists
+          </div>
+        </div>
+        {friendDataLoading ? <div className="loading-ring" /> : (
+          !friendActiveListId ? (
+            visibleLists.length === 0 ? (
+              <div className="empty">
+                <div className="empty-icon">â™¦</div>
+                <h3>No public lists</h3>
+                <p style={{ marginTop:8 }}>This friend has no public lists to share.</p>
+              </div>
+            ) : (
+              <div className="list-pill-grid" style={{ marginTop:16 }}>
+                {visibleLists.map(list => {
+                  const count = friendCards.filter(c => String(c.listId) === list.listId).length;
+                  const hasLogo = !!list.logoUrl;
+                  return (
+                    <button
+                      key={list.listId}
+                      type="button"
+                      className={`list-pill-card${hasLogo ? ' has-logo' : ''}`}
+                      style={hasLogo ? { '--list-bg': `url(${list.logoUrl})` } : undefined}
+                      onClick={() => setFriendActiveListId(list.listId)}
+                    >
+                      <div className="list-pill-logo">
+                        {hasLogo ? <img src={list.logoUrl} alt="" /> : <span className="list-pill-logo-placeholder">â™¦</span>}
+                      </div>
+                      <div className="list-pill-title">{list.name}</div>
+                      <div className="list-pill-meta">{count} card{count !== 1 ? 's' : ''}</div>
+                      <div className="list-pill-meta">{list.isWishlist ? 'Wishlist' : 'Collection'}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            )
+          ) : (
+            <>
+              <div className="toolbar" style={{ alignItems:'center', marginTop:10 }}>
+                <button className="add-btn" type="button" onClick={() => setFriendActiveListId('')}>â† Back to lists</button>
+                <div className="search-view-title">
+                  {activeListMeta?.name || 'List'} {activeListMeta?.isWishlist ? '(Wishlist)' : '(Collection)'}
+                </div>
+              </div>
+              {listCards.length === 0 ? (
+                <div className="empty">
+                  <div className="empty-icon">â™¦</div>
+                  <h3>List is empty</h3>
+                </div>
+              ) : (
+                <div className="card-grid">
+                  {listCards.map(card => (
+                    <div key={card._id} className="card-item card-clickable" onClick={() => onPreviewCard && onPreviewCard(card)}>
+                      <div className="card-img-wrap">
+                        <CardImage card={card} />
+                      </div>
+                      <div className="card-body">
+                        <div className="card-name">{card.name}</div>
+                        <div className="card-set">{formatCardSet(card)}</div>
+                        <div className="card-tags">
+                          {card.condition && !activeListMeta?.isWishlist && <span className="tag tag-cond">{card.condition}</span>}
+                          {!activeListMeta?.isWishlist && card.quantity > 1 && <span className="tag tag-qty">Ã—{card.quantity}</span>}
+                          {card.graded && <span className="tag tag-graded">â—† {[card.gradingCompany, card.grade].filter(Boolean).join(' ') || 'Graded'}</span>}
+                          {card.rarity && <span className={`tag ${rarityClass(card.rarity, card.game)}`}>{card.rarity}</span>}
+                          {card.language && card.language !== 'EN' && <span className="tag tag-lang">{card.language}</span>}
+                          {card.foil && <span className="tag tag-foil">âœ¦ Foil</span>}
+                        </div>
+                        {card.notes && <div className="card-notes">"{card.notes}"</div>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )
+        )}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="socials-subtabs">
+        <button
+          type="button"
+          className={`socials-subtab${subTab === 'feed' ? ' active' : ''}`}
+          onClick={() => { setSubTab('feed'); onFeedViewed && onFeedViewed(); }}
+        >
+          Feed {newPostsCount > 0 && <span className="tab-badge">{newPostsCount}</span>}
+        </button>
+        <button
+          type="button"
+          className={`socials-subtab${subTab === 'friends' ? ' active' : ''}`}
+          onClick={() => { setSubTab('friends'); onFriendsViewed && onFriendsViewed(); }}
+        >
+          Friends {incoming.length > 0 && <span className="tab-badge">{incoming.length}</span>}
+        </button>
+        <button
+          type="button"
+          className={`socials-subtab${subTab === 'conventions' ? ' active' : ''}`}
+          onClick={() => setSubTab('conventions')}
+        >
+          Conventions
+        </button>
+      </div>
+
+      {subTab === 'feed' && (
+        <BlogFeed showToast={showToast} onPreviewCard={onPreviewCard} onFeedViewed={onFeedViewed} />
+      )}
+
+      {subTab === 'conventions' && (
+        <ConventionsTab showToast={showToast} />
+      )}
+
+      {subTab === 'friends' && (
+        <>
+      <div className="socials-section">
+        <h3 className="socials-heading">Find people</h3>
+        <div className="toolbar">
+          <input
+            className="search-input"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="Search by nickname¦"
+          />
+        </div>
+        {searching && <div className="loading-ring" />}
+        {!searching && debouncedQuery && searchResults.length === 0 && (
+          <div className="empty">
+            <div className="empty-icon">â—Œ</div>
+            <h3>No users found</h3>
+            <p style={{ marginTop:8 }}>Try a different nickname.</p>
+          </div>
+        )}
+        {!searching && searchResults.length > 0 && (
+          <div className="socials-list">
+            {searchResults.map(user => {
+              const status = statusFor(user.userId);
+              return (
+                <div key={user.userId} className="socials-row">
+                  <div className="socials-user">
+                    {user.profilePicture
+                      ? <img className="socials-avatar" src={user.profilePicture} alt="" />
+                      : <div className="socials-avatar socials-avatar-ph">{(user.nickname || '?').slice(0,1).toUpperCase()}</div>}
+                    <div>
+                      <div className="socials-name">{user.nickname || '(no nickname)'}</div>
+                      <div className="socials-sub">{user.userId.slice(0, 12)}â€¦</div>
+                    </div>
+                  </div>
+                  <div className="socials-actions">
+                    {status === 'friend' && <span className="socials-tag">Friends</span>}
+                    {status === 'pending-out' && <span className="socials-tag socials-tag-pending">Request sent</span>}
+                    {status === 'pending-in' && <span className="socials-tag socials-tag-pending">Respond below</span>}
+                    {status === 'none' && (
+                      <button className="add-btn" onClick={() => sendRequest(user.userId)}>+ Add friend</button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <div className="socials-section">
+        <h3 className="socials-heading">Incoming requests ({incoming.length})</h3>
+        {loading && incoming.length === 0 ? <div className="loading-ring" /> : incoming.length === 0 ? (
+          <div style={{ color:'var(--text3)', fontSize:13 }}>No incoming friend requests.</div>
+        ) : (
+          <div className="socials-list">
+            {incoming.map(req => (
+              <div key={req._id} className="socials-row">
+                <div className="socials-user">
+                  {req.profilePicture
+                    ? <img className="socials-avatar" src={req.profilePicture} alt="" />
+                    : <div className="socials-avatar socials-avatar-ph">{(req.nickname || '?').slice(0,1).toUpperCase()}</div>}
+                  <div>
+                    <div className="socials-name">{req.nickname || '(no nickname)'}</div>
+                    <div className="socials-sub">wants to be friends</div>
+                  </div>
+                </div>
+                <div className="socials-actions">
+                  <button className="add-btn" onClick={() => respond(req._id, true)}>Accept</button>
+                  <button className="btn-cancel" onClick={() => respond(req._id, false)}>Decline</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="socials-section">
+        <h3 className="socials-heading">Outgoing requests ({outgoing.length})</h3>
+        {outgoing.length === 0 ? (
+          <div style={{ color:'var(--text3)', fontSize:13 }}>No outgoing requests.</div>
+        ) : (
+          <div className="socials-list">
+            {outgoing.map(req => (
+              <div key={req._id} className="socials-row">
+                <div className="socials-user">
+                  {req.profilePicture
+                    ? <img className="socials-avatar" src={req.profilePicture} alt="" />
+                    : <div className="socials-avatar socials-avatar-ph">{(req.nickname || '?').slice(0,1).toUpperCase()}</div>}
+                  <div>
+                    <div className="socials-name">{req.nickname || '(no nickname)'}</div>
+                    <div className="socials-sub">Request pending</div>
+                  </div>
+                </div>
+                <div className="socials-actions">
+                  <button className="btn-cancel" onClick={() => cancelRequest(req._id)}>Cancel</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="socials-section">
+        <h3 className="socials-heading">Friends ({friends.length})</h3>
+        {loading && friends.length === 0 ? <div className="loading-ring" /> : friends.length === 0 ? (
+          <div className="empty">
+            <div className="empty-icon">â™¢</div>
+            <h3>No friends yet</h3>
+            <p style={{ marginTop:8 }}>Search for people above to send a friend request.</p>
+          </div>
+        ) : (
+          <div className="socials-list">
+            {friends.map(friend => (
+              <div key={friend.userId} className="socials-row">
+                <div
+                  className="socials-user"
+                  style={{ cursor:'pointer' }}
+                  onClick={() => openFriend(friend)}
+                >
+                  {friend.profilePicture
+                    ? <img className="socials-avatar" src={friend.profilePicture} alt="" />
+                    : <div className="socials-avatar socials-avatar-ph">{(friend.nickname || '?').slice(0,1).toUpperCase()}</div>}
+                  <div>
+                    <div className="socials-name">{friend.nickname || '(no nickname)'}</div>
+                    <div className="socials-sub">Click to view public lists</div>
+                  </div>
+                </div>
+                <div className="socials-actions">
+                  <button className="add-btn" onClick={() => openFriend(friend)}>View lists</button>
+                  <button className="btn-cancel" onClick={() => removeFriend(friend.userId)}>Remove</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+        </>
+      )}
+    </>
+  );
+}
+
+
+function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
+  const [posts, setPosts] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [text, setText] = useState('');
+  const [posting, setPosting] = useState(false);
+  const [commentDrafts, setCommentDrafts] = useState({});
+  const [openComments, setOpenComments] = useState({});
+  const [pendingImageUrl, setPendingImageUrl] = useState('');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [unlockedPosts, setUnlockedPosts] = useState(() => {
+    try {
+      const raw = localStorage.getItem('tcgvault.unlockedPosts');
+      return raw ? new Set(JSON.parse(raw)) : new Set();
+    } catch { return new Set(); }
+  });
+  const fileInputRef = useRef(null);
+  const myId = (typeof CLIENT_ID !== 'undefined') ? CLIENT_ID : '';
+
+  function persistUnlocked(next) {
+    try { localStorage.setItem('tcgvault.unlockedPosts', JSON.stringify(Array.from(next))); } catch {}
+  }
+
+  async function loadFeed() {
+    setLoading(true);
+    try {
+      const rows = await API.getFeed();
+      setPosts(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not load feed.', true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { loadFeed(); onFeedViewed && onFeedViewed(); }, []);
+
+  async function submitPost() {
+    const trimmed = text.trim();
+    if (!trimmed && !pendingImageUrl) return;
+    setPosting(true);
+    try {
+      const saved = await API.createPost({ text: trimmed, imageUrl: pendingImageUrl });
+      if (saved && !saved.error) {
+        setPosts(p => [saved, ...p]);
+        setText('');
+        setPendingImageUrl('');
+      } else {
+        throw new Error(saved?.error || 'Could not post.');
+      }
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not post.', true);
+    } finally {
+      setPosting(false);
+    }
+  }
+
+  async function handleImageFile(file) {
+    if (!file) return;
+    if (!file.type?.startsWith('image/')) {
+      showToast && showToast('Please select an image file.', true);
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      showToast && showToast('Image must be under 8MB.', true);
+      return;
+    }
+    setUploadingImage(true);
+    try {
+      const res = await API.uploadPostImage(file);
+      if (res && res.imageUrl) setPendingImageUrl(res.imageUrl);
+      else throw new Error(res?.error || 'Upload failed.');
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not upload image.', true);
+    } finally {
+      setUploadingImage(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  }
+
+  async function toggleLike(post) {
+    try {
+      const res = await API.likePost(post._id);
+      if (res && !res.error) {
+        setPosts(list => list.map(p => {
+          if (p._id !== post._id) return p;
+          const liked = res.liked;
+          const likes = liked
+            ? Array.from(new Set([...(p.likes || []), myId]))
+            : (p.likes || []).filter(u => u !== myId);
+          return { ...p, likes };
+        }));
+      }
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not update like.', true);
+    }
+  }
+
+  async function submitComment(post) {
+    const draft = String(commentDrafts[post._id] || '').trim();
+    if (!draft) return;
+    try {
+      const saved = await API.addPostComment(post._id, draft);
+      if (saved && !saved.error) {
+        setPosts(list => list.map(p => (p._id === post._id ? saved : p)));
+        setCommentDrafts(d => ({ ...d, [post._id]: '' }));
+      } else {
+        throw new Error(saved?.error || 'Could not comment.');
+      }
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not comment.', true);
+    }
+  }
+
+  async function deletePost(post) {
+    if (!window.confirm('Delete this post?')) return;
+    try {
+      const res = await API.deletePost(post._id);
+      if (res && !res.error) setPosts(list => list.filter(p => p._id !== post._id));
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not delete.', true);
+    }
+  }
+
+  async function reportPost(post) {
+    if (!window.confirm('Report this post as inappropriate? It will be hidden from your feed.')) return;
+    try {
+      const res = await API.reportPost(post._id);
+      if (res && !res.error) {
+        setPosts(list => list.map(p => {
+          if (p._id !== post._id) return p;
+          const reports = Array.from(new Set([...(p.reports || []), myId]));
+          return { ...p, reports };
+        }));
+        showToast && showToast('Post reported and hidden.');
+      } else {
+        throw new Error(res?.error || 'Could not report.');
+      }
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not report.', true);
+    }
+  }
+
+  function toggleUnlock(postId) {
+    setUnlockedPosts(prev => {
+      const next = new Set(prev);
+      if (next.has(postId)) next.delete(postId);
+      else next.add(postId);
+      persistUnlocked(next);
+      return next;
+    });
+  }
+
+  function formatWhen(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    const diff = (Date.now() - d.getTime()) / 1000;
+    if (diff < 60) return 'just now';
+    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+    if (diff < 86400 * 7) return `${Math.floor(diff / 86400)}d ago`;
+    return d.toLocaleDateString();
+  }
+
+  return (
+    <>
+      <div className="socials-section">
+        <h3 className="socials-heading">New post</h3>
+        <div className="post-composer">
+          <textarea
+            className="post-composer-input"
+            value={text}
+            onChange={e => setText(e.target.value)}
+            placeholder="Share a pull, a deck update, or a hot take…"
+            rows={3}
+            maxLength={4000}
+          />
+          {pendingImageUrl && (
+            <div className="post-composer-preview">
+              <img src={pendingImageUrl} alt="" />
+              <button
+                type="button"
+                className="post-composer-preview-remove"
+                onClick={() => setPendingImageUrl('')}
+                aria-label="Remove image"
+              >×</button>
+            </div>
+          )}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            style={{ display:'none' }}
+            onChange={e => handleImageFile(e.target.files?.[0])}
+          />
+          <div className="post-composer-actions">
+            <div className="post-composer-count">{text.length}/4000</div>
+            <div style={{ display:'flex', gap:8 }}>
+              <button
+                type="button"
+                className="btn-cancel"
+                disabled={uploadingImage || posting}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {uploadingImage ? 'Uploading…' : (pendingImageUrl ? 'Replace image' : '📷 Add image')}
+              </button>
+              <button
+                type="button"
+                className="add-btn"
+                disabled={posting || (!text.trim() && !pendingImageUrl)}
+                onClick={submitPost}
+              >
+                {posting ? 'Posting…' : 'Post'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="socials-section">
+        <h3 className="socials-heading">Feed</h3>
+        {loading && posts.length === 0 ? <div className="loading-ring" /> : posts.length === 0 ? (
+          <div className="empty">
+            <div className="empty-icon">✦</div>
+            <h3>Nothing here yet</h3>
+            <p style={{ marginTop:8 }}>Add friends or post something to start your feed.</p>
+          </div>
+        ) : (
+          <div className="post-list">
+            {posts.map(post => {
+              const likedByMe = (post.likes || []).includes(myId);
+              const reportedByMe = (post.reports || []).includes(myId);
+              const commentsOpen = !!openComments[post._id];
+              const comments = post.comments || [];
+              const isMine = post.userId === myId;
+              const isCensored = reportedByMe && !unlockedPosts.has(post._id);
+              return (
+                <div key={post._id} className={`post-card${isCensored ? ' post-censored' : ''}`}>
+                  <div className="post-header">
+                    {post.author?.profilePicture
+                      ? <img className="socials-avatar" src={post.author.profilePicture} alt="" />
+                      : <div className="socials-avatar socials-avatar-ph">{(post.author?.nickname || '?').slice(0,1).toUpperCase()}</div>}
+                    <div style={{ flex:1, minWidth:0 }}>
+                      <div className="socials-name">{post.author?.nickname || '(no nickname)'}</div>
+                      <div className="socials-sub">{formatWhen(post.createdAt)}</div>
+                    </div>
+                    {isMine && (
+                      <button className="btn-cancel" style={{ padding:'4px 10px', fontSize:11 }} onClick={() => deletePost(post)}>Delete</button>
+                    )}
+                  </div>
+
+                  {isCensored ? (
+                    <div className="post-censor-notice">
+                      <div className="post-censor-icon">⚠</div>
+                      <div className="post-censor-text">
+                        <div className="post-censor-title">This post has been reported</div>
+                        <div className="post-censor-sub">You hid this content. You can unlock it to view it anyway.</div>
+                      </div>
+                      <button type="button" className="add-btn" onClick={() => toggleUnlock(post._id)}>Unlock</button>
+                    </div>
+                  ) : (
+                    <>
+                      {post.text && <div className="post-text">{post.text}</div>}
+                      {post.imageUrl && (
+                        <a href={post.imageUrl} target="_blank" rel="noopener noreferrer" className="post-image-wrap">
+                          <img src={post.imageUrl} alt="" className="post-image" loading="lazy" />
+                        </a>
+                      )}
+                      {post.cardRef?.name && (
+                        <div
+                          className="post-card-ref"
+                          onClick={() => onPreviewCard && onPreviewCard(post.cardRef)}
+                        >
+                          {post.cardRef.imageUrl && <img src={post.cardRef.imageUrl} alt="" />}
+                          <div>
+                            <div className="sri-name">{post.cardRef.name}</div>
+                            <div className="sri-sub">{[post.cardRef.game, post.cardRef.set].filter(Boolean).join(' · ')}</div>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  <div className="post-actions">
+                    <button
+                      type="button"
+                      className={`post-action${likedByMe ? ' active' : ''}`}
+                      onClick={() => toggleLike(post)}
+                    >
+                      {likedByMe ? '♥' : '♡'} {post.likes?.length || 0}
+                    </button>
+                    <button
+                      type="button"
+                      className="post-action"
+                      onClick={() => setOpenComments(o => ({ ...o, [post._id]: !o[post._id] }))}
+                    >
+                      💬 {comments.length}
+                    </button>
+                    {reportedByMe ? (
+                      <button
+                        type="button"
+                        className="post-action"
+                        onClick={() => toggleUnlock(post._id)}
+                      >
+                        {unlockedPosts.has(post._id) ? '🙈 Re-hide' : '👁 Unlock'}
+                      </button>
+                    ) : (
+                      !isMine && (
+                        <button
+                          type="button"
+                          className="post-action post-action-report"
+                          onClick={() => reportPost(post)}
+                        >
+                          ⚑ Report
+                        </button>
+                      )
+                    )}
+                  </div>
+
+                  {commentsOpen && (
+                    <div className="post-comments">
+                      {comments.map((c, idx) => (
+                        <div key={idx} className="post-comment">
+                          <div className="post-comment-meta">
+                            <span className="post-comment-author">{c.userId === myId ? 'You' : (c.userId.slice(0,8) + '…')}</span>
+                            <span className="post-comment-when">{formatWhen(c.createdAt)}</span>
+                          </div>
+                          <div>{c.text}</div>
+                        </div>
+                      ))}
+                      <div className="post-comment-composer">
+                        <input
+                          className="search-input"
+                          placeholder="Write a comment…"
+                          value={commentDrafts[post._id] || ''}
+                          onChange={e => setCommentDrafts(d => ({ ...d, [post._id]: e.target.value }))}
+                          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); submitComment(post); } }}
+                        />
+                        <button
+                          type="button"
+                          className="add-btn"
+                          disabled={!String(commentDrafts[post._id] || '').trim()}
+                          onClick={() => submitComment(post)}
+                        >
+                          Send
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function ConventionsTab({ showToast }) {
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [form, setForm] = useState({ title:'', location:'', region:'North America', startDate:'', endDate:'', url:'', notes:'' });
+  const [showPast, setShowPast] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [regionFilter, setRegionFilter] = useState([]); // empty = All
+  const [attendingOnly, setAttendingOnly] = useState(false);
+  const myId = (typeof CLIENT_ID !== 'undefined') ? CLIENT_ID : '';
+  const REGIONS = [
+    'North America','Europe','Asia','Oceania'
+  ];
+
+  function toggleRegion(r) {
+    setRegionFilter(list => list.includes(r) ? list.filter(x => x !== r) : [...list, r]);
+  }
+
+  async function load() {
+    setLoading(true);
+    try {
+      const rows = await API.listConventions({
+        region: regionFilter.length ? regionFilter : '',
+        attendingOnly,
+      });
+      setItems(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not load conventions.', true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { load(); }, [regionFilter.join('|'), attendingOnly]);
+
+  async function submit() {
+    if (!form.title.trim()) { showToast && showToast('Add a title.', true); return; }
+    if (!form.startDate) { showToast && showToast('Pick a start date.', true); return; }
+    setSaving(true);
+    try {
+      const saved = await API.createConvention({
+        title: form.title.trim(),
+        location: form.location.trim(),
+        region: form.region,
+        startDate: form.startDate,
+        endDate: form.endDate || null,
+        url: form.url.trim(),
+        notes: form.notes.trim(),
+      });
+      if (saved && !saved.error) {
+        setItems(list => [...list, saved].sort((a,b) => new Date(a.startDate) - new Date(b.startDate)));
+        setForm({ title:'', location:'', region:'North America', startDate:'', endDate:'', url:'', notes:'' });
+        setComposerOpen(false);
+        showToast && showToast('Convention added.');
+      } else {
+        throw new Error(saved?.error || 'Could not save.');
+      }
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not save.', true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function remove(id) {
+    if (!window.confirm('Remove this convention?')) return;
+    try {
+      const res = await API.deleteConvention(id);
+      if (res && !res.error) setItems(list => list.filter(c => c._id !== id));
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not delete.', true);
+    }
+  }
+
+  async function toggleAttend(conv) {
+    const wasAttending = Array.isArray(conv.attendees) && conv.attendees.includes(myId);
+    const want = !wasAttending;
+    // optimistic update
+    setItems(list => list.map(c => {
+      if (c._id !== conv._id) return c;
+      const attendees = Array.isArray(c.attendees) ? c.attendees.slice() : [];
+      const attendeesInfo = Array.isArray(c.attendeesInfo) ? c.attendeesInfo.slice() : [];
+      if (want) {
+        if (!attendees.includes(myId)) attendees.push(myId);
+        if (!attendeesInfo.find(a => a.userId === myId)) {
+          attendeesInfo.push({ userId: myId, nickname: '', profilePicture: '' });
+        }
+      } else {
+        const i = attendees.indexOf(myId);
+        if (i >= 0) attendees.splice(i, 1);
+        const j = attendeesInfo.findIndex(a => a.userId === myId);
+        if (j >= 0) attendeesInfo.splice(j, 1);
+      }
+      return { ...c, attendees, attendeesInfo, attendeeCount: attendees.length };
+    }));
+    try {
+      const res = await API.setConventionAttendance(conv._id, want);
+      if (!res || res.error) throw new Error(res?.error || 'Could not update attendance.');
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not update attendance.', true);
+      load();
+    }
+  }
+
+  function formatRange(conv) {
+    try {
+      const s = new Date(conv.startDate);
+      const opts = { month:'short', day:'numeric', year:'numeric' };
+      const start = s.toLocaleDateString(undefined, opts);
+      if (conv.endDate) {
+        const e = new Date(conv.endDate);
+        if (e.toDateString() === s.toDateString()) return start;
+        return `${start} – ${e.toLocaleDateString(undefined, opts)}`;
+      }
+      return start;
+    } catch { return ''; }
+  }
+
+  const now = Date.now();
+  const upcoming = items.filter(c => {
+    const end = c.endDate ? new Date(c.endDate) : new Date(c.startDate);
+    return end.getTime() >= now - 86400000;
+  });
+  const past = items.filter(c => {
+    const end = c.endDate ? new Date(c.endDate) : new Date(c.startDate);
+    return end.getTime() < now - 86400000;
+  }).reverse();
+  const visible = showPast ? past : upcoming;
+
+  return (
+    <>
+      <div className="socials-section">
+        <div className="conv-region-bar">
+          <div className="conv-region-label">Regions:</div>
+          <div className="conv-region-pills">
+            <button
+              type="button"
+              className={`conv-region-pill${regionFilter.length === 0 ? ' active' : ''}`}
+              onClick={() => setRegionFilter([])}
+            >All</button>
+            {REGIONS.map(r => (
+              <button
+                key={r}
+                type="button"
+                className={`conv-region-pill${regionFilter.includes(r) ? ' active' : ''}`}
+                onClick={() => toggleRegion(r)}
+              >{r}</button>
+            ))}
+          </div>
+          <label className="conv-attending-toggle">
+            <input
+              type="checkbox"
+              checked={attendingOnly}
+              onChange={e => setAttendingOnly(e.target.checked)}
+            />
+            <span>Only ones I'm attending</span>
+          </label>
+        </div>
+
+        <div className="toolbar" style={{ justifyContent:'space-between', alignItems:'center' }}>
+          <h3 className="socials-heading" style={{ margin:0 }}>
+            {showPast ? `Past (${past.length})` : `Upcoming (${upcoming.length})`}
+          </h3>
+          <div style={{ display:'flex', gap:6 }}>
+            <button
+              type="button"
+              className="btn-cancel"
+              onClick={() => setShowPast(p => !p)}
+            >
+              {showPast ? 'Show upcoming' : 'Show past'}
+            </button>
+            <button
+              type="button"
+              className="add-btn"
+              onClick={() => setComposerOpen(o => !o)}
+            >
+              {composerOpen ? 'Cancel' : '+ Add'}
+            </button>
+          </div>
+        </div>
+
+        {composerOpen && (
+          <div className="conv-composer">
+            <div className="field">
+              <label>Title</label>
+              <input
+                className="search-input"
+                value={form.title}
+                maxLength={200}
+                onChange={e => setForm(f => ({ ...f, title: e.target.value }))}
+                placeholder="e.g. MagicCon Las Vegas"
+              />
+            </div>
+            <div className="field-row">
+              <div className="field">
+                <label>Start date</label>
+                <input
+                  type="date"
+                  className="search-input"
+                  value={form.startDate}
+                  onChange={e => setForm(f => ({ ...f, startDate: e.target.value }))}
+                />
+              </div>
+              <div className="field">
+                <label>End date (optional)</label>
+                <input
+                  type="date"
+                  className="search-input"
+                  value={form.endDate}
+                  onChange={e => setForm(f => ({ ...f, endDate: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="field">
+              <label>Location</label>
+              <input
+                className="search-input"
+                value={form.location}
+                maxLength={300}
+                onChange={e => setForm(f => ({ ...f, location: e.target.value }))}
+                placeholder="City, venue, etc."
+              />
+            </div>
+            <div className="field">
+              <label>Region</label>
+              <select
+                className="search-input"
+                value={form.region}
+                onChange={e => setForm(f => ({ ...f, region: e.target.value }))}
+              >
+                {REGIONS.map(r => <option key={r} value={r}>{r}</option>)}
+              </select>
+            </div>
+            <div className="field">
+              <label>URL</label>
+              <input
+                className="search-input"
+                value={form.url}
+                maxLength={500}
+                onChange={e => setForm(f => ({ ...f, url: e.target.value }))}
+                placeholder="https://…"
+              />
+            </div>
+            <div className="field">
+              <label>Notes</label>
+              <textarea
+                value={form.notes}
+                maxLength={2000}
+                rows={2}
+                onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
+                placeholder="Anything else…"
+              />
+            </div>
+            <div className="modal-actions">
+              <button className="btn-cancel" onClick={() => setComposerOpen(false)}>Cancel</button>
+              <button className="btn-save" onClick={submit} disabled={saving}>
+                {saving ? 'Savingâ€¦' : 'Add convention'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {loading && items.length === 0 ? <div className="loading-ring" /> : visible.length === 0 ? (
+          <div className="empty">
+            <div className="empty-icon">🎪</div>
+            <h3>{showPast ? 'No past conventions' : 'No upcoming conventions'}</h3>
+            <p style={{ marginTop:8 }}>{showPast ? 'Anything that has passed will show here.' : 'Add one to get started, or check back later.'}</p>
+          </div>
+        ) : (
+          <div className="conv-list">
+            {visible.map(conv => {
+              const isMine = conv.userId === myId;
+              const attendees = Array.isArray(conv.attendeesInfo) ? conv.attendeesInfo : [];
+              const iAmAttending = Array.isArray(conv.attendees) && conv.attendees.includes(myId);
+              const attendeeCount = typeof conv.attendeeCount === 'number'
+                ? conv.attendeeCount
+                : attendees.length;
+              return (
+                <div key={conv._id} className="conv-card">
+                  <div className="conv-date">{formatRange(conv)}</div>
+                  <div className="conv-title">
+                    {conv.title}
+                    {conv.region && <span className="conv-region-tag">{conv.region}</span>}
+                  </div>
+                  {conv.location && <div className="conv-location">📍 {conv.location}</div>}
+                  {conv.notes && <div className="conv-notes">{conv.notes}</div>}
+                  <div className="conv-attendees">
+                    <button
+                      type="button"
+                      className={iAmAttending ? 'btn-save' : 'add-btn'}
+                      onClick={() => toggleAttend(conv)}
+                    >
+                      {iAmAttending ? '✓ Attending' : 'Mark as attending'}
+                    </button>
+                    <div className="conv-attendee-count">
+                      {attendeeCount === 0
+                        ? 'No one attending yet'
+                        : `${attendeeCount} attending`}
+                    </div>
+                  </div>
+                  {attendees.length > 0 && (
+                    <div className="conv-attendee-list">
+                      {attendees.slice(0, 12).map(a => {
+                        const name = a.nickname || (a.userId.slice(0, 6) + '…');
+                        const initial = (name[0] || '?').toUpperCase();
+                        return (
+                          <div key={a.userId} className="conv-attendee-chip" title={name}>
+                            {a.profilePicture
+                              ? <img src={a.profilePicture} alt="" />
+                              : <span className="conv-attendee-initial">{initial}</span>}
+                            <span>{name}</span>
+                          </div>
+                        );
+                      })}
+                      {attendees.length > 12 && (
+                        <div className="conv-attendee-chip">+{attendees.length - 12} more</div>
+                      )}
+                    </div>
+                  )}
+                  <div className="conv-footer">
+                    <div className="conv-author">
+                      added by {conv.author?.nickname || (conv.userId.slice(0,8) + '…')}
+                    </div>
+                    <div style={{ display:'flex', gap:6 }}>
+                      {conv.url && (
+                        <a className="btn-cancel" href={conv.url} target="_blank" rel="noopener noreferrer" style={{ textDecoration:'none' }}>
+                          Open link
+                        </a>
+                      )}
+                      {isMine && (
+                        <button className="btn-cancel" onClick={() => remove(conv._id)}>Delete</button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}

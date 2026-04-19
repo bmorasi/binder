@@ -312,7 +312,7 @@ export default function SetCardsScreen() {
                   <Image source={{ uri: item.imageUrl }} style={styles.suggestThumb} resizeMode="cover" />
                 ) : (
                   <View style={styles.suggestThumbFallback}>
-                    <Text style={styles.suggestThumbFallbackText}>CARD</Text>
+                    <Text style={styles.suggestThumbFallbackText}>♠</Text>
                   </View>
                 )}
               </View>
@@ -337,7 +337,7 @@ export default function SetCardsScreen() {
           const ownedCard = inList ? existingOwned(item) : null;
           return (
             <View style={styles.cardRow}>
-              {item.imageUrl ? <Image source={{ uri: item.imageUrl }} style={styles.thumb} /> : <View style={styles.thumbPlaceholder}><Text style={styles.thumbPlaceholderText}>♠</Text></View>}
+              {item.imageUrl ? <Image source={{ uri: item.imageUrl }} style={styles.thumb} /> : <View style={styles.thumbPlaceholder}><Text style={styles.thumbPlaceholderIcon}>♠</Text><Text style={styles.thumbPlaceholderText}>{item.game || 'Card'}</Text></View>}
               <Pressable
                 style={{ flex: 1 }}
                 onPress={() => router.push({ pathname: '/card-details', params: {
@@ -441,15 +441,16 @@ const styles = StyleSheet.create({
   suggestThumbWrap: { width: 30, height: 42, borderRadius: 6, overflow: 'hidden', borderWidth: 1, borderColor: '#2a3146', backgroundColor: '#252d40' },
   suggestThumb: { width: '100%', height: '100%' },
   suggestThumbFallback: { width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' },
-  suggestThumbFallbackText: { color: '#9ca3b4', fontSize: 7, fontWeight: '800' },
+  suggestThumbFallbackText: { color: '#9ca3b4', fontSize: 12, fontWeight: '400', opacity: 0.4 },
   suggestName: { color: '#fff2d9', fontSize: 12, fontWeight: '700' },
   suggestMeta: { color: '#9ca3b4', marginTop: 1, fontSize: 10 },
   syncBtn: { borderRadius: 999, borderWidth: 1, borderColor: '#49627a', paddingHorizontal: 12, paddingVertical: 7 },
   syncBtnText: { color: '#c6dbf2', fontSize: 12, fontWeight: '700' },
   cardRow: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#1b2030', borderWidth: 1, borderColor: '#2a3146', borderRadius: 12, padding: 10, marginBottom: 8 },
   thumb: { width: 52, height: 72, borderRadius: 6, backgroundColor: '#111' },
-  thumbPlaceholder: { width: 52, height: 72, borderRadius: 6, backgroundColor: '#252d40', alignItems: 'center', justifyContent: 'center' },
-  thumbPlaceholderText: { color: '#9ca3b4', fontSize: 16 },
+  thumbPlaceholder: { width: 52, height: 72, borderRadius: 6, backgroundColor: '#252d40', alignItems: 'center', justifyContent: 'center', gap: 2 },
+  thumbPlaceholderIcon: { color: '#9ca3b4', fontSize: 18, opacity: 0.4 },
+  thumbPlaceholderText: { color: '#9ca3b4', fontSize: 8, opacity: 0.4 },
   cardName: { color: '#fff2d9', fontSize: 14, fontWeight: '600' },
   cardMeta: { color: '#9ca3b4', marginTop: 4, fontSize: 12 },
   badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 6 },

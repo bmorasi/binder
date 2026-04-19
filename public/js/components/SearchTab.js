@@ -317,6 +317,7 @@ function SearchTab({
     setGlobalSearchError('');
     setGlobalSearchViewOpen(true);
     setGlobalSearchResults([]);
+    setCardAutoCompleteOpen(false);
     try {
       const allGames = globalSearchGame === 'All';
       if (allGames) {
@@ -496,11 +497,33 @@ function SearchTab({
                 onBlur={() => setTimeout(() => setCardAutoCompleteOpen(false), 120)}
                 placeholder="Search card name, set name, or both (e.g. Charizard Base Set)"
                 onKeyDown={e => {
-                  if (e.key === 'Enter') runGlobalCardSearch();
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    setCardAutoCompleteOpen(false);
+                    runGlobalCardSearch();
+                  } else if (e.key === 'Escape') {
+                    setCardAutoCompleteOpen(false);
+                  }
                 }}
               />
-              {cardAutoCompleteOpen && (cardSuggestionsLoading || cardSuggestions.length) ? (
+              {cardAutoCompleteOpen && (cardSuggestionsLoading || cardSuggestions.length || globalSearchQuery.trim()) ? (
                 <div className="search-results">
+                  {globalSearchQuery.trim() ? (
+                    <div
+                      className="search-result-item search-result-action"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setCardAutoCompleteOpen(false);
+                        runGlobalCardSearch();
+                      }}
+                    >
+                      <div className="sri-thumb-ph" aria-hidden="true">⌕</div>
+                      <div className="sri-info">
+                        <div className="sri-name">Search for “{globalSearchQuery.trim()}”</div>
+                        <div className="sri-sub">See all matching cards</div>
+                      </div>
+                    </div>
+                  ) : null}
                   {cardSuggestionsLoading ? (
                     <div className="search-loading-row">
                       <span className="search-loading-dot" />
@@ -524,6 +547,22 @@ function SearchTab({
                       </div>
                     </div>
                   ))}
+                  {globalSearchQuery.trim() && cardSuggestions.length > 0 ? (
+                    <div
+                      className="search-result-item search-result-action"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setCardAutoCompleteOpen(false);
+                        runGlobalCardSearch();
+                      }}
+                    >
+                      <div className="sri-thumb-ph" aria-hidden="true">⌕</div>
+                      <div className="sri-info">
+                        <div className="sri-name">Find all matches for “{globalSearchQuery.trim()}”</div>
+                        <div className="sri-sub">These {cardSuggestions.length} suggestions aren't the only results — search for the full list.</div>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -536,9 +575,6 @@ function SearchTab({
               <option value="All">All games</option>
               {TCG_GAMES.map(g => <option key={`g-${g}`} value={g}>{g}</option>)}
             </select>
-            <button className="add-btn" type="button" onClick={runGlobalCardSearch} disabled={globalSearchLoading}>
-              {globalSearchLoading ? 'Searching…' : 'Search cards'}
-            </button>
             <button className="btn-cancel" type="button" onClick={clearGlobalCardSearch} disabled={globalSearchLoading}>Clear</button>
           </div>
 

@@ -43,6 +43,8 @@ export default function CardDetailsScreen() {
   const [editForm, setEditForm] = useState({ quantity: initialQuantity, condition: initialCondition, foil: initialFoil, notes: initialNotes, priority: initialPriority, listId: initialListId });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [marketPriceLoading, setMarketPriceLoading] = useState(false);
+  const [marketPriceHint, setMarketPriceHint] = useState('');
 
   const isOwned = !!currentCardId;
 
@@ -144,6 +146,36 @@ export default function CardDetailsScreen() {
     }
   }
 
+  async function fetchMarketPrice() {
+    const queryName = String(params.name || '').trim();
+    if (!queryName) {
+      setError('Enter or select a card first.');
+      return;
+    }
+
+    setMarketPriceLoading(true);
+    setError('');
+    setMarketPriceHint('');
+    try {
+      const data = await BinderApi.getTcgplayerMarketPrice(
+        queryName,
+        String(params.game || 'MTG'),
+        String(params.setCode || ''),
+        String(params.number || '')
+      );
+      const marketPrice = Number(data?.marketPrice || 0);
+      if (!Number.isFinite(marketPrice) || marketPrice <= 0) {
+        throw new Error('No market price available for this card.');
+      }
+      setEditForm((prev) => ({ ...prev, maxPrice: marketPrice }));
+      setMarketPriceHint(`Market Price: $${marketPrice.toFixed(2)} (${data?.productName || 'TCGplayer'})`);
+    } catch (err) {
+      setError((err instanceof Error ? err.message : 'Could not fetch market price.'));
+    } finally {
+      setMarketPriceLoading(false);
+    }
+  }
+
   return (
     <>
       <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -156,6 +188,15 @@ export default function CardDetailsScreen() {
             <Pressable style={styles.marketBtn} onPress={openCardmarket}>
               <Text style={styles.marketBtnText}>Cardmarket</Text>
             </Pressable>
+            {isOwned && (
+              <Pressable
+                style={[styles.marketBtn, marketPriceLoading && { opacity: 0.6 }]}
+                onPress={fetchMarketPrice}
+                disabled={marketPriceLoading}
+              >
+                <Text style={styles.marketBtnText}>{marketPriceLoading ? 'Fetching...' : 'TCGplayer'}</Text>
+              </Pressable>
+            )}
             <Pressable style={styles.editBtn} onPress={() => setShowEditModal(true)}>
               <Text style={styles.editBtnText}>{isOwned ? 'Edit' : 'Add'}</Text>
             </Pressable>
@@ -166,7 +207,8 @@ export default function CardDetailsScreen() {
           <Image source={{ uri: String(params.imageUrl) }} style={styles.image} />
         ) : (
           <View style={styles.imagePlaceholder}>
-            <Text style={styles.imagePlaceholderText}>No image</Text>
+            <Text style={styles.imagePlaceholderIcon}>♠</Text>
+            <Text style={styles.imagePlaceholderText}>{params.game || 'Card'}</Text>
           </View>
         )}
 
@@ -301,6 +343,14 @@ export default function CardDetailsScreen() {
                   multiline
                 />
               </View>
+
+              {marketPriceHint ? (
+                <View style={styles.field}>
+                  <Text style={{ color: 'var(--green)', fontSize: 13, fontWeight: '600' }}>
+                    {marketPriceHint}
+                  </Text>
+                </View>
+              ) : null}
             </ScrollView>
 
             <View style={styles.modalActions}>
@@ -351,8 +401,9 @@ const styles = StyleSheet.create({
   title: { color: '#efe6d1', fontSize: 24, fontWeight: '700' },
   subtitle: { color: '#9ca3b4', marginTop: 4, marginBottom: 12 },
   image: { width: '100%', aspectRatio: 3 / 4.2, borderRadius: 12, backgroundColor: '#1d2333' },
-  imagePlaceholder: { width: '100%', aspectRatio: 3 / 4.2, borderRadius: 12, backgroundColor: '#1d2333', alignItems: 'center', justifyContent: 'center' },
-  imagePlaceholderText: { color: '#9ca3b4' },
+  imagePlaceholder: { width: '100%', aspectRatio: 3 / 4.2, borderRadius: 12, backgroundColor: '#1d2333', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  imagePlaceholderIcon: { color: '#9ca3b4', fontSize: 32, opacity: 0.3 },
+  imagePlaceholderText: { color: '#9ca3b4', fontSize: 10, opacity: 0.4, fontFamily: 'monospace' },
   grid: { marginTop: 12, gap: 8 },
   row: { borderWidth: 1, borderColor: '#2a3146', borderRadius: 10, backgroundColor: '#1b2030', padding: 10 },
   label: { color: '#9ca3b4', fontSize: 11, textTransform: 'uppercase', marginBottom: 4 },

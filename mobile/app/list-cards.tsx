@@ -25,7 +25,13 @@ export default function ListCardsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
+  const [filterGame, setFilterGame] = useState('');
   const [filterType, setFilterType] = useState('');
+  const [cardImageErrors, setCardImageErrors] = useState<Set<string>>(new Set());
+
+  function setCardImageError(id: string) {
+    setCardImageErrors((prev) => new Set([...prev, id]));
+  }
 
   function getCardTypeLabel(card: BinderCard) {
     const raw = String(card?.typeLine || '').trim();
@@ -63,8 +69,9 @@ export default function ListCardsScreen() {
   const filteredCards = useMemo(() => {
     const q = query.trim().toLowerCase();
     const byName = cards.filter((card) => {
+      const matchesGame = !filterGame || card.game === filterGame;
       const matchesType = !filterType || getCardTypeLabel(card) === filterType;
-      if (!matchesType) return false;
+      if (!matchesGame || !matchesType) return false;
       if (!q) return true;
       return String(card.name || '').toLowerCase().includes(q)
         || String(card.set || '').toLowerCase().includes(q)
@@ -72,10 +79,16 @@ export default function ListCardsScreen() {
         || String(card.number || '').toLowerCase().includes(q);
     });
     return byName.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-  }, [cards, query, filterType]);
+  }, [cards, query, filterGame, filterType]);
+
+  const cardGames = useMemo(() => {
+    const games = [...new Set(cards.map((c) => c.game).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b));
+    return games;
+  }, [cards]);
 
   const cardTypes = useMemo(() => {
-    return [...new Set(cards.map(getCardTypeLabel).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const types = [...new Set(cards.map(getCardTypeLabel).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b));
+    return types;
   }, [cards]);
 
   return (
@@ -93,6 +106,19 @@ export default function ListCardsScreen() {
         placeholder="Search cards in this list..."
         placeholderTextColor={theme.text3}
       />
+
+      {cardGames.length > 0 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.typeChipsRow}>
+          <Pressable style={[styles.typeChip, !filterGame && styles.typeChipActive]} onPress={() => setFilterGame('')}>
+            <Text style={[styles.typeChipText, !filterGame && styles.typeChipTextActive]}>All games</Text>
+          </Pressable>
+          {cardGames.map((game) => (
+            <Pressable key={game} style={[styles.typeChip, filterGame === game && styles.typeChipActive]} onPress={() => setFilterGame(game)}>
+              <Text style={[styles.typeChipText, filterGame === game && styles.typeChipTextActive]}>{game}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      )}
 
       {cardTypes.length ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.typeChipsRow}>
@@ -143,11 +169,12 @@ export default function ListCardsScreen() {
             })}
           >
             <View style={styles.thumbWrap}>
-              {item.imageUrl ? (
-                <Image source={{ uri: item.imageUrl }} style={styles.thumb} resizeMode="cover" />
+              {item.imageUrl && !cardImageErrors.has(item._id || '') ? (
+                <Image source={{ uri: item.imageUrl }} style={styles.thumb} resizeMode="cover" onError={() => setCardImageError(item._id || '')} />
               ) : (
                 <View style={styles.thumbFallback}>
-                  <Text style={styles.thumbFallbackText}>No image</Text>
+                  <Text style={styles.thumbFallbackIcon}>♠</Text>
+                  <Text style={styles.thumbFallbackText}>{item.game || 'Card'}</Text>
                 </View>
               )}
             </View>
@@ -218,8 +245,9 @@ function createStyles(theme: Theme) {
       justifyContent: 'center',
     },
     thumb: { width: '100%', height: '100%' },
-    thumbFallback: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
-    thumbFallbackText: { color: theme.text3, fontSize: 9, textAlign: 'center', fontWeight: '700' },
+    thumbFallback: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, gap: 4, flex: 1 },
+    thumbFallbackIcon: { color: theme.text3, fontSize: 20, opacity: 0.4 },
+    thumbFallbackText: { color: theme.text3, fontSize: 8, textAlign: 'center', fontWeight: '700', opacity: 0.5 },
     cardName: { color: theme.text, fontSize: 14, fontWeight: '700' },
     cardMeta: { color: theme.text3, fontSize: 12, marginTop: 4 },
     qtyPill: {
