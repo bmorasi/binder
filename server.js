@@ -451,6 +451,14 @@ const shareSchema = new mongoose.Schema({
   createdAt:    { type: Date, default: Date.now, expires: 60 * 60 * 24 * 30 },
 });
 
+const linkCodeSchema = new mongoose.Schema({
+  code:      { type: String, required: true, unique: true, uppercase: true },
+  userId:    { type: String, required: true, index: true },
+  expiresAt: { type: Date, required: true },
+  used:      { type: Boolean, default: false },
+});
+linkCodeSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
 const Card  = mongoose.model("Card",  cardSchema);
 const Share = mongoose.model("Share", shareSchema);
 const User = mongoose.model("User", userSchema);
@@ -459,6 +467,7 @@ const FriendRequest = mongoose.model("FriendRequest", friendRequestSchema);
 const Friend = mongoose.model("Friend", friendSchema);
 const Post = mongoose.model("Post", postSchema);
 const Convention = mongoose.model("Convention", conventionSchema);
+const LinkCode = mongoose.model("LinkCode", linkCodeSchema);
 
 function sortPair(a, b) {
   return String(a) < String(b) ? [String(a), String(b)] : [String(b), String(a)];
@@ -477,7 +486,9 @@ async function listFriendIds(userId) {
 }
 
 async function attachAuthors(posts) {
-  const ids = Array.from(new Set(posts.map(p => p.userId)));
+  const postIds = posts.map(p => p.userId);
+  const commentIds = posts.flatMap(p => (p.comments || []).map(c => c.userId));
+  const ids = Array.from(new Set([...postIds, ...commentIds]));
   const users = await User.find({ userId: { $in: ids } }).lean();
   const byId = new Map(users.map(u => [u.userId, u]));
   return posts.map(p => {
@@ -487,6 +498,10 @@ async function attachAuthors(posts) {
       author: u
         ? { userId: u.userId, nickname: u.nickname || "", profilePicture: u.profilePicture || "" }
         : { userId: p.userId, nickname: "", profilePicture: "" },
+      comments: (p.comments || []).map(c => {
+        const cu = byId.get(c.userId);
+        return { ...c, authorNickname: cu?.nickname || "" };
+      }),
     };
   });
 }
@@ -987,6 +1002,170 @@ async function appendScanFeedback(payload) {
   await fs.appendFile(SCAN_FEEDBACK_FILE, entry, "utf8");
 }
 
+// ─── Claude Vision card extraction ───────────────────────────────────────────
+const CLAUDE_MODEL = process.env.CLAUDE_SCAN_MODEL || "claude-haiku-4-5";
+const CLAUDE_API_URL = "https://api.anthropic.com/v1/messages";
+const CLAUDE_VERSION = "2023-06-01";
+const VISION_PROMPT = [
+  "You are an expert trading card identifier.",
+  "The image may contain one or more TCG cards (Magic: The Gathering, Pokémon, Yu-Gi-Oh!, Lorcana, Riftbound, One Piece, etc.).",
+  "Cards may be in ANY language (English, Japanese, Korean, Chinese, French, German, Spanish, Italian, Portuguese, etc.).",
+  "Set codes (e.g. OP01-001, ST04-003, PH-001) are always printed in Latin characters regardless of language — prioritise finding them.",
+  "",
+  "Identify EVERY card that is at least partially visible. Return ONLY a valid JSON array (no prose, no markdown fences).",
+  "Each element must be an object with the shape:",
+  '{"name":"<card name in English if known, else as printed>","code":"<set code like OP01-001 or empty string>","game":"<One Piece|MTG|Pokémon|Yu-Gi-Oh!|Lorcana|Riftbound|Other>","language":"<EN|JP|KO|ZH|FR|DE|ES|IT|PT|Other>","confidence":"<high|medium|low>"}',
+  "",
+  "If you can only read one field, still include the object with empty strings for missing fields. Never omit the JSON array wrapper.",
+].join("\n");
+
+function detectImageMediaType(buffer, fallback) {
+  if (!buffer || buffer.length < 4) return fallback || "image/jpeg";
+  const b0 = buffer[0], b1 = buffer[1], b2 = buffer[2], b3 = buffer[3];
+  if (b0 === 0x89 && b1 === 0x50 && b2 === 0x4e && b3 === 0x47) return "image/png";
+  if (b0 === 0xff && b1 === 0xd8 && b2 === 0xff) return "image/jpeg";
+  if (b0 === 0x47 && b1 === 0x49 && b2 === 0x46) return "image/gif";
+  if (buffer.length >= 12 && buffer.slice(0, 4).toString() === "RIFF" && buffer.slice(8, 12).toString() === "WEBP") return "image/webp";
+  const mt = String(fallback || "").toLowerCase();
+  if (mt.startsWith("image/")) return mt;
+  return "image/jpeg";
+}
+
+function parseVisionExtractions(text) {
+  if (!text) return [];
+  let trimmed = String(text).trim();
+  // Strip ```json fences if the model added them.
+  trimmed = trimmed.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/i, "").trim();
+
+  // Try to parse a full JSON array first.
+  const arrayStart = trimmed.indexOf("[");
+  const arrayEnd = trimmed.lastIndexOf("]");
+  if (arrayStart !== -1 && arrayEnd > arrayStart) {
+    const slice = trimmed.slice(arrayStart, arrayEnd + 1);
+    try {
+      const arr = JSON.parse(slice);
+      if (Array.isArray(arr)) return arr.map(normalizeExtraction).filter(Boolean);
+    } catch { /* fall through to recovery */ }
+  }
+
+  // Fallback: extract every complete {...} object we can find.
+  const recovered = [];
+  const re = /\{[^{}]*\}/g;
+  let match;
+  while ((match = re.exec(trimmed))) {
+    try {
+      const obj = JSON.parse(match[0]);
+      const norm = normalizeExtraction(obj);
+      if (norm) recovered.push(norm);
+    } catch { /* skip */ }
+  }
+  return recovered;
+}
+
+function normalizeExtraction(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const name = String(raw.name || "").trim();
+  const code = String(raw.code || raw.setCode || "").trim();
+  if (!name && !code) return null;
+  return {
+    name,
+    code,
+    game: String(raw.game || "").trim(),
+    language: String(raw.language || "").trim().toUpperCase(),
+    confidence: String(raw.confidence || "").trim().toLowerCase(),
+  };
+}
+
+function normalizeGameName(value) {
+  const g = String(value || "").trim().toLowerCase();
+  if (!g) return "";
+  if (g.includes("one piece") || g === "optcg") return "One Piece";
+  if (g.includes("pokemon") || g.includes("pokémon")) return "Pokémon";
+  if (g.includes("yu-gi") || g.includes("yugioh")) return "Yu-Gi-Oh!";
+  if (g.includes("magic") || g === "mtg") return "MTG";
+  if (g.includes("lorcana")) return "Lorcana";
+  if (g.includes("riftbound")) return "Riftbound";
+  return "";
+}
+
+function buildVisionQueries(extracted) {
+  const queries = [];
+  const seen = new Set();
+  const push = (q) => {
+    const v = String(q || "").trim();
+    if (!v) return;
+    const key = v.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    queries.push(v);
+  };
+  if (extracted?.code) push(extracted.code);
+  if (extracted?.name) push(extracted.name);
+  if (extracted?.name && extracted?.code) push(`${extracted.name} ${extracted.code}`);
+  return queries;
+}
+
+function scoreVisionCandidate(card, extracted) {
+  const cardName = String(card?.name || "").toLowerCase();
+  const cardCode = String(card?.setCode || card?.collectorNumber || card?.apiId || "").toLowerCase();
+  const exName = String(extracted?.name || "").toLowerCase();
+  const exCode = String(extracted?.code || "").toLowerCase();
+  let score = 0;
+
+  if (exCode && cardCode.includes(exCode)) score += 0.65;
+  else if (exCode && cardCode && cardCode.replace(/[^a-z0-9]/g, "").includes(exCode.replace(/[^a-z0-9]/g, ""))) score += 0.5;
+
+  if (exName && cardName === exName) score += 0.45;
+  else if (exName && cardName.includes(exName)) score += 0.3;
+  else if (exName) {
+    const tokens = exName.split(/\s+/).filter(Boolean);
+    const hits = tokens.filter((t) => cardName.includes(t)).length;
+    if (tokens.length) score += 0.25 * (hits / tokens.length);
+  }
+
+  const preferredGame = normalizeGameName(extracted?.game);
+  if (preferredGame && card?.game === preferredGame) score += 0.1;
+
+  score = Math.max(0, Math.min(1, score));
+  return { confidence: score, confidencePct: Math.round(score * 100) };
+}
+
+async function extractCardsWithClaude({ apiKey, base64Image, mediaType, hintedGame }) {
+  const hintLine = hintedGame ? `\nHint: the user expects the game "${hintedGame}" — use this only as a tiebreaker.` : "";
+  const payload = {
+    model: CLAUDE_MODEL,
+    max_tokens: 4096,
+    messages: [{
+      role: "user",
+      content: [
+        { type: "image", source: { type: "base64", media_type: mediaType, data: base64Image } },
+        { type: "text", text: VISION_PROMPT + hintLine },
+      ],
+    }],
+  };
+
+  const res = await fetch(CLAUDE_API_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": apiKey,
+      "anthropic-version": CLAUDE_VERSION,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`Claude API ${res.status}: ${body.slice(0, 300)}`);
+  }
+
+  const data = await res.json();
+  const text = Array.isArray(data?.content)
+    ? data.content.filter((c) => c?.type === "text").map((c) => c.text || "").join("\n")
+    : "";
+  return parseVisionExtractions(text);
+}
+
 async function resolvePokemonByHints({ setCodes = [], numbers = [], lang = "EN" }) {
   if (!setCodes.length || !numbers.length) return [];
 
@@ -1098,111 +1277,88 @@ app.get("/api/search-card", async (req, res) => {
 });
 
 app.post("/api/scan-card", upload.single("image"), async (req, res) => {
-  const { game = "MTG", lang = "EN", allGames = false } = req.body || {};
+  const { game = "", lang = "EN" } = req.body || {};
   if (!req.file?.buffer) {
     return res.status(400).json({ error: "Missing image file" });
   }
 
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) {
+    return res.status(503).json({
+      error: "Vision scanner not configured",
+      detail: "ANTHROPIC_API_KEY is not set on the server.",
+    });
+  }
+
   try {
-    const ocr = await Tesseract.recognize(req.file.buffer, "eng");
-    const ocrText = String(ocr?.data?.text || "").trim();
-    const queries = extractScanQueries(ocrText);
+    const mediaType = detectImageMediaType(req.file.buffer, req.file.mimetype);
+    const base64Image = req.file.buffer.toString("base64");
+
+    const extractions = await extractCardsWithClaude({
+      apiKey,
+      base64Image,
+      mediaType,
+      hintedGame: game || "",
+    });
+
     const langUpper = String(lang || "EN").toUpperCase();
+    const gamesToSearch = ["MTG", "Pokémon", "Yu-Gi-Oh!", "Lorcana", "Riftbound", "One Piece"];
 
-    if (allGames) {
-      // Search across all TCGs
-      const mergedMap = new Map();
-      const gamesToSearch = ["MTG", "Pokémon", "Yu-Gi-Oh!", "Lorcana", "Riftbound", "One Piece"];
+    const detections = await Promise.all(
+      extractions.map(async (extracted) => {
+        const queries = buildVisionQueries(extracted);
+        const mergedMap = new Map();
+        const preferredGame = normalizeGameName(extracted.game) || game || "";
+        const orderedGames = preferredGame
+          ? [preferredGame, ...gamesToSearch.filter((g) => g !== preferredGame)]
+          : gamesToSearch;
 
-      function upsertScoredCard(card) {
-        const key = String(card?.apiId || `${card?.name}-${card?.setCode}-${card?.game}`);
-        const score = scoreCandidate(card, { queries, hints: {}, game: card.game });
-        const enriched = { ...card, ...score };
-        const existing = mergedMap.get(key);
-        if (!existing || enriched.confidence > existing.confidence) {
-          mergedMap.set(key, enriched);
-        }
-      }
-
-      if (queries.length) {
         for (const q of queries) {
-          for (const g of gamesToSearch) {
-            const result = await searchCardsByGame(q, g);
+          for (const g of orderedGames) {
+            let result;
+            try { result = await searchCardsByGame(q, g); } catch { result = []; }
             for (const card of result || []) {
-              upsertScoredCard(card);
+              const key = String(card?.apiId || `${card?.name}-${card?.setCode}-${card?.game}`);
+              const score = scoreVisionCandidate(card, extracted);
+              const enriched = { ...card, ...score };
+              const existing = mergedMap.get(key);
+              if (!existing || enriched.confidence > existing.confidence) {
+                mergedMap.set(key, enriched);
+              }
             }
+            if (mergedMap.size >= 12) break;
           }
-          if (mergedMap.size >= 50) break;
+          if (mergedMap.size >= 12) break;
         }
-      }
 
-      const rankedMatches = Array.from(mergedMap.values())
-        .sort((a, b) => b.confidence - a.confidence)
-        .slice(0, 50);
+        const ranked = Array.from(mergedMap.values())
+          .sort((a, b) => b.confidence - a.confidence)
+          .slice(0, 12);
 
-      return res.json({
-        source: "ocr",
-        game: "all",
-        queryUsed: queries[0] || "",
-        queries,
-        matches: rankedMatches,
-        bestConfidence: rankedMatches[0]?.confidence || 0,
-        bestConfidencePct: rankedMatches[0]?.confidencePct || 0,
-        ocrText,
-      });
-    }
+        return {
+          extracted,
+          queries,
+          matches: ranked,
+          bestConfidence: ranked[0]?.confidence || 0,
+          bestConfidencePct: ranked[0]?.confidencePct || 0,
+        };
+      })
+    );
 
-    // Single game scan (original behavior)
-    const mergedMap = new Map();
-    const pokemonHints = game === "Pokémon" ? extractPokemonHints(ocrText) : { setCodes: [], numbers: [] };
-
-    function upsertScoredCard(card) {
-      const key = String(card?.apiId || `${card?.name}-${card?.setCode}-${card?.game}`);
-      const score = scoreCandidate(card, { queries, hints: pokemonHints, game });
-      const enriched = { ...card, ...score };
-      const existing = mergedMap.get(key);
-      if (!existing || enriched.confidence > existing.confidence) {
-        mergedMap.set(key, enriched);
-      }
-    }
-
-    if (queries.length) {
-      for (const q of queries) {
-        const result = await searchCardsByGame(q, game);
-        for (const card of result || []) {
-          upsertScoredCard(card);
-        }
-        if (mergedMap.size >= 12) break;
-      }
-    }
-
-    // Pokémon JP cards often OCR better as set/collector number than name text.
-    if (game === "Pokémon" && mergedMap.size < 3) {
-      const hinted = await resolvePokemonByHints({
-        setCodes: pokemonHints.setCodes,
-        numbers: pokemonHints.numbers,
-        lang: langUpper,
-      });
-      for (const card of hinted) {
-        upsertScoredCard(card);
-        if (mergedMap.size >= 12) break;
-      }
-    }
-
-    const rankedMatches = Array.from(mergedMap.values())
-      .sort((a, b) => b.confidence - a.confidence)
-      .slice(0, 12);
+    // Flatten first detection's matches for backward compatibility.
+    const primary = detections[0] || { matches: [], queries: [] };
 
     res.json({
-      source: "ocr",
-      game,
-      queryUsed: queries[0] || "",
-      queries,
-      matches: rankedMatches,
-      bestConfidence: rankedMatches[0]?.confidence || 0,
-      bestConfidencePct: rankedMatches[0]?.confidencePct || 0,
-      hints: pokemonHints,
-      ocrText,
+      source: "vision",
+      detections,
+      // Back-compat fields (first detection):
+      game: detections[0]?.extracted?.game || game || "all",
+      queryUsed: primary.queries?.[0] || "",
+      queries: primary.queries || [],
+      matches: primary.matches,
+      bestConfidence: primary.bestConfidence || 0,
+      bestConfidencePct: primary.bestConfidencePct || 0,
+      ocrText: "",
     });
   } catch (err) {
     console.error("Card scan failed:", err.message);
@@ -2050,6 +2206,44 @@ app.post("/api/users/upsert", async (req, res) => {
       { new: true, upsert: true, setDefaultsOnInsert: true }
     );
     res.json({ userId: user.userId, nickname: user.nickname, profilePicture: user.profilePicture });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── Account Persistence ────────────────────────────────────────────────────
+const LINK_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I
+
+app.post("/api/account/link-code", async (req, res) => {
+  try {
+    const userId = String(req.body.userId || '').trim();
+    if (!userId) return res.status(400).json({ error: 'Missing userId' });
+    let code;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      code = Array.from({ length: 8 }, () => LINK_CODE_CHARS[Math.floor(Math.random() * LINK_CODE_CHARS.length)]).join('');
+      const exists = await LinkCode.findOne({ code });
+      if (!exists) break;
+    }
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+    await LinkCode.create({ code, userId, expiresAt });
+    res.json({ code, expiresAt });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/account/adopt", async (req, res) => {
+  try {
+    const code = String(req.body.code || '').trim().toUpperCase();
+    if (!code) return res.status(400).json({ error: 'Missing code' });
+    const entry = await LinkCode.findOne({ code, used: false });
+    if (!entry) return res.status(404).json({ error: 'Code not found or already used' });
+    if (entry.expiresAt < new Date()) {
+      await LinkCode.deleteOne({ _id: entry._id });
+      return res.status(410).json({ error: 'Code has expired' });
+    }
+    await LinkCode.updateOne({ _id: entry._id }, { used: true });
+    res.json({ userId: entry.userId });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

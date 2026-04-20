@@ -739,16 +739,6 @@ function App() {
       )}
 
       {tab === 'scanner' && (
-        <div className="empty scanner-wip">
-          <div className="empty-icon">🚧</div>
-          <h3>Scanner is under construction</h3>
-          <p style={{ marginTop: 8, maxWidth: 420, marginLeft: 'auto', marginRight: 'auto' }}>
-            We're still fine-tuning the card scanner. It isn't ready for use yet — please check back soon.
-          </p>
-        </div>
-      )}
-
-      {false && tab === 'scanner' && (
         <ScannerTab
           targetList={targetList}
           setTargetList={setTargetList}
