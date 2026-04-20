@@ -12,7 +12,7 @@ function ScannerTab({
   const [scanLoading, setScanLoading] = useState(false);
   const [scanError, setScanError] = useState('');
   const [scanInfo, setScanInfo] = useState(null);
-  const [scanResults, setScanResults] = useState([]);
+  const [scanDetections, setScanDetections] = useState([]);
 
   async function runScan() {
     if (!scanFile) {
@@ -21,12 +21,17 @@ function ScannerTab({
     }
     setScanLoading(true);
     setScanError('');
-    setScanInfo('Scanning card...');
+    setScanInfo('Identifying cards…');
 
     try {
-      // Always search all TCGs
-      const results = await API.scanCard(scanFile, 'MTG', 'EN', true);
-      setScanResults(results);
+      const response = await API.scanCard(scanFile);
+      const detections = Array.isArray(response?.detections) ? response.detections : [];
+      if (!detections.length) {
+        setScanError('No cards detected in that image.');
+        setScanDetections([]);
+      } else {
+        setScanDetections(detections);
+      }
       setScanInfo(null);
     } catch (err) {
       setScanError(err.message || 'Failed to scan card');
@@ -41,23 +46,23 @@ function ScannerTab({
       return;
     }
     addCardToList(card, targetList);
-    setScanResults([]);
+    setScanDetections([]);
     setScanFile(null);
     setScanError('');
     setScanInfo(null);
   }
 
   function closeScannerResults() {
-    setScanResults([]);
+    setScanDetections([]);
   }
 
   return (
     <div className="scanner-tab">
       <div className="scanner-shell">
         <div className="scanner-hero">
-          <p className="scanner-kicker">Universal Scanner</p>
+          <p className="scanner-kicker">AI Vision Scanner</p>
           <h2>Scan Any Card Across All TCGs</h2>
-          <p className="scanner-description">Upload one photo. We search all supported games and rank the best matches.</p>
+          <p className="scanner-description">Upload one photo — including multiple cards at once. AI vision identifies every card and searches all supported games.</p>
         </div>
 
         <div className="scanner-controls-grid">
@@ -107,9 +112,9 @@ function ScannerTab({
         {scanError && <div className="scan-error">{scanError}</div>}
       </div>
 
-      {scanResults.length > 0 && (
+      {scanDetections.length > 0 && (
         <ScannerResults
-          cards={scanResults}
+          detections={scanDetections}
           onSelectCard={handleSelectCard}
           onClose={closeScannerResults}
           targetList={targetList}
