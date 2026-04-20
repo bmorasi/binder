@@ -9,11 +9,10 @@ function AppTabs({ tab, setTab, listCount, friendRequestCount = 0, socialBadge =
         Search
       </button>
       <button
-        className={`tab tab-disabled${tab === 'scanner' ? ' active' : ''}`}
+        className={`tab${tab === 'scanner' ? ' active' : ''}`}
         onClick={() => setTab('scanner')}
-        title="Scanner is under construction"
       >
-        📷 Scanner <span className="tab-wip">WIP</span>
+        📷 Scanner
       </button>
       <button className={`tab${tab === 'socials' ? ' active' : ''}`} onClick={() => setTab('socials')}>
         ♦ Socials {badgeCount > 0 && <span className="tab-badge">{badgeCount}</span>}
