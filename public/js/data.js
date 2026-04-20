@@ -6,16 +6,35 @@ const SET_LANGUAGES = ['EN','JP','KO','ZH','FR','DE'];
 const TCG_GAMES  = ['MTG','Pokémon','Yu-Gi-Oh!','Lorcana','One Piece','Riftbound'];
 const SEARCHABLE = new Set(['MTG','Pokémon','Yu-Gi-Oh!','Lorcana']);
 const CLIENT_ID_KEY = 'tcg-vault-user-id';
+const CLIENT_ID_COOKIE = 'tcg-vault-uid';
+
+function setClientIdCookie(id) {
+  const exp = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toUTCString();
+  document.cookie = `${CLIENT_ID_COOKIE}=${encodeURIComponent(id)};expires=${exp};path=/;SameSite=Lax`;
+}
+
+function getClientIdCookie() {
+  const m = document.cookie.match(/(?:^|;\s*)tcg-vault-uid=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
+}
 
 function getClientId() {
   let id = localStorage.getItem(CLIENT_ID_KEY);
+  if (!id) id = getClientIdCookie();
   if (!id) {
     id = (typeof crypto !== 'undefined' && crypto.randomUUID)
       ? crypto.randomUUID()
       : `u_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
-    localStorage.setItem(CLIENT_ID_KEY, id);
   }
+  localStorage.setItem(CLIENT_ID_KEY, id);
+  setClientIdCookie(id);
   return id;
+}
+
+function adoptUserId(newId) {
+  localStorage.setItem(CLIENT_ID_KEY, newId);
+  setClientIdCookie(newId);
+  window.location.reload();
 }
 
 const CLIENT_ID = getClientId();
@@ -139,8 +158,8 @@ const API = {
     form.append('userId', CLIENT_ID);
     return requestJson('/api/posts/image', { method: 'POST', body: form });
   },
-  getFeed: ({ before, limit } = {}) => requestJson(appendQuery('/api/posts/feed', {
-    userId: CLIENT_ID, before, limit,
+  getFeed: ({ before, limit, scope } = {}) => requestJson(appendQuery('/api/posts/feed', {
+    userId: CLIENT_ID, before, limit, scope: scope || 'friends',
   })),
   getUserPosts: (userId) => requestJson(appendQuery(
     `/api/posts/user/${encodeURIComponent(userId)}`,
@@ -193,6 +212,14 @@ const API = {
     appendQuery(`/api/conventions/${encodeURIComponent(id)}`, { userId: CLIENT_ID }),
     { method: 'DELETE' }
   ),
+  createLinkCode: () => requestJson('/api/account/link-code', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID }),
+  }),
+  adoptLinkCode: (code) => requestJson('/api/account/adopt', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  }),
 };
 
 const GRADING_COMPANIES = ['PSA', 'BGS', 'CGC', 'SGC', 'TAG', 'GMA', 'HGA', 'Other'];

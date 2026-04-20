@@ -451,6 +451,14 @@ const shareSchema = new mongoose.Schema({
   createdAt:    { type: Date, default: Date.now, expires: 60 * 60 * 24 * 30 },
 });
 
+const linkCodeSchema = new mongoose.Schema({
+  code:      { type: String, required: true, unique: true, uppercase: true },
+  userId:    { type: String, required: true, index: true },
+  expiresAt: { type: Date, required: true },
+  used:      { type: Boolean, default: false },
+});
+linkCodeSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
 const Card  = mongoose.model("Card",  cardSchema);
 const Share = mongoose.model("Share", shareSchema);
 const User = mongoose.model("User", userSchema);
@@ -459,6 +467,7 @@ const FriendRequest = mongoose.model("FriendRequest", friendRequestSchema);
 const Friend = mongoose.model("Friend", friendSchema);
 const Post = mongoose.model("Post", postSchema);
 const Convention = mongoose.model("Convention", conventionSchema);
+const LinkCode = mongoose.model("LinkCode", linkCodeSchema);
 
 function sortPair(a, b) {
   return String(a) < String(b) ? [String(a), String(b)] : [String(b), String(a)];
@@ -477,7 +486,9 @@ async function listFriendIds(userId) {
 }
 
 async function attachAuthors(posts) {
-  const ids = Array.from(new Set(posts.map(p => p.userId)));
+  const postIds = posts.map(p => p.userId);
+  const commentIds = posts.flatMap(p => (p.comments || []).map(c => c.userId));
+  const ids = Array.from(new Set([...postIds, ...commentIds]));
   const users = await User.find({ userId: { $in: ids } }).lean();
   const byId = new Map(users.map(u => [u.userId, u]));
   return posts.map(p => {
@@ -487,6 +498,10 @@ async function attachAuthors(posts) {
       author: u
         ? { userId: u.userId, nickname: u.nickname || "", profilePicture: u.profilePicture || "" }
         : { userId: p.userId, nickname: "", profilePicture: "" },
+      comments: (p.comments || []).map(c => {
+        const cu = byId.get(c.userId);
+        return { ...c, authorNickname: cu?.nickname || "" };
+      }),
     };
   });
 }
@@ -2196,6 +2211,44 @@ app.post("/api/users/upsert", async (req, res) => {
   }
 });
 
+// ─── Account Persistence ────────────────────────────────────────────────────
+const LINK_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I
+
+app.post("/api/account/link-code", async (req, res) => {
+  try {
+    const userId = String(req.body.userId || '').trim();
+    if (!userId) return res.status(400).json({ error: 'Missing userId' });
+    let code;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      code = Array.from({ length: 8 }, () => LINK_CODE_CHARS[Math.floor(Math.random() * LINK_CODE_CHARS.length)]).join('');
+      const exists = await LinkCode.findOne({ code });
+      if (!exists) break;
+    }
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+    await LinkCode.create({ code, userId, expiresAt });
+    res.json({ code, expiresAt });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/account/adopt", async (req, res) => {
+  try {
+    const code = String(req.body.code || '').trim().toUpperCase();
+    if (!code) return res.status(400).json({ error: 'Missing code' });
+    const entry = await LinkCode.findOne({ code, used: false });
+    if (!entry) return res.status(404).json({ error: 'Code not found or already used' });
+    if (entry.expiresAt < new Date()) {
+      await LinkCode.deleteOne({ _id: entry._id });
+      return res.status(410).json({ error: 'Code has expired' });
+    }
+    await LinkCode.updateOne({ _id: entry._id }, { used: true });
+    res.json({ userId: entry.userId });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get("/api/users/search", async (req, res) => {
   try {
     const q = String(req.query.q || "").trim().toLowerCase();
@@ -2469,9 +2522,15 @@ app.get("/api/posts/feed", async (req, res) => {
     if (!userId) return res.status(400).json({ error: "Missing userId" });
     const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || "50"), 10) || 50));
     const before = req.query.before ? new Date(String(req.query.before)) : null;
-    const friendIds = await listFriendIds(userId);
-    const authorIds = Array.from(new Set([userId, ...friendIds]));
-    const query = { userId: { $in: authorIds } };
+    const scope = String(req.query.scope || "friends");
+    let authorIds;
+    if (scope === "global") {
+      authorIds = null; // no filter — all posts
+    } else {
+      const friendIds = await listFriendIds(userId);
+      authorIds = Array.from(new Set([userId, ...friendIds]));
+    }
+    const query = authorIds ? { userId: { $in: authorIds } } : {};
     if (before && !isNaN(+before)) query.createdAt = { $lt: before };
     const rows = await Post.find(query).sort({ createdAt: -1 }).limit(limit).lean();
     const withAuthors = await attachAuthors(rows);
