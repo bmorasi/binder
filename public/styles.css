@@ -138,7 +138,7 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 .card-name{font-size:13px;font-weight:600;color:var(--text);font-family:'DM Serif Display';margin-bottom:3px;line-height:1.25;padding-right:50px}
 .card-set{font-size:10px;color:var(--text3);font-family:'DM Mono';margin-bottom:6px}
 .card-tags{display:flex;flex-wrap:wrap;gap:3px}
-.tag{display:inline-flex;align-items:center;font-size:9px;padding:2px 6px;border-radius:20px;font-weight:500;font-family:'DM Mono';white-space:nowrap}
+.tag{display:inline-flex;align-items:center;font-size:9px;padding:2px 6px;border-radius:20px;font-weight:500;font-family:'DM Mono';white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .tag-cond{background:#1e2a1e;color:var(--green);border:1px solid #2e4a2e}
 .tag-foil{background:#1e1e2a;color:var(--purple);border:1px solid #2e2e4a}
 .tag-lang{background:var(--bg3);color:var(--text2);border:1px solid var(--border)}

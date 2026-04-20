@@ -12,7 +12,7 @@ function SearchResultCard({ card, inList, existingCard, listId, listName, onAdd,
           {card.language && card.language !== 'EN' && <span className="tag tag-lang">{card.language}</span>}
           {card.imageFallbackUsed && <span className="tag tag-img-fallback">Img {card.imageLanguage || 'EN'}</span>}
           {card.foil && <span className="tag tag-foil">✦ Foil</span>}
-          {card.rarity && <span className={`tag ${rarityClass(card.rarity, card.game)}`}>{card.rarity}</span>}
+          {card.rarity && <span className={`tag ${rarityClass(card.rarity, card.game)}`} title={card.rarity}>{rarityAbbr(card.rarity)}</span>}
         </div>
       </div>
     </div>
