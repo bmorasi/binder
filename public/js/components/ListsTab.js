@@ -101,7 +101,7 @@ function ListsTab({
           <div className="toolbar" style={{ alignItems: 'center' }}>
             <button className="add-btn" type="button" onClick={() => setActiveList('')}>← Back to lists</button>
             <div className="search-view-title">{selectedListName} {activeListIsWishlist ? '(Wishlist)' : '(Collection)'}</div>
-            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <button
                 className="share-btn"
                 type="button"
@@ -119,7 +119,7 @@ function ListsTab({
                 <input type="checkbox" checked={activeListIsPrivate} onChange={e => setListPrivate(activeList, e.target.checked)} />
               </label>
               <label className="list-wishlist-toggle">
-                <span>Wishlist list</span>
+                <span>Wishlist</span>
                 <input type="checkbox" checked={activeListIsWishlist} onChange={e => setListWishlist(activeList, e.target.checked)} />
               </label>
               <button className="add-btn" style={{ background:'#e05c5c', color:'#fff' }} onClick={() => deleteList(activeList)}>
