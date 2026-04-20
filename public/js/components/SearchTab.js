@@ -39,6 +39,7 @@ function SearchTab({
   resetSearchViewForSourceChange,
   getOwnedCountForSet,
   isInList,
+  getExistingCard,
   addCardToList,
   removeCardFromList,
   onBackToSets,
@@ -599,10 +600,12 @@ function SearchTab({
                     key={`global-${card.apiId || `${card.name}-${card.setCode}-${card.game}`}`}
                     card={card}
                     inList={isInList(card, targetList)}
+                    existingCard={getExistingCard ? getExistingCard(card, targetList) : null}
                     listId={targetList}
                     listName={lists.find(l => l.id === targetList)?.name || ''}
                     onAdd={addCardToList}
                     onRemove={removeCardFromList}
+                    onEdit={onPreviewCard}
                     onPreview={onPreviewCard}
                   />
                 ))}
@@ -729,10 +732,12 @@ function SearchTab({
                     <SearchResultCard key={card.apiId || `${card.name}-${card.setCode}`}
                       card={card}
                       inList={isInList(card, targetList)}
+                      existingCard={getExistingCard ? getExistingCard(card, targetList) : null}
                       listId={targetList}
                       listName={lists.find(l => l.id === targetList)?.name || ''}
                       onAdd={addCardToList}
                       onRemove={removeCardFromList}
+                      onEdit={onPreviewCard}
                       onPreview={onPreviewCard}
                     />
                   ))}
