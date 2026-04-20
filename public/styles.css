@@ -277,6 +277,8 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 .post-comment{background:var(--bg3);border:1px solid var(--border);border-radius:var(--rsm);padding:8px 10px;font-size:13px;color:var(--text);font-family:'DM Sans'}
 .post-comment-meta{display:flex;gap:8px;font-size:11px;color:var(--text3);margin-bottom:2px;font-family:'DM Mono'}
 .post-comment-author{color:var(--gold2)}
+.post-author-btn{background:none;border:none;padding:0;margin:0;font-family:'DM Sans';font-size:inherit;font-weight:inherit;color:var(--gold2);cursor:pointer;text-align:left;line-height:inherit}
+.post-author-btn:hover{text-decoration:underline;color:var(--gold)}
 .post-comment-composer{display:flex;gap:6px;align-items:center;margin-top:4px}
 .post-comment-composer .search-input{flex:1}
 .card-actions{position:absolute;top:8px;right:8px;display:flex;gap:3px;opacity:0;transition:opacity .15s;z-index:2}

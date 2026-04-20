@@ -413,6 +413,34 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
   const fileInputRef = useRef(null);
   const myId = (typeof CLIENT_ID !== 'undefined') ? CLIENT_ID : '';
 
+  // ── User profile viewer ──────────────────────────────────────────────────
+  const [viewingUser, setViewingUser] = useState(null);
+  const [viewingUserData, setViewingUserData] = useState(null);
+  const [viewingUserLoading, setViewingUserLoading] = useState(false);
+  const [viewingActiveListId, setViewingActiveListId] = useState('');
+
+  async function openUserProfile(userId, nickname, profilePicture) {
+    setViewingUser({ userId, nickname: nickname || '', profilePicture: profilePicture || '' });
+    setViewingUserData(null);
+    setViewingActiveListId('');
+    setViewingUserLoading(true);
+    try {
+      const data = await API.getFriendLists(userId);
+      setViewingUserData(data);
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not load profile.', true);
+      setViewingUserData({ lists: [], cards: [] });
+    } finally {
+      setViewingUserLoading(false);
+    }
+  }
+
+  function closeUserProfile() {
+    setViewingUser(null);
+    setViewingUserData(null);
+    setViewingActiveListId('');
+  }
+
   function persistUnlocked(next) {
     try { localStorage.setItem('tcgvault.unlockedPosts', JSON.stringify(Array.from(next))); } catch {}
   }
@@ -560,6 +588,65 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
 
   return (
     <>
+      {viewingUser ? (
+        <>
+          <div className="toolbar" style={{ alignItems:'center' }}>
+            <button className="add-btn" type="button" onClick={closeUserProfile}>← Back to feed</button>
+            <div className="search-view-title">
+              {viewingUser.nickname || viewingUser.userId.slice(0, 8)} — Public lists
+            </div>
+          </div>
+          {viewingUserLoading ? <div className="loading-ring" /> : (
+            !viewingActiveListId ? (
+              (viewingUserData?.lists || []).length === 0 ? (
+                <div className="empty">
+                  <div className="empty-icon">♦</div>
+                  <h3>No public lists</h3>
+                  <p style={{ marginTop:8 }}>This user has no public lists to share.</p>
+                </div>
+              ) : (
+                <div className="list-pill-grid" style={{ marginTop:16 }}>
+                  {(viewingUserData.lists || []).map(list => {
+                    const count = (viewingUserData.cards || []).filter(c => String(c.listId) === list.listId).length;
+                    const hasLogo = !!list.logoUrl;
+                    return (
+                      <button
+                        key={list.listId}
+                        type="button"
+                        className={`list-pill-card${hasLogo ? ' has-logo' : ''}`}
+                        style={hasLogo ? { '--list-bg': `url(${list.logoUrl})` } : undefined}
+                        onClick={() => setViewingActiveListId(list.listId)}
+                      >
+                        <div className="list-pill-logo"></div>
+                        <div className="list-pill-info">
+                          <div className="list-pill-name">{list.name}</div>
+                          <div className="list-pill-count">{count} card{count !== 1 ? 's' : ''}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )
+            ) : (
+              <>
+                <div className="toolbar">
+                  <button className="btn-cancel" onClick={() => setViewingActiveListId('')}>← Lists</button>
+                </div>
+                <div className="card-grid">
+                  {(viewingUserData?.cards || []).filter(c => String(c.listId) === viewingActiveListId).map(card => (
+                    <div key={card._id} className="card-item" onClick={() => onPreviewCard && onPreviewCard(card)}>
+                      {card.imageUrl
+                        ? <img src={card.imageUrl} alt={card.name} className="card-img" loading="lazy" />
+                        : <div className="card-img card-img-placeholder">{card.name}</div>}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )
+          )}
+        </>
+      ) : (
+      <>
       <div className="socials-section">
         <h3 className="socials-heading">New post</h3>
         <div className="post-composer">
@@ -637,7 +724,9 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
                       ? <img className="socials-avatar" src={post.author.profilePicture} alt="" />
                       : <div className="socials-avatar socials-avatar-ph">{(post.author?.nickname || '?').slice(0,1).toUpperCase()}</div>}
                     <div style={{ flex:1, minWidth:0 }}>
-                      <div className="socials-name">{post.author?.nickname || '(no nickname)'}</div>
+                      {post.userId === myId
+                        ? <div className="socials-name">{post.author?.nickname || '(no nickname)'}</div>
+                        : <button type="button" className="post-author-btn" onClick={() => openUserProfile(post.userId, post.author?.nickname, post.author?.profilePicture)}>{post.author?.nickname || '(no nickname)'}</button>}
                       <div className="socials-sub">{formatWhen(post.createdAt)}</div>
                     </div>
                     {isMine && (
@@ -718,7 +807,9 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
                       {comments.map((c, idx) => (
                         <div key={idx} className="post-comment">
                           <div className="post-comment-meta">
-                            <span className="post-comment-author">{c.userId === myId ? 'You' : (c.userId.slice(0,8) + '…')}</span>
+                            {c.userId === myId
+                              ? <span className="post-comment-author">You</span>
+                              : <button type="button" className="post-author-btn" onClick={() => openUserProfile(c.userId, c.authorNickname, '')}>{c.authorNickname || c.userId.slice(0, 8) + '…'}</button>}
                             <span className="post-comment-when">{formatWhen(c.createdAt)}</span>
                           </div>
                           <div>{c.text}</div>
@@ -749,6 +840,8 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
           </div>
         )}
       </div>
+      </>
+      )}
     </>
   );
 }
