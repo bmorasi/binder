@@ -458,9 +458,17 @@ function App() {
       gradingCompany: (!list.isWishlist && options?.graded) ? String(options?.gradingCompany || '') : '',
     };
     try {
-      const saved = await API.addCard(payload);
+      const existingId = card._id || findExistingCard(card, listId)?._id;
+      let saved;
+      if (existingId) {
+        const { _id, ...updateData } = payload;
+        saved = await API.updateCard(existingId, updateData);
+      } else {
+        const { _id, ...insertData } = payload;
+        saved = await API.addCard(insertData);
+      }
       if (!saved || saved.error) throw new Error(saved?.error || 'Could not add card.');
-      setCards(p => p.some(c => c._id === saved._id) ? p : [saved, ...p]);
+      setCards(p => p.some(c => c._id === saved._id) ? p.map(c => c._id === saved._id ? saved : c) : [saved, ...p]);
       showToast(`${card.name} added to ${list.name}.`);
       return saved;
     } catch (err) {
@@ -505,7 +513,7 @@ function App() {
 
   async function removeCardFromList(card, listId) {
     const list = lists.find(l => l.id === listId);
-    const existing = findExistingCard(card, listId);
+    const existing = card._id ? card : findExistingCard(card, listId);
     if (!existing) {
       showToast(`${card.name} not found in ${list?.name || 'this list'}.`, true);
       return;
@@ -730,6 +738,7 @@ function App() {
           resetSearchViewForSourceChange={resetSearchViewForSourceChange}
           getOwnedCountForSet={getOwnedCountForSet}
           isInList={isInList}
+          getExistingCard={findExistingCard}
           addCardToList={openAddCardConfirm}
           removeCardFromList={removeCardFromList}
           onBackToSets={backToSetsFromCards}
@@ -745,6 +754,7 @@ function App() {
           lists={lists}
           setManualLists={setManualLists}
           isInList={isInList}
+          getExistingCard={findExistingCard}
           addCardToList={openAddCardConfirm}
           removeCardFromList={removeCardFromList}
           onPreviewCard={setPreviewCard}
@@ -825,7 +835,7 @@ function App() {
         <CardModal mode={activeList} lists={lists}
           initial={modal.initial} onSave={saveCard} onClose={() => setModal(null)} saving={saving} />
       )}
-      {previewCard && <CardDetailsModal card={previewCard} onClose={() => setPreviewCard(null)} lists={lists} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} />}
+      {previewCard && <CardDetailsModal card={previewCard} onClose={() => setPreviewCard(null)} lists={lists} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} onRemoveCard={removeCardFromList} />}
       {shareOpen && <ShareModal listName={lists.find(l => l.id === activeList)?.name || ''} listId={activeList} itemCount={activeCards.length} onClose={() => setShareOpen(false)} manualLists={manualLists} />}
       {profileShareOpen && <ShareModal profile onClose={() => setProfileShareOpen(false)} manualLists={manualLists} nickname={nickname} />}
       {createListOpen && (
