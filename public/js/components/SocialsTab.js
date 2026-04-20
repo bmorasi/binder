@@ -260,7 +260,7 @@
             className="search-input"
             value={query}
             onChange={e => setQuery(e.target.value)}
-            placeholder="Search by nickname¦"
+            placeholder="Search by nickname"
           />
         </div>
         {searching && <div className="loading-ring" />}

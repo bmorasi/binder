@@ -1,7 +1,7 @@
 function AddCardConfirmModal({ card, lists = [], defaultListId = '', onConfirm, onClose, saving }) {
   const firstListId = defaultListId || lists[0]?.id || '';
   const [selectedList, setSelectedList] = useState(firstListId);
-  const [quantity, setQuantity] = useState(1);
+  const [quantity, setQuantity] = useState('1');
   const [condition, setCondition] = useState('NM');
   const [notes, setNotes] = useState('');
   const [foil, setFoil] = useState(false);
@@ -33,19 +33,6 @@ function AddCardConfirmModal({ card, lists = [], defaultListId = '', onConfirm, 
       <div className="modal">
         <h2>Add to list</h2>
 
-        {card && (
-          <div className="selected-card-preview" style={{marginBottom:14}}>
-            {card.imageUrl
-              ? <img className="scp-img" src={card.imageUrl} alt={card.name} />
-              : <div className="scp-img-ph">♠</div>}
-            <div className="scp-info">
-              <div className="scp-name">{card.name}</div>
-              <div className="scp-sub">{[card.set, card.rarity].filter(Boolean).join(' · ')}</div>
-              {card.typeLine && <div className="scp-sub" style={{marginTop:2}}>{card.typeLine}</div>}
-            </div>
-          </div>
-        )}
-
         <div className="field">
           <label>List</label>
           <select value={selectedList} onChange={e => setSelectedList(e.target.value)}>
@@ -68,7 +55,35 @@ function AddCardConfirmModal({ card, lists = [], defaultListId = '', onConfirm, 
               </div>
               <div className="field">
                 <label>Quantity</label>
-                <input type="number" min="1" value={quantity} onChange={e => setQuantity(+e.target.value || 1)} />
+                <div className="qty-stepper">
+                  <button
+                    type="button"
+                    className="qty-btn"
+                    aria-label="Decrease quantity"
+                    onClick={() => setQuantity(String(Math.max(1, (parseInt(quantity, 10) || 1) - 1)))}
+                  >−</button>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    className="qty-input"
+                    value={quantity}
+                    onChange={e => {
+                      const v = e.target.value.replace(/[^0-9]/g, '');
+                      setQuantity(v);
+                    }}
+                    onBlur={() => {
+                      const n = parseInt(quantity, 10);
+                      if (!n || n < 1) setQuantity('1');
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="qty-btn"
+                    aria-label="Increase quantity"
+                    onClick={() => setQuantity(String((parseInt(quantity, 10) || 0) + 1))}
+                  >+</button>
+                </div>
               </div>
             </>
           )}
@@ -124,6 +139,22 @@ function AddCardConfirmModal({ card, lists = [], defaultListId = '', onConfirm, 
           <label>Notes</label>
           <textarea value={notes} onChange={e => setNotes(e.target.value)} placeholder="Any extra info…" />
         </div>
+
+        {card && (
+          <details className="card-preview-details" style={{marginTop:14}}>
+            <summary>Card details</summary>
+            <div className="selected-card-preview" style={{marginTop:10}}>
+              {card.imageUrl
+                ? <img className="scp-img" src={card.imageUrl} alt={card.name} />
+                : <div className="scp-img-ph">♠</div>}
+              <div className="scp-info">
+                <div className="scp-name">{card.name}</div>
+                <div className="scp-sub">{[card.set, card.rarity].filter(Boolean).join(' · ')}</div>
+                {card.typeLine && <div className="scp-sub" style={{marginTop:2}}>{card.typeLine}</div>}
+              </div>
+            </div>
+          </details>
+        )}
 
         <div className="modal-actions">
           <button className="btn-cancel" onClick={onClose}>Cancel</button>
