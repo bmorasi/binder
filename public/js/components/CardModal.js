@@ -149,7 +149,35 @@ function CardModal({ mode, lists = [], initial, onSave, onClose, saving }) {
               </div>
               <div className="field">
                 <label>Quantity</label>
-                <input type="number" min="1" value={form.quantity} onChange={e => f('quantity', +e.target.value || 1)} />
+                <div className="qty-stepper">
+                  <button
+                    type="button"
+                    className="qty-btn"
+                    aria-label="Decrease quantity"
+                    onClick={() => f('quantity', Math.max(1, (parseInt(form.quantity, 10) || 1) - 1))}
+                  >−</button>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    className="qty-input"
+                    value={form.quantity === '' ? '' : String(form.quantity)}
+                    onChange={e => {
+                      const v = e.target.value.replace(/[^0-9]/g, '');
+                      f('quantity', v === '' ? '' : parseInt(v, 10));
+                    }}
+                    onBlur={() => {
+                      const n = parseInt(form.quantity, 10);
+                      if (!n || n < 1) f('quantity', 1);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="qty-btn"
+                    aria-label="Increase quantity"
+                    onClick={() => f('quantity', (parseInt(form.quantity, 10) || 0) + 1)}
+                  >+</button>
+                </div>
               </div>
             </>}
             <div className="field">
@@ -216,7 +244,7 @@ function CardModal({ mode, lists = [], initial, onSave, onClose, saving }) {
         <div className="modal-actions">
           <button className="btn-cancel" onClick={onClose}>Cancel</button>
           <button className="btn-save" disabled={!form.name.trim() || saving || (!manualMode && !initial && SEARCHABLE.has(form.game) && !selectedCard)}
-            onClick={() => onSave({ ...form, list: activeList?.name || form.list, listId: selectedList })}>
+            onClick={() => onSave({ ...form, quantity: Math.max(1, parseInt(form.quantity, 10) || 1), list: activeList?.name || form.list, listId: selectedList })}>
             {saving ? 'Saving…' : 'Save card'}
           </button>
         </div>
