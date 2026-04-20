@@ -9,6 +9,7 @@ const path       = require("path");
 const fs         = require("fs/promises");
 const multer     = require("multer");
 const Tesseract  = require("tesseract.js");
+const { S3Client, PutObjectCommand, DeleteObjectCommand } = require("@aws-sdk/client-s3");
 
 // ─── App setup ────────────────────────────────────────────────────────────────
 const app    = express();
@@ -20,66 +21,61 @@ const io     = new Server(server, {
 app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
+
+// ─── Cloudflare R2 ────────────────────────────────────────────────────────────
+const r2 = new S3Client({
+  region: "auto",
+  endpoint: process.env.R2_ENDPOINT,
+  credentials: {
+    accessKeyId: process.env.R2_ACCESS_KEY_ID,
+    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
+  },
+});
+const R2_BUCKET = process.env.R2_BUCKET || "tcgvault";
+const R2_PUBLIC_URL = (process.env.R2_PUBLIC_URL || "").replace(/\/$/, "");
+
+async function uploadToR2(buffer, key, contentType) {
+  await r2.send(new PutObjectCommand({
+    Bucket: R2_BUCKET,
+    Key: key,
+    Body: buffer,
+    ContentType: contentType,
+  }));
+  return `${R2_PUBLIC_URL}/${key}`;
+}
+
+async function deleteFromR2(storedUrl) {
+  if (!storedUrl || !storedUrl.startsWith("https://")) return;
+  const key = storedUrl.replace(R2_PUBLIC_URL + "/", "");
+  if (!key || key === storedUrl) return;
+  try {
+    await r2.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: key }));
+  } catch (_) {}
+}
+
+const imageUploadFilter = (req, file, cb) => {
+  if (file.mimetype.startsWith('image/')) cb(null, true);
+  else cb(new Error('Only image files are allowed'));
+};
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 8 * 1024 * 1024 },
 });
 const profilePictureUpload = multer({
-  storage: multer.diskStorage({
-    destination: (req, file, cb) => {
-      cb(null, path.join(__dirname, 'public', 'uploads'));
-    },
-    filename: (req, file, cb) => {
-      const userId = req.body.userId || 'unknown';
-      const ext = path.extname(file.originalname) || '.jpg';
-      const filename = `profile-${userId}-${Date.now()}${ext}`;
-      cb(null, filename);
-    }
-  }),
-  limits: { fileSize: 2 * 1024 * 1024 }, // 2MB limit for profile pictures
-  fileFilter: (req, file, cb) => {
-    if (file.mimetype.startsWith('image/')) {
-      cb(null, true);
-    } else {
-      cb(new Error('Only image files are allowed'));
-    }
-  }
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024 },
+  fileFilter: imageUploadFilter,
 });
 const listLogoUpload = multer({
-  storage: multer.diskStorage({
-    destination: (req, file, cb) => {
-      cb(null, path.join(__dirname, 'public', 'uploads'));
-    },
-    filename: (req, file, cb) => {
-      const userId = req.body.userId || 'unknown';
-      const ext = path.extname(file.originalname) || '.jpg';
-      const filename = `listlogo-${userId}-${Date.now()}${ext}`;
-      cb(null, filename);
-    }
-  }),
+  storage: multer.memoryStorage(),
   limits: { fileSize: 3 * 1024 * 1024 },
-  fileFilter: (req, file, cb) => {
-    if (file.mimetype.startsWith('image/')) cb(null, true);
-    else cb(new Error('Only image files are allowed'));
-  }
+  fileFilter: imageUploadFilter,
 });
 const postImageUpload = multer({
-  storage: multer.diskStorage({
-    destination: (req, file, cb) => {
-      cb(null, path.join(__dirname, 'public', 'uploads'));
-    },
-    filename: (req, file, cb) => {
-      const userId = req.body.userId || 'unknown';
-      const ext = path.extname(file.originalname) || '.jpg';
-      const filename = `post-${userId}-${Date.now()}${ext}`;
-      cb(null, filename);
-    }
-  }),
+  storage: multer.memoryStorage(),
   limits: { fileSize: 8 * 1024 * 1024 },
-  fileFilter: (req, file, cb) => {
-    if (file.mimetype.startsWith('image/')) cb(null, true);
-    else cb(new Error('Only image files are allowed'));
-  }
+  fileFilter: imageUploadFilter,
 });
 const SCAN_FEEDBACK_FILE = path.join(__dirname, "scan-feedback.jsonl");
 const SEARCH_CACHE_TTL_MS = 30 * 1000;
@@ -2003,34 +1999,23 @@ app.post("/api/profile-picture", profilePictureUpload.single("profilePicture"), 
     if (!userId) return res.status(400).json({ error: "User ID required" });
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
 
-    // Delete old profile picture if it exists
+    // Delete old profile picture from R2 if it exists
     const oldShares = await Share.find({ userId, type: "profile" });
-    const oldPictures = new Set();
     for (const share of oldShares) {
-      if (share.profilePicture) {
-        oldPictures.add(share.profilePicture);
-      }
+      if (share.profilePicture) await deleteFromR2(share.profilePicture);
     }
 
-    // Delete old files
-    for (const oldPicture of oldPictures) {
-      try {
-        const filePath = path.join(__dirname, 'public', oldPicture);
-        await fs.access(filePath); // Check if file exists
-        await fs.unlink(filePath);
-      } catch (err) {
-        // File doesn't exist or can't be deleted, continue silently
-      }
-    }
+    // Upload new picture to R2
+    const ext = path.extname(req.file.originalname) || '.jpg';
+    const key = `profile-${userId}-${Date.now()}${ext}`;
+    const publicUrl = await uploadToR2(req.file.buffer, key, req.file.mimetype);
 
-    // Update all profile shares with the new picture
-    const filename = req.file.filename;
     await Share.updateMany(
       { userId, type: "profile" },
-      { $set: { profilePicture: `uploads/${filename}` } }
+      { $set: { profilePicture: publicUrl } }
     );
 
-    res.json({ profilePicture: `uploads/${filename}` });
+    res.json({ profilePicture: publicUrl });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -2326,7 +2311,11 @@ app.get("/api/lists", async (req, res) => {
 app.post("/api/list-logo", listLogoUpload.single("logo"), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
-    res.json({ logoUrl: `uploads/${req.file.filename}` });
+    const userId = req.body.userId || 'unknown';
+    const ext = path.extname(req.file.originalname) || '.jpg';
+    const key = `listlogo-${userId}-${Date.now()}${ext}`;
+    const publicUrl = await uploadToR2(req.file.buffer, key, req.file.mimetype);
+    res.json({ logoUrl: publicUrl });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -2486,7 +2475,11 @@ app.get("/api/friends/:friendId/lists", async (req, res) => {
 app.post("/api/posts/image", postImageUpload.single("image"), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
-    res.json({ imageUrl: `uploads/${req.file.filename}` });
+    const userId = req.body.userId || 'unknown';
+    const ext = path.extname(req.file.originalname) || '.jpg';
+    const key = `post-${userId}-${Date.now()}${ext}`;
+    const publicUrl = await uploadToR2(req.file.buffer, key, req.file.mimetype);
+    res.json({ imageUrl: publicUrl });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
