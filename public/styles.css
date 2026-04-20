@@ -279,6 +279,10 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 .post-comment-author{color:var(--gold2)}
 .post-author-btn{background:none;border:none;padding:0;margin:0;font-family:'DM Sans';font-size:inherit;font-weight:inherit;color:var(--gold2);cursor:pointer;text-align:left;line-height:inherit}
 .post-author-btn:hover{text-decoration:underline;color:var(--gold)}
+.feed-scope-pills{display:flex;gap:4px}
+.feed-scope-pill{background:var(--bg3);border:1px solid var(--border);color:var(--text2);font-family:'DM Sans';font-size:12px;font-weight:500;padding:5px 14px;border-radius:20px;cursor:pointer;transition:all .15s}
+.feed-scope-pill.active{background:var(--gold);border-color:var(--gold);color:#000;font-weight:700}
+.feed-scope-pill:hover:not(.active){border-color:var(--gold2);color:var(--text)}
 .post-comment-composer{display:flex;gap:6px;align-items:center;margin-top:4px}
 .post-comment-composer .search-input{flex:1}
 .card-actions{position:absolute;top:8px;right:8px;display:flex;gap:3px;opacity:0;transition:opacity .15s;z-index:2}
