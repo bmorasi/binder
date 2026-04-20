@@ -309,6 +309,38 @@ function rarityClass(r = '', game = '') {
   return 'rarity-default';
 }
 
+function rarityAbbr(r = '') {
+  if (!r) return r;
+  // Already a single word/code — no abbreviation needed
+  if (!r.trim().includes(' ')) return r;
+  // Known multi-word abbreviations
+  const map = {
+    'Special Illustration Rare': 'SIR',
+    'Illustration Rare': 'IR',
+    'Double Rare': 'RR',
+    'Triple Rare': 'RRR',
+    'Hyper Rare': 'HR',
+    'Ultra Rare': 'UR',
+    'Super Rare': 'SR',
+    'Secret Rare': 'SEC',
+    'Alt Art': 'AA',
+    'Alternate Art': 'AA',
+    'Full Art': 'FA',
+    'Rainbow Rare': 'RR',
+    'Amazing Rare': 'AR',
+    'Shiny Rare': 'SR',
+    'Quarter Century Secret Rare': 'QCSR',
+    'Collectors Rare': 'CR',
+    'Starlight Rare': 'SLR',
+    'Ghost Rare': 'GR',
+    'Ultimate Rare': 'UtR',
+  };
+  const key = Object.keys(map).find(k => k.toLowerCase() === r.trim().toLowerCase());
+  if (key) return map[key];
+  // Fallback: initials of each word
+  return r.trim().split(/\s+/).map(w => w[0].toUpperCase()).join('');
+}
+
 function useDebounce(value, delay) {
   const [debouncedValue, setDebouncedValue] = useState(value);
   useEffect(() => {
