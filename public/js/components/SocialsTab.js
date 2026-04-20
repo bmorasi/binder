@@ -445,10 +445,12 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
     try { localStorage.setItem('tcgvault.unlockedPosts', JSON.stringify(Array.from(next))); } catch {}
   }
 
-  async function loadFeed() {
+  const [feedScope, setFeedScope] = useState('friends');
+
+  async function loadFeed(scope) {
     setLoading(true);
     try {
-      const rows = await API.getFeed();
+      const rows = await API.getFeed({ scope: scope || feedScope });
       setPosts(Array.isArray(rows) ? rows : []);
     } catch (err) {
       showToast && showToast(err?.message || 'Could not load feed.', true);
@@ -457,7 +459,12 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
     }
   }
 
-  useEffect(() => { loadFeed(); onFeedViewed && onFeedViewed(); }, []);
+  function switchFeedScope(scope) {
+    setFeedScope(scope);
+    loadFeed(scope);
+  }
+
+  useEffect(() => { loadFeed('friends'); onFeedViewed && onFeedViewed(); }, []);
 
   async function submitPost() {
     const trimmed = text.trim();
@@ -701,12 +708,26 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
       </div>
 
       <div className="socials-section">
-        <h3 className="socials-heading">Feed</h3>
+        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:10 }}>
+          <h3 className="socials-heading" style={{ marginBottom:0 }}>Feed</h3>
+          <div className="feed-scope-pills">
+            <button
+              type="button"
+              className={`feed-scope-pill${feedScope === 'friends' ? ' active' : ''}`}
+              onClick={() => switchFeedScope('friends')}
+            >Friends</button>
+            <button
+              type="button"
+              className={`feed-scope-pill${feedScope === 'global' ? ' active' : ''}`}
+              onClick={() => switchFeedScope('global')}
+            >Global</button>
+          </div>
+        </div>
         {loading && posts.length === 0 ? <div className="loading-ring" /> : posts.length === 0 ? (
           <div className="empty">
             <div className="empty-icon">✦</div>
             <h3>Nothing here yet</h3>
-            <p style={{ marginTop:8 }}>Add friends or post something to start your feed.</p>
+            <p style={{ marginTop:8 }}>{feedScope === 'friends' ? 'Add friends or post something to start your feed.' : 'No posts yet. Be the first!'}</p>
           </div>
         ) : (
           <div className="post-list">

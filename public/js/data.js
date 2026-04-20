@@ -158,8 +158,8 @@ const API = {
     form.append('userId', CLIENT_ID);
     return requestJson('/api/posts/image', { method: 'POST', body: form });
   },
-  getFeed: ({ before, limit } = {}) => requestJson(appendQuery('/api/posts/feed', {
-    userId: CLIENT_ID, before, limit,
+  getFeed: ({ before, limit, scope } = {}) => requestJson(appendQuery('/api/posts/feed', {
+    userId: CLIENT_ID, before, limit, scope: scope || 'friends',
   })),
   getUserPosts: (userId) => requestJson(appendQuery(
     `/api/posts/user/${encodeURIComponent(userId)}`,

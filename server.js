@@ -2522,9 +2522,15 @@ app.get("/api/posts/feed", async (req, res) => {
     if (!userId) return res.status(400).json({ error: "Missing userId" });
     const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || "50"), 10) || 50));
     const before = req.query.before ? new Date(String(req.query.before)) : null;
-    const friendIds = await listFriendIds(userId);
-    const authorIds = Array.from(new Set([userId, ...friendIds]));
-    const query = { userId: { $in: authorIds } };
+    const scope = String(req.query.scope || "friends");
+    let authorIds;
+    if (scope === "global") {
+      authorIds = null; // no filter — all posts
+    } else {
+      const friendIds = await listFriendIds(userId);
+      authorIds = Array.from(new Set([userId, ...friendIds]));
+    }
+    const query = authorIds ? { userId: { $in: authorIds } } : {};
     if (before && !isNaN(+before)) query.createdAt = { $lt: before };
     const rows = await Post.find(query).sort({ createdAt: -1 }).limit(limit).lean();
     const withAuthors = await attachAuthors(rows);
