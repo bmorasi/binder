@@ -617,8 +617,8 @@ function SearchTab({
                     listName={lists.find(l => l.id === targetList)?.name || ''}
                     onAdd={addCardToList}
                     onRemove={removeCardFromList}
-                    onEdit={onPreviewCard}
-                    onPreview={onPreviewCard}
+                    onEdit={card => onPreviewCard(card, globalSearchResults)}
+                    onPreview={card => onPreviewCard(card, globalSearchResults)}
                   />
                 ))}
               </div>
@@ -749,8 +749,8 @@ function SearchTab({
                       listName={lists.find(l => l.id === targetList)?.name || ''}
                       onAdd={addCardToList}
                       onRemove={removeCardFromList}
-                      onEdit={onPreviewCard}
-                      onPreview={onPreviewCard}
+                      onEdit={card => onPreviewCard(card, filteredSearchCards)}
+                      onPreview={card => onPreviewCard(card, filteredSearchCards)}
                     />
                   ))}
                 </div>

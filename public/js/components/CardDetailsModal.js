@@ -1,21 +1,87 @@
-function CardDetailsModal({ card, onClose, lists = [], defaultListId = '', onAddCard, onRemoveCard }) {
+function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists = [], defaultListId = '', onAddCard, onRemoveCard }) {
   if (!card) return null;
 
-  const [selectedListId, setSelectedListId] = useState(card.listId || defaultListId || lists[0]?.id || '');
-  const [quantity, setQuantity] = useState(Math.max(0, Number(card.quantity) || 0));
-  const [condition, setCondition] = useState(card.condition || 'NM');
-  const [priority, setPriority] = useState(card.priority || 'medium');
-  const [adding, setAdding] = useState(false);
-  const [localId, setLocalId] = useState(card._id || null);
+  // Strip known variant suffixes to find the base card name for grouping
+  const stripVariantSuffix = (name) => String(name || '')
+    .replace(/\s*\((alternate art|parallel art|red super alternate art|wanted|manga|showcase|overnumbered|signature)\)\s*/gi, '')
+    .trim();
 
+  // Compute sibling variants from the passed list (same base name + same set)
+  const baseCardName = stripVariantSuffix(card.name);
+  const cardSetCode = card.setCode || card.set || '';
+  const siblings = variants.filter(v =>
+    stripVariantSuffix(v.name) === baseCardName &&
+    (v.setCode || v.set || '') === cardSetCode
+  );
+  // Ensure the current card is in the list (it might be from a collection, not search results)
+  const allVariants = siblings.some(v => (v.apiId || `${v.name}-${v.setCode}`) === (card.apiId || `${card.name}-${card.setCode}`))
+    ? siblings
+    : [card, ...siblings];
+  const variantIndex = allVariants.findIndex(v => (v.apiId || `${v.name}-${v.setCode}`) === (card.apiId || `${card.name}-${card.setCode}`));
+
+  // Look up a card's actual collection entry so quantity/condition/_id reflect ownership
+  function findCollectionEntry(ac) {
+    if (!ac) return null;
+    return allCards.find(c => {
+      if (ac.apiId && c.apiId) return ac.apiId === c.apiId;
+      return ac.name === c.name && (ac.set || ac.setCode) && (ac.set === c.set || ac.setCode === c.setCode) && ac.game === c.game;
+    }) || null;
+  }
+
+  function resolveCardState(ac) {
+    const entry = findCollectionEntry(ac);
+    const src = entry || ac;
+    return {
+      listId:    src.listId || defaultListId || lists[0]?.id || '',
+      quantity:  Math.max(0, Number(src.quantity) || 0),
+      condition: src.condition || 'NM',
+      priority:  src.priority  || 'medium',
+      _id:       src._id       || null,
+    };
+  }
+
+  const [activeIdx, setActiveIdx] = useState(Math.max(0, variantIndex));
+  const activeCard = allVariants[activeIdx] || card;
+
+  const initial = resolveCardState(card);
+  const [selectedListId, setSelectedListId] = useState(initial.listId);
+  const [quantity, setQuantity] = useState(initial.quantity);
+  const [condition, setCondition] = useState(initial.condition);
+  const [priority, setPriority] = useState(initial.priority);
+  const [adding, setAdding] = useState(false);
+  const [localId, setLocalId] = useState(initial._id);
+  const [linkReported, setLinkReported] = useState(false);
+  const [linkReporting, setLinkReporting] = useState(false);
+
+  // Reset all form state when the card prop changes (new card opened)
   useEffect(() => {
-    setSelectedListId(card.listId || defaultListId || lists[0]?.id || '');
-    setQuantity(Math.max(0, Number(card.quantity) || 0));
-    setCondition(card.condition || 'NM');
-    setPriority(card.priority || 'medium');
+    const startIdx = Math.max(0, variantIndex);
+    const ac = allVariants[startIdx] || card;
+    const s = resolveCardState(ac);
+    setActiveIdx(startIdx);
+    setSelectedListId(s.listId);
+    setQuantity(s.quantity);
+    setCondition(s.condition);
+    setPriority(s.priority);
     setAdding(false);
-    setLocalId(card._id || null);
+    setLocalId(s._id);
+    setLinkReported(false);
+    setLinkReporting(false);
   }, [card, defaultListId]);
+
+  // Sync form state when navigating to a different variant (‹ ›)
+  function navigateToVariant(newIdx) {
+    const ac = allVariants[newIdx] || card;
+    const s = resolveCardState(ac);
+    setActiveIdx(newIdx);
+    setSelectedListId(s.listId);
+    setQuantity(s.quantity);
+    setCondition(s.condition);
+    setPriority(s.priority);
+    setAdding(false);
+    setLocalId(s._id);
+    setLinkReported(false);
+  }
 
   async function handleStep(newQty) {
     if (!selectedListId) return;
@@ -23,11 +89,11 @@ function CardDetailsModal({ card, onClose, lists = [], defaultListId = '', onAdd
     setAdding(true);
     try {
       if (newQty <= 0) {
-        const removeFromId = card.listId || selectedListId;
-        if (typeof onRemoveCard === 'function') await onRemoveCard({ ...card, _id: localId }, removeFromId);
+        const removeFromId = activeCard.listId || selectedListId;
+        if (typeof onRemoveCard === 'function') await onRemoveCard({ ...activeCard, _id: localId }, removeFromId);
         setLocalId(null);
       } else {
-        const cardForAdd = localId ? { ...card, _id: localId } : { ...card, _id: undefined };
+        const cardForAdd = localId ? { ...activeCard, _id: localId } : { ...activeCard, _id: undefined };
         const saved = typeof onAddCard === 'function' ? await onAddCard(cardForAdd, selectedListId, { quantity: String(newQty), condition, priority }) : null;
         if (saved?._id) setLocalId(saved._id);
       }
@@ -45,41 +111,75 @@ function CardDetailsModal({ card, onClose, lists = [], defaultListId = '', onAdd
     Lorcana: 'Lorcana',
     Riftbound: 'riftbound',
     'One Piece': 'OnePiece',
-  }[card.game] || 'Pokemon';
-  const cardmarketQuery = [card.name, card.setCode || card.set].filter(Boolean).join(' ').trim();
-  const cardmarketUrl = `https://www.cardmarket.com/en/${cardmarketGamePath}/Products/Search?searchString=${encodeURIComponent(cardmarketQuery)}`;
+  }[activeCard.game] || 'Pokemon';
+  const cardmarketQuery = [activeCard.name, activeCard.setCode || activeCard.set].filter(Boolean).join(' ').trim();
+  const cardmarketUrl = activeCard.cardmarketUrl || `https://www.cardmarket.com/en/${cardmarketGamePath}/Products/Search?searchString=${encodeURIComponent(cardmarketQuery)}`;
+
+  async function handleReportBrokenLink(e) {
+    e.preventDefault();
+    if (linkReported || linkReporting) return;
+    setLinkReporting(true);
+    try {
+      await fetch('/api/broken-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          game: activeCard.game || '',
+          cardName: activeCard.name || '',
+          setCode: activeCard.setCode || activeCard.set || '',
+          cardmarketUrl,
+        }),
+      });
+      setLinkReported(true);
+    } finally {
+      setLinkReporting(false);
+    }
+  }
 
   const details = [
-    { label: 'Name', value: card.name },
-    { label: 'Set', value: card.set },
-    { label: 'Set Code', value: card.setCode },
-    { label: 'Number', value: card.number },
-    { label: 'Rarity', value: card.rarity },
-    { label: 'Type', value: card.typeLine },
-    { label: 'Language', value: card.language && card.language !== 'EN' ? card.language : '' },
-    { label: 'Image', value: card.imageFallbackUsed ? `Fallback (${card.imageFallbackLabel || card.imageLanguage || 'EN'})` : '' },
-    { label: 'Foil', value: card.foil ? 'Yes' : '' },
-    { label: 'Priority', value: card.priority },
-    { label: 'Max Price', value: card.maxPrice ? String(card.maxPrice) : '' },
+    { label: 'Name', value: activeCard.name },
+    { label: 'Set', value: activeCard.set },
+    { label: 'Set Code', value: activeCard.setCode },
+    { label: 'Number', value: activeCard.number },
+    { label: 'Rarity', value: activeCard.rarity },
+    { label: 'Type', value: activeCard.typeLine },
+    { label: 'Language', value: activeCard.language && activeCard.language !== 'EN' ? activeCard.language : '' },
+    { label: 'Image', value: activeCard.imageFallbackUsed ? `Fallback (${activeCard.imageFallbackLabel || activeCard.imageLanguage || 'EN'})` : '' },
+    { label: 'Foil', value: activeCard.foil ? 'Yes' : '' },
+    { label: 'Priority', value: activeCard.priority },
+    { label: 'Max Price', value: activeCard.maxPrice ? String(activeCard.maxPrice) : '' },
   ].filter(item => String(item.value || '').trim());
 
-  const description = String(card.description || '').trim();
-  const notes = String(card.notes || '').trim();
+  const description = String(activeCard.description || '').trim();
+  const notes = String(activeCard.notes || '').trim();
 
   return (
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal card-details-modal">
         <div className="card-details-head">
           <h2>Card Details</h2>
+          {allVariants.length > 1 && (
+            <div className="variant-nav">
+              <button className="variant-nav-btn" onClick={() => navigateToVariant(Math.max(0, activeIdx - 1))} disabled={activeIdx === 0}>‹</button>
+              <span className="variant-nav-label">{activeCard.name}</span>
+              <button className="variant-nav-btn" onClick={() => navigateToVariant(Math.min(allVariants.length - 1, activeIdx + 1))} disabled={activeIdx === allVariants.length - 1}>›</button>
+            </div>
+          )}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <a className="market-link" href={cardmarketUrl} target="_blank" rel="noopener noreferrer">↗ Cardmarket</a>
+            <button
+              className="btn-link-report"
+              onClick={handleReportBrokenLink}
+              disabled={linkReported || linkReporting}
+              title="Report this Cardmarket link as broken"
+            >{linkReported ? '✓ Reported' : linkReporting ? '…' : '⚑ Broken link?'}</button>
             <button className="btn-cancel" onClick={onClose}>Close</button>
           </div>
         </div>
 
         <div className="card-details-content">
           <div className="card-details-image-wrap">
-            <CardImage card={card} />
+            <CardImage card={activeCard} />
           </div>
 
           {typeof onAddCard === 'function' ? (
