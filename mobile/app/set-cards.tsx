@@ -259,6 +259,7 @@ export default function SetCardsScreen() {
         </View>
       </View>
       <Text style={styles.subtitle}>{[game, lang, liveConnected ? 'Live' : 'Offline sync'].join(' • ')}</Text>
+      <Text style={styles.subtitle}>Owned: {filteredOwned.length} / {filteredCards.length}</Text>
       {syncMessage ? <Text style={styles.syncMessage}>{syncMessage}</Text> : null}
 
       <View style={styles.controlRow}>
