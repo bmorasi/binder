@@ -2,6 +2,7 @@ function AppHeader({
   connected,
   nickname,
   profilePicture,
+  onOpenSettings,
 }) {
   return (
     <div className="header">
@@ -31,6 +32,7 @@ function AppHeader({
       <div className="header-right">
         <div className={`conn-dot${connected ? ' on' : ''}`} title={connected ? 'Live sync' : 'Connecting…'} />
         <span className="conn-label">{connected ? 'Live' : 'Connecting…'}</span>
+        <button className="header-settings-btn" onClick={onOpenSettings} title="Settings">⚙</button>
       </div>
     </div>
   );

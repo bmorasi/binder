@@ -406,6 +406,12 @@ const postSchema = new mongoose.Schema({
   },
   likes:      { type: [String], default: [] },
   reports:    { type: [String], default: [] },
+  reportDetails: [{
+    userId:    { type: String, required: true },
+    reason:    { type: String, default: '' },
+    notes:     { type: String, default: '', maxlength: 500 },
+    createdAt: { type: Date, default: Date.now },
+  }],
   comments:   [{
     userId:   { type: String, required: true },
     text:     { type: String, required: true, maxlength: 1000 },
@@ -998,10 +1004,9 @@ async function appendScanFeedback(payload) {
   await fs.appendFile(SCAN_FEEDBACK_FILE, entry, "utf8");
 }
 
-// ─── Claude Vision card extraction ───────────────────────────────────────────
-const CLAUDE_MODEL = process.env.CLAUDE_SCAN_MODEL || "claude-haiku-4-5";
-const CLAUDE_API_URL = "https://api.anthropic.com/v1/messages";
-const CLAUDE_VERSION = "2023-06-01";
+// ─── Gemini Vision card extraction ──────────────────────────────────────────
+const GEMINI_MODEL = process.env.GEMINI_SCAN_MODEL || "gemini-2.0-flash";
+const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 const VISION_PROMPT = [
   "You are an expert trading card identifier.",
   "The image may contain one or more TCG cards (Magic: The Gathering, Pokémon, Yu-Gi-Oh!, Lorcana, Riftbound, One Piece, etc.).",
@@ -1126,39 +1131,35 @@ function scoreVisionCandidate(card, extracted) {
   return { confidence: score, confidencePct: Math.round(score * 100) };
 }
 
-async function extractCardsWithClaude({ apiKey, base64Image, mediaType, hintedGame }) {
+async function extractCardsWithGemini({ apiKey, base64Image, mediaType, hintedGame }) {
   const hintLine = hintedGame ? `\nHint: the user expects the game "${hintedGame}" — use this only as a tiebreaker.` : "";
   const payload = {
-    model: CLAUDE_MODEL,
-    max_tokens: 4096,
-    messages: [{
-      role: "user",
-      content: [
-        { type: "image", source: { type: "base64", media_type: mediaType, data: base64Image } },
-        { type: "text", text: VISION_PROMPT + hintLine },
+    contents: [{
+      parts: [
+        { inline_data: { mime_type: mediaType, data: base64Image } },
+        { text: VISION_PROMPT + hintLine },
       ],
     }],
+    generationConfig: { maxOutputTokens: 4096, temperature: 0 },
   };
 
-  const res = await fetch(CLAUDE_API_URL, {
+  const url = `${GEMINI_API_URL}?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(url, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": CLAUDE_VERSION,
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
 
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    throw new Error(`Claude API ${res.status}: ${body.slice(0, 300)}`);
+    throw new Error(`Gemini API ${res.status}: ${body.slice(0, 300)}`);
   }
 
   const data = await res.json();
-  const text = Array.isArray(data?.content)
-    ? data.content.filter((c) => c?.type === "text").map((c) => c.text || "").join("\n")
-    : "";
+  const text = data?.candidates?.[0]?.content?.parts
+    ?.filter(p => p.text)
+    .map(p => p.text)
+    .join("\n") || "";
   return parseVisionExtractions(text);
 }
 
@@ -1278,11 +1279,11 @@ app.post("/api/scan-card", upload.single("image"), async (req, res) => {
     return res.status(400).json({ error: "Missing image file" });
   }
 
-  const apiKey = process.env.ANTHROPIC_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     return res.status(503).json({
       error: "Vision scanner not configured",
-      detail: "ANTHROPIC_API_KEY is not set on the server.",
+      detail: "GEMINI_API_KEY is not set on the server.",
     });
   }
 
@@ -1290,7 +1291,7 @@ app.post("/api/scan-card", upload.single("image"), async (req, res) => {
     const mediaType = detectImageMediaType(req.file.buffer, req.file.mimetype);
     const base64Image = req.file.buffer.toString("base64");
 
-    const extractions = await extractCardsWithClaude({
+    const extractions = await extractCardsWithGemini({
       apiKey,
       base64Image,
       mediaType,
@@ -2564,6 +2565,7 @@ app.post("/api/posts/:postId/like", async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+});
 
 app.post("/api/posts/:postId/report", async (req, res) => {
   try {
@@ -2573,15 +2575,41 @@ app.post("/api/posts/:postId/report", async (req, res) => {
     const post = await Post.findById(postId);
     if (!post) return res.status(404).json({ error: "Post not found" });
     if (post.userId === userId) return res.status(400).json({ error: "Cannot report your own post" });
+    const reason = String(req.body?.reason || '').trim().slice(0, 100);
+    const notes  = String(req.body?.notes  || '').trim().slice(0, 500);
     if (!post.reports.includes(userId)) {
       post.reports.push(userId);
-      await post.save();
     }
+    // Upsert reportDetails entry for this user
+    const existing = (post.reportDetails || []).find(r => r.userId === userId);
+    if (existing) {
+      existing.reason = reason;
+      existing.notes  = notes;
+      existing.createdAt = new Date();
+    } else {
+      post.reportDetails.push({ userId, reason, notes });
+    }
+    await post.save();
     res.json({ reported: true, reports: post.reports.length });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
+
+app.delete("/api/posts/:postId/report", async (req, res) => {
+  try {
+    const postId = req.params.postId;
+    const userId = String(req.body?.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const post = await Post.findById(postId);
+    if (!post) return res.status(404).json({ error: "Post not found" });
+    post.reports = post.reports.filter(id => id !== userId);
+    post.reportDetails = (post.reportDetails || []).filter(r => r.userId !== userId);
+    await post.save();
+    res.json({ reported: false, reports: post.reports.length });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 app.post("/api/posts/:postId/comments", async (req, res) => {
@@ -2611,6 +2639,7 @@ app.delete("/api/posts/:postId", async (req, res) => {
     const post = await Post.findById(postId);
     if (!post) return res.status(404).json({ error: "Post not found" });
     if (post.userId !== userId) return res.status(403).json({ error: "Not your post" });
+    if (post.imageUrl) await deleteFromR2(post.imageUrl);
     await Post.deleteOne({ _id: postId });
     res.json({ ok: true });
   } catch (err) {

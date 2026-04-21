@@ -410,6 +410,10 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
       return raw ? new Set(JSON.parse(raw)) : new Set();
     } catch { return new Set(); }
   });
+  const [confirmReportPost, setConfirmReportPost] = useState(null);
+  const [reportReason, setReportReason] = useState('');
+  const [reportNotes, setReportNotes] = useState('');
+  const [confirmDeletePost, setConfirmDeletePost] = useState(null);
   const fileInputRef = useRef(null);
   const myId = (typeof CLIENT_ID !== 'undefined') ? CLIENT_ID : '';
 
@@ -544,19 +548,46 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
   }
 
   async function deletePost(post) {
-    if (!window.confirm('Delete this post?')) return;
-    try {
-      const res = await API.deletePost(post._id);
-      if (res && !res.error) setPosts(list => list.filter(p => p._id !== post._id));
-    } catch (err) {
-      showToast && showToast(err?.message || 'Could not delete.', true);
-    }
+    setConfirmDeletePost(post);
+  }
+
+  async function doDeletePost(post) {
+    setConfirmDeletePost(null);
+    // Optimistically remove from list
+    setPosts(list => list.filter(p => p._id !== post._id));
+    // Give the user a timed undo window
+    let undone = false;
+    const undoTimer = setTimeout(async () => {
+      if (undone) return;
+      try {
+        const res = await API.deletePost(post._id);
+        if (res?.error) {
+          // Deletion failed — restore post
+          setPosts(list => [post, ...list].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)));
+          showToast && showToast(res.error, true);
+        }
+      } catch (err) {
+        setPosts(list => [post, ...list].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)));
+        showToast && showToast(err?.message || 'Could not delete.', true);
+      }
+    }, 5000);
+    showToast && showToast(
+      'Post deleted.',
+      false,
+      { label: 'Undo', onClick: () => { undone = true; clearTimeout(undoTimer); setPosts(list => [post, ...list].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))); } }
+    );
   }
 
   async function reportPost(post) {
-    if (!window.confirm('Report this post as inappropriate? It will be hidden from your feed.')) return;
+    setReportReason('');
+    setReportNotes('');
+    setConfirmReportPost(post);
+  }
+
+  async function doReportPost(post, reason, notes) {
+    setConfirmReportPost(null);
     try {
-      const res = await API.reportPost(post._id);
+      const res = await API.reportPost(post._id, reason, notes);
       if (res && !res.error) {
         setPosts(list => list.map(p => {
           if (p._id !== post._id) return p;
@@ -569,6 +600,24 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
       }
     } catch (err) {
       showToast && showToast(err?.message || 'Could not report.', true);
+    }
+  }
+
+  async function unreportPost(post) {
+    try {
+      const res = await API.unreportPost(post._id);
+      if (res && !res.error) {
+        setPosts(list => list.map(p => {
+          if (p._id !== post._id) return p;
+          const reports = (p.reports || []).filter(id => id !== myId);
+          return { ...p, reports };
+        }));
+        showToast && showToast('Report removed.');
+      } else {
+        throw new Error(res?.error || 'Could not undo report.');
+      }
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not undo report.', true);
     }
   }
 
@@ -805,10 +854,10 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
                     {reportedByMe ? (
                       <button
                         type="button"
-                        className="post-action"
-                        onClick={() => toggleUnlock(post._id)}
+                        className="post-action post-action-report"
+                        onClick={() => unreportPost(post)}
                       >
-                        {unlockedPosts.has(post._id) ? '🙈 Re-hide' : '👁 Unlock'}
+                        ⚑ Undo Report
                       </button>
                     ) : (
                       !isMine && (
@@ -862,6 +911,57 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
         )}
       </div>
       </>
+      )}
+      {confirmReportPost && (
+        <div className="overlay" onClick={e => e.target === e.currentTarget && setConfirmReportPost(null)}>
+          <div className="modal">
+            <h2>Report post?</h2>
+            <p style={{ marginBottom: 12, color: 'var(--text2)', fontSize: 14 }}>
+              This post will be marked as inappropriate and hidden from your feed.
+            </p>
+            <div className="field" style={{ marginBottom: 12 }}>
+              <label>Reason</label>
+              <select value={reportReason} onChange={e => setReportReason(e.target.value)}>
+                <option value="">Select a reason…</option>
+                <option value="spam">Spam or misleading</option>
+                <option value="harassment">Harassment or bullying</option>
+                <option value="hate">Hate speech or discrimination</option>
+                <option value="inappropriate">Inappropriate content</option>
+                <option value="misinformation">Misinformation</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <div className="field" style={{ marginBottom: 16 }}>
+              <label>Additional notes <span style={{ color: 'var(--text3)', fontWeight: 400 }}>(optional)</span></label>
+              <textarea
+                value={reportNotes}
+                onChange={e => setReportNotes(e.target.value)}
+                maxLength={500}
+                rows={3}
+                placeholder="Any additional context…"
+                style={{ resize: 'vertical', minHeight: 64 }}
+              />
+            </div>
+            <div className="modal-actions">
+              <button type="button" className="btn-cancel" onClick={() => setConfirmReportPost(null)}>Cancel</button>
+              <button type="button" className="btn-danger" onClick={() => doReportPost(confirmReportPost, reportReason, reportNotes)}>Report</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {confirmDeletePost && (
+        <div className="overlay" onClick={e => e.target === e.currentTarget && setConfirmDeletePost(null)}>
+          <div className="modal">
+            <h2>Delete post?</h2>
+            <p style={{ marginBottom: 16, color: 'var(--text2)', fontSize: 14 }}>
+              This will permanently delete your post. You'll have 5 seconds to undo after confirming.
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="btn-cancel" onClick={() => setConfirmDeletePost(null)}>Cancel</button>
+              <button type="button" className="btn-danger" onClick={() => doDeletePost(confirmDeletePost)}>Delete</button>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );
