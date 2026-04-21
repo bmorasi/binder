@@ -196,6 +196,27 @@ const API = {
       sinceFriends: sinceFriends || '',
     })
   ),
+  getNotificationInbox: ({ limit } = {}) => requestJson(
+    appendQuery('/api/notifications/inbox', { userId: CLIENT_ID, limit: limit || '' })
+  ),
+  markNotificationsRead: (ids) => requestJson('/api/notifications/mark-read', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, ids }),
+  }),
+  markAllNotificationsRead: () => requestJson('/api/notifications/mark-all-read', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID }),
+  }),
+  clearAllNotifications: () => requestJson(
+    appendQuery('/api/notifications/clear-all', { userId: CLIENT_ID }),
+    { method: 'DELETE' }
+  ),
+  getNotifPrefs: () => requestJson(appendQuery('/api/notification-prefs', { userId: CLIENT_ID })),
+  saveNotifPrefs: (prefs) => requestJson('/api/notification-prefs', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, ...prefs }),
+  }),
+  getAppUpdates: () => requestJson('/api/app-updates'),
   listConventions: ({ mineOnly, attendingOnly, region } = {}) => requestJson(
     appendQuery('/api/conventions', {
       userId: CLIENT_ID,
