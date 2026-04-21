@@ -187,6 +187,8 @@ function App() {
   const [profileShareOpen, setProfileShareOpen] = useState(false);
   const [createListOpen, setCreateListOpen] = useState(false);
   const [previewCard, setPreviewCard] = useState(null);
+  const [previewVariants, setPreviewVariants] = useState([]);
+  const openPreview = (card, variants) => { setPreviewCard(card); setPreviewVariants(Array.isArray(variants) ? variants : []); };
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
   const [filterGame, setFilterGame] = useState('');
@@ -766,7 +768,7 @@ function App() {
           addCardToList={openAddCardConfirm}
           removeCardFromList={removeCardFromList}
           onBackToSets={backToSetsFromCards}
-          onPreviewCard={setPreviewCard}
+          onPreviewCard={openPreview}
           onOpenCreateList={() => setCreateListOpen(true)}
           initialQuery={pendingSearchQuery}
           onInitialQueryConsumed={() => setPendingSearchQuery(null)}
@@ -864,7 +866,7 @@ function App() {
           onPreviewCard={(card) => { if (activeList) setTargetList(activeList); setPreviewCard(card); }}
         />
       )}
-      {previewCard && <CardDetailsModal card={previewCard} onClose={() => setPreviewCard(null)} lists={lists} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} onRemoveCard={removeCardFromList} />}
+      {previewCard && <CardDetailsModal card={previewCard} variants={previewVariants} onClose={() => { setPreviewCard(null); setPreviewVariants([]); }} lists={lists} allCards={cards} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} onRemoveCard={removeCardFromList} />}
       {shareOpen && <ShareModal listName={lists.find(l => l.id === activeList)?.name || ''} listId={activeList} itemCount={activeCards.length} onClose={() => setShareOpen(false)} manualLists={manualLists} />}
       {profileShareOpen && <ShareModal profile onClose={() => setProfileShareOpen(false)} manualLists={manualLists} nickname={nickname} />}
       {createListOpen && (
