@@ -148,7 +148,6 @@ function CardSearchField({ game, onSelect }) {
 function CardModal({ mode, initial, onSave, onClose, saving }) {
   const blank = { name:'', set:'', setCode:'', game:'MTG', quantity:1, condition:'NM', language:'EN', foil:false, notes:'', priority:'medium', maxPrice:'', imageUrl:'', apiId:'', typeLine:'', rarity:'' };
   const [form, setForm]           = useState(initial ? { ...blank, ...initial } : blank);
-  const [manualMode, setManualMode] = useState(!!initial);
   const [selectedCard, setSelectedCard] = useState(
     initial?.imageUrl ? { name:initial.name, set:initial.set, imageUrl:initial.imageUrl, rarity:initial.rarity, typeLine:initial.typeLine } : null
   );
@@ -170,12 +169,10 @@ function CardModal({ mode, initial, onSave, onClose, saving }) {
       rarity:   card.rarity  || '',
       list:     mode || p.list,
     }));
-    setManualMode(true);
   }
 
   function clearCard() {
     setSelectedCard(null);
-    setManualMode(false);
     setForm(p => ({ ...p, name:'', set:'', imageUrl:'', apiId:'', typeLine:'', rarity:'' }));
   }
 
@@ -186,21 +183,16 @@ function CardModal({ mode, initial, onSave, onClose, saving }) {
         {!initial && (
           <div className="field" style={{marginBottom:14}}>
             <label>Game</label>
-            <select value={form.game} onChange={e => { f('game', e.target.value); setManualMode(false); setSelectedCard(null); }}>
+            <select value={form.game} onChange={e => { f('game', e.target.value); setSelectedCard(null); }}>
               {TCG_GAMES.map(g => <option key={g}>{g}</option>)}
             </select>
           </div>
         )}
-        {!manualMode && !initial && (
-          <>
-            <div className="field">
-              <label>Search card</label>
-              <CardSearchField game={form.game} onSelect={pickCard} />
-            </div>
-            <div className="manual-link" onClick={() => setManualMode(true)}>
-              Enter manually instead
-            </div>
-          </>
+        {!selectedCard && !initial && (
+          <div className="field">
+            <label>Search card</label>
+            <CardSearchField game={form.game} onSelect={pickCard} />
+          </div>
         )}
         {selectedCard && (
           <div className="selected-card-preview" style={{marginBottom:14}}>
@@ -215,7 +207,7 @@ function CardModal({ mode, initial, onSave, onClose, saving }) {
             {!initial && <button className="scp-clear" onClick={clearCard} title="Change card">✕</button>}
           </div>
         )}
-        {(manualMode || initial) && (<>
+        {(selectedCard || initial) && (<>
           <div className="field">
             <label>Card name *</label>
             <input value={form.name} onChange={e => f('name', e.target.value)} placeholder="e.g. Black Lotus" autoFocus={!selectedCard} />
@@ -280,7 +272,7 @@ function CardModal({ mode, initial, onSave, onClose, saving }) {
         </>)}
         <div className="modal-actions">
           <button className="btn-cancel" onClick={onClose}>Cancel</button>
-          <button className="btn-save" disabled={!form.name.trim() || saving || (!manualMode && !initial && SEARCHABLE.has(form.game))}
+          <button className="btn-save" disabled={!form.name.trim() || saving}
             onClick={() => onSave({ ...form, list: mode })}>
             {saving ? 'Saving…' : 'Save card'}
           </button>
