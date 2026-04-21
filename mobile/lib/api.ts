@@ -14,8 +14,12 @@ export type BinderCard = {
   quantity?: number;
   condition?: string;
   foil?: boolean;
+  graded?: boolean;
+  gradedCompany?: string;
+  gradedGrade?: string;
   notes?: string;
   priority?: 'high' | 'medium' | 'low';
+  maxPrice?: number | null;
   list?: string;
   listId?: string;
   apiId?: string;
@@ -105,9 +109,32 @@ type AddCardPayload = BinderCard & {
   userId: string;
   condition?: string;
   foil?: boolean;
+  graded?: boolean;
+  gradedCompany?: string;
+  gradedGrade?: string;
   notes?: string;
   priority?: 'high' | 'medium' | 'low';
   maxPrice?: number | null;
+};
+
+export type CardPricesResponse = {
+  sources: string[];
+  cardmarket?: {
+    updatedAt: string;
+    variants: Record<string, { averageSell?: number | null; low?: number | null; trend?: number | null; avg1?: number | null; avg7?: number | null; avg30?: number | null }>;
+  };
+  tcgplayer?: {
+    updatedAt: string;
+    variants: Record<string, { low?: number | null; mid?: number | null; high?: number | null; market?: number | null; directLow?: number | null }>;
+  };
+  scryfall?: {
+    updatedAt?: string;
+    variants: Record<string, { market?: number | null }>;
+  };
+  ygoprodeck?: {
+    updatedAt?: string;
+    variants: Record<string, { market?: number | null }>;
+  };
 };
 
 export const BinderApi = {
@@ -196,5 +223,76 @@ export const BinderApi = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code }),
+    }),
+  getCardPrices: (name: string, game: string, setCode = '', apiId = '') =>
+    requestJson<CardPricesResponse>(appendQuery('/api/card-prices', { name, game, setCode, apiId })),
+  getMyLists: (userId: string) =>
+    requestJson<Array<{ _id: string; name: string; isWishlist?: boolean; isPrivate?: boolean; logoUrl?: string }>>(appendQuery('/api/my-lists', { userId })),
+  upsertUser: (userId: string, data: { nickname?: string; profilePicture?: string }) =>
+    requestJson<{ ok: boolean }>('/api/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, ...data }),
+    }),
+  searchUsers: (q: string, userId: string) =>
+    requestJson<Array<{ userId: string; nickname?: string; profilePicture?: string }>>(appendQuery('/api/users/search', { q, userId })),
+  getFriends: (userId: string) =>
+    requestJson<Array<{ friendId: string; nickname?: string; profilePicture?: string }>>(appendQuery('/api/friends', { userId })),
+  getFriendRequests: (userId: string) =>
+    requestJson<{ incoming: any[]; outgoing: any[] }>(appendQuery('/api/friend-requests', { userId })),
+  sendFriendRequest: (fromUserId: string, toUserId: string) =>
+    requestJson<{ ok: boolean }>('/api/friend-requests', {\n      method: 'POST',\n      headers: { 'Content-Type': 'application/json' },\n      body: JSON.stringify({ fromUserId, toUserId }),\n    }),
+  respondFriendRequest: (requestId: string, action: 'accept' | 'decline', userId: string) =>
+    requestJson<{ ok: boolean }>(`/api/friend-requests/${requestId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, userId }),
+    }),
+  removeFriend: (userId: string, friendId: string) =>
+    requestJson<{ ok: boolean }>(`/api/friends/${friendId}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId }),
+    }),
+  getPosts: (userId: string, scope: 'global' | 'friends' = 'global', sort: 'top' | 'recent' = 'recent', page = 1) =>
+    requestJson<any[]>(appendQuery('/api/posts', { userId, scope, sort, page: String(page) })),
+  createPost: async (formData: FormData) => {
+    const clientId = await getClientId();
+    const res = await fetch(`${API_BASE_URL}/api/posts`, {
+      method: 'POST',
+      headers: { 'X-Client-Id': clientId },
+      body: formData,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+    return data;
+  },
+  likePost: (postId: string, userId: string) =>
+    requestJson<{ ok: boolean }>(`/api/posts/${postId}/like`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId }),
+    }),
+  deletePost: (postId: string, userId: string) =>
+    requestJson<{ ok: boolean }>(`/api/posts/${postId}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId }),
+    }),
+  getNotifications: (userId: string) =>
+    requestJson<any[]>(appendQuery('/api/notifications', { userId })),
+  markNotificationsRead: (userId: string, ids?: string[]) =>
+    requestJson<{ ok: boolean }>('/api/notifications/read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, ids }),
+    }),
+  getNotifPrefs: (userId: string) =>
+    requestJson<Record<string, boolean>>(appendQuery('/api/notif-prefs', { userId })),
+  setNotifPrefs: (userId: string, prefs: Record<string, boolean>) =>
+    requestJson<{ ok: boolean }>('/api/notif-prefs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, ...prefs }),
     }),
 };
