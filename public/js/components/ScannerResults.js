@@ -1,116 +1,94 @@
 function ScannerResults({ detections, onSelectCard, onClose, targetList, lists, isInList, addCardToList, removeCardFromList }) {
-  const list = Array.isArray(detections) ? detections : [];
-  const [altOpen, setAltOpen] = useState({});
-  if (!list.length) return null;
+  if (!Array.isArray(detections) || !detections.length) return null;
 
-  const targetListMeta = lists.find(l => l.id === targetList) || { name: 'collection' };
-
-  function toggleAlt(idx) {
-    setAltOpen(prev => ({ ...prev, [idx]: !prev[idx] }));
+  // Flatten all matches across detections, deduplicate, sort by confidence desc
+  const seen = new Set();
+  const allMatches = [];
+  for (const detection of detections) {
+    for (const card of (detection?.matches || [])) {
+      const key = card.apiId || `${card.name}-${card.setCode}-${card.game}`;
+      if (!seen.has(key)) { seen.add(key); allMatches.push(card); }
+    }
   }
+  allMatches.sort((a, b) => (b.confidence || 0) - (a.confidence || 0));
 
-  const cardCount = list.length;
-  const gridClass = cardCount === 1
-    ? 'scanner-detections scanner-detections-1'
-    : cardCount <= 4
-      ? 'scanner-detections scanner-detections-2'
-      : 'scanner-detections scanner-detections-3';
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const top = allMatches[selectedIdx] || allMatches[0];
+  const targetListMeta = lists.find(l => l.id === targetList) || { name: 'collection' };
+  const cardInList = top && isInList(top, targetList);
+
+  if (!top) return null;
 
   return (
-    <div className="scanner-results-overlay">
+    <div className="scanner-results-overlay" style={{ zIndex: 200 }}>
       <div className="scanner-results-head">
-        <h2>{cardCount === 1 ? 'Card detected' : `${cardCount} cards detected`}</h2>
+        <h2>{allMatches.length === 1 ? '1 match found' : `${allMatches.length} matches found`}</h2>
         <button className="btn-cancel" onClick={onClose}>Close</button>
       </div>
 
-      <div className="scanner-results-content">
-        <div className={gridClass}>
-          {list.map((detection, idx) => {
-            const extracted = detection?.extracted || {};
-            const matches = Array.isArray(detection?.matches) ? detection.matches : [];
-            const top = matches[0];
-            const alternates = matches.slice(1, 6);
-            const lang = String(extracted.language || '').toUpperCase();
-            const isOpen = !!altOpen[idx];
+      <div className="scanner-results-content" style={{ alignItems: 'center' }}>
+        <div className="scanner-detections scanner-detections-1">
+          <div className="scanner-detection-card">
+            {top.imageUrl ? (
+              <img src={top.imageUrl} alt={top.name} className="scanner-detection-image" onClick={() => onSelectCard && onSelectCard(top)} style={{ cursor: 'pointer' }} />
+            ) : (
+              <div className="scanner-detection-image scanner-no-image">No image</div>
+            )}
 
-            return (
-              <div key={`detection-${idx}`} className="scanner-detection-card">
-                <div className="scanner-detection-head">
-                  <div className="scanner-detection-title">
-                    {extracted.name || top?.name || 'Unknown card'}
-                    {lang && lang !== 'EN' && <span className="scanner-detection-lang">{lang}</span>}
+            <div className="scanner-detection-body">
+              <div className="scanner-detection-name">{top.name}</div>
+              <div className="scanner-detection-meta">
+                {top.game}{top.set ? ` • ${top.set}` : ''}{top.setCode ? ` (${top.setCode})` : ''}
+              </div>
+              {top.confidencePct != null && (
+                <div className="scanner-detection-confidence">{top.confidencePct}% match</div>
+              )}
+
+              <div className="scanner-detection-actions">
+                <button className="add-btn" onClick={() => onSelectCard && onSelectCard(top)}>
+                  {cardInList ? `✓ In ${targetListMeta.name}` : `+ Add to ${targetListMeta.name}`}
+                </button>
+              </div>
+
+              {allMatches.length > 1 && (
+                <div style={{ marginTop: 10, borderTop: '1px solid var(--border)', paddingTop: 8 }}>
+                  <div style={{ fontSize: 11, color: 'var(--text3)', marginBottom: 6 }}>
+                    All matches ({allMatches.length})
                   </div>
-                  {extracted.code && <div className="scanner-detection-code">{extracted.code}</div>}
-                </div>
-
-                {top ? (
-                  <>
-                    {top.imageUrl ? (
-                      <img src={top.imageUrl} alt={top.name} className="scanner-detection-image" />
-                    ) : (
-                      <div className="scanner-detection-image scanner-no-image">No image</div>
-                    )}
-                    <div className="scanner-detection-body">
-                      <div className="scanner-detection-name">{top.name}</div>
-                      <div className="scanner-detection-meta">
-                        {top.game}{top.set ? ` • ${top.set}` : ''}{top.setCode ? ` (${top.setCode})` : ''}
-                      </div>
-                      {top.confidencePct ? (
-                        <div className="scanner-detection-confidence">{top.confidencePct}% match</div>
-                      ) : null}
-                      <div className="scanner-detection-actions">
-                        <button
-                          className="add-btn"
-                          onClick={() => onSelectCard(top)}
-                          disabled={!targetList}
-                        >
-                          ✓ Add to {targetListMeta.name}
-                        </button>
-                        {alternates.length > 0 && (
-                          <button
-                            type="button"
-                            className="btn-cancel scanner-alt-toggle"
-                            onClick={() => toggleAlt(idx)}
-                          >
-                            {isOpen ? 'Hide alternates' : `Alternates (${alternates.length})`}
-                          </button>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 220, overflowY: 'auto' }}>
+                    {allMatches.map((card, idx) => (
+                      <div
+                        key={card.apiId || `${card.name}-${card.setCode}-${card.game}-${idx}`}
+                        onClick={() => setSelectedIdx(idx)}
+                        style={{
+                          display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer',
+                          padding: '5px 6px', borderRadius: 'var(--rsm)',
+                          background: idx === selectedIdx ? 'var(--bg4)' : 'transparent',
+                          border: `1px solid ${idx === selectedIdx ? 'var(--gold)' : 'transparent'}`,
+                          transition: 'background .12s, border-color .12s',
+                        }}
+                      >
+                        {card.imageUrl ? (
+                          <img src={card.imageUrl} alt={card.name} style={{ width: 32, height: 44, objectFit: 'cover', borderRadius: 3, flexShrink: 0, background: 'var(--bg)' }} />
+                        ) : (
+                          <div style={{ width: 32, height: 44, borderRadius: 3, background: 'var(--bg3)', flexShrink: 0 }} />
+                        )}
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{card.name}</div>
+                          <div style={{ fontSize: 10, color: 'var(--text3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {card.game}{card.set ? ` • ${card.set}` : ''}{card.setCode ? ` (${card.setCode})` : ''}
+                          </div>
+                        </div>
+                        {card.confidencePct != null && (
+                          <div style={{ fontSize: 11, color: 'var(--gold2)', fontWeight: 600, flexShrink: 0 }}>{card.confidencePct}%</div>
                         )}
                       </div>
-                    </div>
-                    {isOpen && alternates.length > 0 && (
-                      <div className="scanner-alt-grid">
-                        {alternates.map(card => (
-                          <div
-                            key={`alt-${idx}-${card.apiId || card.name}-${card.setCode || ''}`}
-                            className="scanner-alt-card"
-                            onClick={() => onSelectCard(card)}
-                          >
-                            {card.imageUrl ? (
-                              <img src={card.imageUrl} alt={card.name} className="scanner-alt-image" />
-                            ) : (
-                              <div className="scanner-alt-image scanner-no-image">No img</div>
-                            )}
-                            <div className="scanner-alt-body">
-                              <div className="scanner-alt-name">{card.name}</div>
-                              <div className="scanner-alt-meta">{card.game}</div>
-                              {card.confidencePct ? (
-                                <div className="scanner-alt-confidence">{card.confidencePct}%</div>
-                              ) : null}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div className="scanner-detection-empty">
-                    <p>No matches found in our databases.</p>
-                    {extracted.name && <p className="scanner-detection-meta">AI read: "{extracted.name}"{extracted.code ? ` • ${extracted.code}` : ''}</p>}
+                    ))}
                   </div>
-                )}
-              </div>
-            );
-          })}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </div>

@@ -1152,6 +1152,12 @@ async function extractCardsWithGemini({ apiKey, base64Image, mediaType, hintedGa
 
   if (!res.ok) {
     const body = await res.text().catch(() => "");
+    if (res.status === 429) {
+      throw new Error("Scanner is temporarily rate-limited (free tier: 15 req/min). Please wait a moment and try again.");
+    }
+    if (res.status === 401 || res.status === 403) {
+      throw new Error("Gemini API key is invalid or expired. Please update GEMINI_API_KEY in .env.");
+    }
     throw new Error(`Gemini API ${res.status}: ${body.slice(0, 300)}`);
   }
 
@@ -1278,6 +1284,61 @@ app.post("/api/scan-card", upload.single("image"), async (req, res) => {
   if (!req.file?.buffer) {
     return res.status(400).json({ error: "Missing image file" });
   }
+
+  // ── MOCK MODE ── remove this block to re-enable real Gemini scanning ──────
+  {
+    const mockCard = {
+      apiId: "scryfall-b0faa7f2-b547-42c4-a810-839da50dadfe",
+      name: "Black Lotus",
+      set: "Alpha",
+      setCode: "LEA",
+      game: "MTG",
+      rarity: "rare",
+      typeLine: "Artifact",
+      imageUrl: "https://cards.scryfall.io/large/front/b/0/b0faa7f2-b547-42c4-a810-839da50dadfe.jpg",
+      description: "{T}, Sacrifice Black Lotus: Add three mana of any one color.",
+      condition: "NM",
+      language: "EN",
+      foil: false,
+      confidence: 0.99,
+      confidencePct: 99,
+    };
+    const mockCard2 = {
+      apiId: "scryfall-5f8287b1-5bb6-4baf-95cc-d27c7b8f4315",
+      name: "Black Lotus",
+      set: "Beta",
+      setCode: "LEB",
+      game: "MTG",
+      rarity: "rare",
+      typeLine: "Artifact",
+      imageUrl: "https://cards.scryfall.io/large/front/5/f/5f8287b1-5bb6-4baf-95cc-d27c7b8f4315.jpg",
+      description: "{T}, Sacrifice Black Lotus: Add three mana of any one color.",
+      condition: "NM",
+      language: "EN",
+      foil: false,
+      confidence: 0.85,
+      confidencePct: 85,
+    };
+    const detection = {
+      extracted: { name: "Black Lotus", game: "MTG", set: "Alpha", code: "LEA", language: "EN" },
+      queries: ["Black Lotus"],
+      matches: [mockCard, mockCard2],
+      bestConfidence: mockCard.confidence,
+      bestConfidencePct: mockCard.confidencePct,
+    };
+    return res.json({
+      source: "vision",
+      detections: [detection],
+      game: "MTG",
+      queryUsed: "Black Lotus",
+      queries: ["Black Lotus"],
+      matches: [mockCard, mockCard2],
+      bestConfidence: mockCard.confidence,
+      bestConfidencePct: mockCard.confidencePct,
+      ocrText: "",
+    });
+  }
+  // ── END MOCK MODE ──────────────────────────────────────────────────────────
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
