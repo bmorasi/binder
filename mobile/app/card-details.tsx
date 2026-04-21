@@ -6,7 +6,7 @@ import { BinderApi } from '@/lib/api';
 import { getAllLists, MobileList } from '@/lib/lists';
 import { getSessionState } from '@/lib/session';
 
-const CONDITIONS = ['NM', 'LN', 'SL', 'MP', 'HP', 'DMG'];
+const CONDITIONS = ['NM', 'LP', 'MP', 'HP', 'DMG'];
 
 export default function CardDetailsScreen() {
   const params = useLocalSearchParams<{
@@ -24,8 +24,12 @@ export default function CardDetailsScreen() {
     quantity?: string;
     condition?: string;
     foil?: string;
+    graded?: string;
+    gradedCompany?: string;
+    gradedGrade?: string;
     notes?: string;
     priority?: string;
+    maxPrice?: string;
     listId?: string;
   }>();
 
@@ -33,14 +37,18 @@ export default function CardDetailsScreen() {
   const initialQuantity = Math.max(1, parseInt(String(params.quantity || '1'), 10) || 1);
   const initialCondition = String(params.condition || 'NM');
   const initialFoil = String(params.foil || '0') === '1';
+  const initialGraded = String(params.graded || '0') === '1';
+  const initialGradedCompany = String(params.gradedCompany || '');
+  const initialGradedGrade = String(params.gradedGrade || '');
   const initialNotes = String(params.notes || '');
   const initialPriority = String(params.priority || 'medium');
+  const initialMaxPrice = params.maxPrice ? parseFloat(params.maxPrice) : null;
   const initialListId = String(params.listId || 'collection');
 
   const [lists, setLists] = useState<MobileList[]>([]);
   const [currentCardId, setCurrentCardId] = useState(String(params.cardId || ''));
   const [showEditModal, setShowEditModal] = useState(false);
-  const [editForm, setEditForm] = useState({ quantity: initialQuantity, condition: initialCondition, foil: initialFoil, notes: initialNotes, priority: initialPriority, listId: initialListId });
+  const [editForm, setEditForm] = useState({ quantity: initialQuantity, condition: initialCondition, foil: initialFoil, graded: initialGraded, gradedCompany: initialGradedCompany, gradedGrade: initialGradedGrade, notes: initialNotes, priority: initialPriority, maxPrice: initialMaxPrice as number | null, listId: initialListId });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [marketPriceLoading, setMarketPriceLoading] = useState(false);
@@ -81,13 +89,17 @@ export default function CardDetailsScreen() {
       quantity: initialQuantity,
       condition: initialCondition,
       foil: initialFoil,
+      graded: initialGraded,
+      gradedCompany: initialGradedCompany,
+      gradedGrade: initialGradedGrade,
       notes: initialNotes,
       priority: initialPriority,
+      maxPrice: initialMaxPrice,
       listId: initialListId,
     });
     setError('');
     setShowEditModal(false);
-  }, [params.cardId, params.quantity, params.condition, params.foil, params.notes, params.priority, params.listId]);
+  }, [params.cardId, params.quantity, params.condition, params.foil, params.graded, params.gradedCompany, params.gradedGrade, params.notes, params.priority, params.maxPrice, params.listId]);
 
   const activeList = lists.find((list) => list.id === editForm.listId) || lists[0];
   const isWishlist = !!activeList?.isWishlist || activeList?.name?.toLowerCase() === 'wishlist';
@@ -106,7 +118,7 @@ export default function CardDetailsScreen() {
         imageUrl: String(params.imageUrl || ''),
         rarity: String(params.rarity || ''),
         typeLine: String(params.typeLine || ''),
-        language: editForm.listId.startsWith('wishlist') ? String(params.language || 'EN') : String(params.language || 'EN'),
+        language: String(params.language || 'EN'),
         apiId: '',
         description: String(params.description || ''),
         userId: session.userId,
@@ -115,9 +127,12 @@ export default function CardDetailsScreen() {
         quantity: editForm.quantity,
         condition: editForm.condition,
         foil: editForm.foil,
+        graded: editForm.graded,
+        gradedCompany: editForm.graded ? editForm.gradedCompany : undefined,
+        gradedGrade: editForm.graded ? editForm.gradedGrade : undefined,
         notes: editForm.notes,
         priority: isWishlist ? (editForm.priority as 'high' | 'medium' | 'low') : undefined,
-        maxPrice: null,
+        maxPrice: isWishlist ? (editForm.maxPrice ?? null) : null,
       };
 
       if (currentCardId) {
@@ -227,9 +242,11 @@ export default function CardDetailsScreen() {
               {renderRow('Quantity', String(editForm.quantity))}
               {renderRow('Condition', editForm.condition)}
               {editForm.foil && renderRow('Foil', 'Yes')}
+              {editForm.graded && renderRow('Graded', [editForm.gradedCompany, editForm.gradedGrade].filter(Boolean).join(' ') || 'Yes')}
               {renderRow('List', activeList?.name)}
               {editForm.notes && renderRow('Notes', editForm.notes)}
-              {editForm.priority !== 'medium' && renderRow('Priority', editForm.priority)}
+              {editForm.priority !== 'medium' && isWishlist && renderRow('Priority', editForm.priority)}
+              {isWishlist && editForm.maxPrice != null && renderRow('Max Price', `$${editForm.maxPrice.toFixed(2)}`)}
             </View>
           </View>
         )}
@@ -292,6 +309,42 @@ export default function CardDetailsScreen() {
                 </Pressable>
               </View>
 
+              <View style={styles.toggleRow}>
+                <Text style={styles.fieldLabel}>Graded</Text>
+                <Pressable
+                  style={[styles.toggleBtn, editForm.graded && styles.toggleBtnActive]}
+                  onPress={() => setEditForm({ ...editForm, graded: !editForm.graded })}
+                >
+                  <Text style={[styles.toggleBtnText, editForm.graded && styles.toggleBtnTextActive]}>
+                    {editForm.graded ? 'Yes' : 'No'}
+                  </Text>
+                </Pressable>
+              </View>
+
+              {editForm.graded && (
+                <>
+                  <View style={styles.field}>
+                    <Text style={styles.fieldLabel}>Grading Company</Text>
+                    <TextInput
+                      style={styles.fieldInput}
+                      value={editForm.gradedCompany}
+                      onChangeText={(v) => setEditForm({ ...editForm, gradedCompany: v })}
+                      placeholder="PSA, BGS, CGC…"
+                    />
+                  </View>
+                  <View style={styles.field}>
+                    <Text style={styles.fieldLabel}>Grade</Text>
+                    <TextInput
+                      style={styles.fieldInput}
+                      value={editForm.gradedGrade}
+                      onChangeText={(v) => setEditForm({ ...editForm, gradedGrade: v })}
+                      placeholder="10, 9.5, 9…"
+                      keyboardType="decimal-pad"
+                    />
+                  </View>
+                </>
+              )}
+
               <View style={styles.field}>
                 <Text style={styles.fieldLabel}>List</Text>
                 <View style={styles.selectRow}>
@@ -311,6 +364,22 @@ export default function CardDetailsScreen() {
                   ))}
                 </View>
               </View>
+
+              {isWishlist && (
+                <View style={styles.field}>
+                  <Text style={styles.fieldLabel}>Max Price (USD)</Text>
+                  <TextInput
+                    style={styles.fieldInput}
+                    value={editForm.maxPrice != null ? String(editForm.maxPrice) : ''}
+                    onChangeText={(v) => {
+                      const n = parseFloat(v);
+                      setEditForm({ ...editForm, maxPrice: Number.isFinite(n) ? n : null });
+                    }}
+                    placeholder="0.00"
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+              )}
 
               {isWishlist && (
                 <View style={styles.field}>
@@ -346,7 +415,7 @@ export default function CardDetailsScreen() {
 
               {marketPriceHint ? (
                 <View style={styles.field}>
-                  <Text style={{ color: 'var(--green)', fontSize: 13, fontWeight: '600' }}>
+                  <Text style={{ color: '#4caf82', fontSize: 13, fontWeight: '600' }}>
                     {marketPriceHint}
                   </Text>
                 </View>
