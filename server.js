@@ -2224,69 +2224,93 @@ app.get("/api/card-prices", async (req, res) => {
   if (!game || !name) return res.status(400).json({ error: "Missing game or name" });
 
   try {
-    // ── Pokémon — pokemontcg.io (TCGdex has no pricing) ──────────────────────
+    // ── Pokémon — TCGdex (pricing.cardmarket + pricing.tcgplayer on card object) ─
     if (game === "Pokémon") {
-      const q = setCode ? `name:"${name}" set.id:"${setCode}"` : `name:"${name}"`;
-      const headers = {};
-      if (process.env.POKEMON_TCG_API_KEY) headers["X-Api-Key"] = process.env.POKEMON_TCG_API_KEY;
-      const r = await fetch(
-        `https://api.pokemontcg.io/v2/cards?q=${encodeURIComponent(q)}&pageSize=5`,
-        { headers }
-      );
-      if (!r.ok) return res.json({ sources: [] });
-      const data = await r.json();
-      const cards = data.data || [];
-      const match =
-        cards.find(
-          (c) =>
-            String(c.name || "").toLowerCase() === String(name || "").toLowerCase() &&
-            (!setCode || c.set?.id === setCode)
-        ) || cards[0];
+      // TCGdex card IDs are the same as our stored apiId (e.g. "sv03.5-3").
+      // Try direct ID lookup first, then fall back to name search.
+      let match = null;
+
+      if (apiId) {
+        const r = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(apiId)}`);
+        if (r.ok) match = await r.json();
+      }
+
+      // Fallback: search by name and pick the closest match by setCode/localId
+      if (!match || !match.pricing) {
+        const localId = apiId ? String(apiId).split("-").pop() : null;
+        const sr = await fetch(
+          `https://api.tcgdex.net/v2/en/cards?name=${encodeURIComponent(name)}&pagination:itemsPerPage=20`
+        );
+        if (sr.ok) {
+          const briefs = await sr.json();
+          const candidates = Array.isArray(briefs) ? briefs : [];
+          // Prefer same set + same localId, then same set, then first result
+          const bySet = candidates.find((c) => c.id && setCode && String(c.id).startsWith(setCode));
+          const byNum = candidates.find((c) => c.localId && localId && String(c.localId) === String(parseInt(localId, 10)));
+          const chosen = byNum || bySet || candidates[0];
+          if (chosen) {
+            const dr = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(chosen.id)}`);
+            if (dr.ok) match = await dr.json();
+          }
+        }
+      }
+
+      console.log(`[card-prices] Pokémon TCGdex name="${name}" apiId=${apiId} found=${!!match} hasPricing=${!!(match?.pricing)} matchId=${match?.id || "none"}`);
       if (!match) return res.json({ sources: [] });
 
       const sources = [];
       const result = {};
+      const pricing = match.pricing || {};
 
-      if (match.cardmarket?.prices) {
-        sources.push("cardmarket");
-        const p = match.cardmarket.prices;
+      // ── Cardmarket (TCGdex flat structure → normal + holo variants) ──────────
+      if (pricing.cardmarket) {
+        const cm = pricing.cardmarket;
         const variants = {};
         const normalFields = {
-          averageSell: p.averageSellPrice ?? null,
-          low: p.lowPrice ?? null,
-          trend: p.trendPrice ?? null,
-          avg1: p.avg1 ?? null,
-          avg7: p.avg7 ?? null,
-          avg30: p.avg30 ?? null,
+          averageSell: cm.avg    ?? null,
+          low:         cm.low    ?? null,
+          trend:       cm.trend  ?? null,
+          avg1:        cm.avg1   ?? null,
+          avg7:        cm.avg7   ?? null,
+          avg30:       cm.avg30  ?? null,
         };
         if (Object.values(normalFields).some((v) => v != null)) variants.normal = normalFields;
-        const reverseFields = {
-          averageSell: p.reverseHoloSell ?? null,
-          low: p.reverseHoloLow ?? null,
-          trend: p.reverseHoloTrend ?? null,
-          avg1: p.reverseHoloAvg1 ?? null,
-          avg7: p.reverseHoloAvg7 ?? null,
-          avg30: p.reverseHoloAvg30 ?? null,
+        const holoFields = {
+          averageSell: cm["avg-holo"]   ?? null,
+          low:         cm["low-holo"]   ?? null,
+          trend:       cm["trend-holo"] ?? null,
+          avg1:        cm["avg1-holo"]  ?? null,
+          avg7:        cm["avg7-holo"]  ?? null,
+          avg30:       cm["avg30-holo"] ?? null,
         };
-        if (Object.values(reverseFields).some((v) => v != null)) variants.reverseHolo = reverseFields;
-        result.cardmarket = { url: match.cardmarket.url || "", updatedAt: match.cardmarket.updatedAt || "", variants };
+        if (Object.values(holoFields).some((v) => v != null)) variants.holo = holoFields;
+        if (Object.keys(variants).length) {
+          sources.push("cardmarket");
+          result.cardmarket = { updatedAt: cm.updated || "", variants };
+        }
       }
 
-      if (match.tcgplayer?.prices) {
-        sources.push("tcgplayer");
+      // ── TCGplayer (TCGdex variant-keyed structure) ────────────────────────────
+      if (pricing.tcgplayer) {
+        const tcp = pricing.tcgplayer;
         const variants = {};
-        for (const [vName, vData] of Object.entries(match.tcgplayer.prices)) {
+        const variantKeys = ["normal", "holofoil", "reverse-holofoil", "1st-edition", "1st-edition-holofoil", "unlimited", "unlimited-holofoil"];
+        for (const vKey of variantKeys) {
+          const vData = tcp[vKey];
           if (vData && typeof vData === "object") {
-            variants[vName] = {
-              low: vData.low ?? null,
-              mid: vData.mid ?? null,
-              high: vData.high ?? null,
-              market: vData.market ?? null,
-              directLow: vData.directLow ?? null,
+            variants[vKey] = {
+              low:       vData.lowPrice       ?? null,
+              mid:       vData.midPrice       ?? null,
+              high:      vData.highPrice      ?? null,
+              market:    vData.marketPrice    ?? null,
+              directLow: vData.directLowPrice ?? null,
             };
           }
         }
-        result.tcgplayer = { url: match.tcgplayer.url || "", updatedAt: match.tcgplayer.updatedAt || "", variants };
+        if (Object.keys(variants).length) {
+          sources.push("tcgplayer");
+          result.tcgplayer = { updatedAt: tcp.updated || "", variants };
+        }
       }
 
       return res.json({ sources, ...result });
