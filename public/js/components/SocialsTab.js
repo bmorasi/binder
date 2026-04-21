@@ -422,10 +422,12 @@ function UserProfileView({ user, onBack, backLabel, showToast, onPreviewCard }) 
         {userComments.map((c, i) => (
           <div key={i} className="post-comment" style={{ marginTop: 8, background: 'var(--bg2)', borderRadius: 6, padding: '8px 10px' }}>
             <div className="post-comment-meta">
-              <span className="post-comment-author">{user.nickname || user.userId.slice(0, 8)}</span>
-              <span className="post-comment-when">{formatWhen(c.createdAt)}</span>
+              <span className="post-comment-author">{user.nickname || 'Anonymous'}</span>
+              <span className="post-comment-when">{formatWhen(c.deleted ? (c.deletedAt || c.createdAt) : c.createdAt)}</span>
             </div>
-            <div>{c.text}</div>
+            {c.deleted
+              ? <div style={{ fontStyle: 'italic', opacity: 0.7 }}>{c.deletedBy === 'author' ? 'Comment removed by the post author.' : 'Comment removed by the commenter.'}</div>
+              : <div>{c.text}</div>}
           </div>
         ))}
       </div>
@@ -440,7 +442,7 @@ function UserProfileView({ user, onBack, backLabel, showToast, onPreviewCard }) 
     <>
       <div className="toolbar" style={{ alignItems: 'center' }}>
         <button className="add-btn" type="button" onClick={onBack}>← {backLabel || 'Back'}</button>
-        <div className="search-view-title">{user.nickname || user.userId.slice(0, 8)}</div>
+        <div className="search-view-title">{user.nickname || 'Anonymous'}</div>
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0 8px' }}>
@@ -588,8 +590,14 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
   const [reportReason, setReportReason] = useState('');
   const [reportNotes, setReportNotes] = useState('');
   const [confirmDeletePost, setConfirmDeletePost] = useState(null);
+  const [confirmDeleteComment, setConfirmDeleteComment] = useState(null); // { post, comment }
+  const [undoComment, setUndoComment] = useState(null); // { post, comment, expiresAt }
+  const undoTimerRef = useRef(null);
   const fileInputRef = useRef(null);
   const myId = (typeof CLIENT_ID !== 'undefined') ? CLIENT_ID : '';
+  // Tracks post IDs already logged as impressions this session, to avoid
+  // spamming the server with duplicate writes while scrolling.
+  const impressionLoggedRef = useRef(new Set());
 
   // ── User profile viewer ──────────────────────────────────────────────────
   const [viewingUser, setViewingUser] = useState(null);
@@ -607,11 +615,19 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
   }
 
   const [feedScope, setFeedScope] = useState(defaultScope || 'friends');
+  // For the global feed: "top" = algorithmic ranking, "recent" = chronological.
+  const [feedSort, setFeedSort] = useState(() => {
+    try { return localStorage.getItem('tcgvault.feedSort') || 'top'; } catch { return 'top'; }
+  });
 
-  async function loadFeed(scope) {
+  async function loadFeed(scope, sortOverride) {
     setLoading(true);
     try {
-      const rows = await API.getFeed({ scope: scope || feedScope });
+      const activeScope = scope || feedScope;
+      const activeSort = sortOverride || feedSort;
+      // Global feed respects the Top/Recent toggle; friends feed is always chronological.
+      const ranked = activeScope === 'global' && activeSort === 'top';
+      const rows = await API.getFeed({ scope: activeScope, ranked });
       setPosts(Array.isArray(rows) ? rows : []);
     } catch (err) {
       showToast && showToast(err?.message || 'Could not load feed.', true);
@@ -625,7 +641,64 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
     loadFeed(scope);
   }
 
+  function switchFeedSort(sort) {
+    setFeedSort(sort);
+    try { localStorage.setItem('tcgvault.feedSort', sort); } catch {}
+    loadFeed(feedScope, sort);
+  }
+
   useEffect(() => { loadFeed(defaultScope || 'friends'); onFeedViewed && onFeedViewed(); }, []);
+
+  // Impression tracking: observe post cards that scroll into view, batch-flush
+  // IDs to the server so the ranker can penalize repeats.
+  useEffect(() => {
+    if (!posts.length) return;
+    if (typeof IntersectionObserver === 'undefined') return;
+    const loggedRef = impressionLoggedRef.current;
+    const pending = new Set();
+    let flushTimer = null;
+
+    function flush() {
+      flushTimer = null;
+      if (!pending.size) return;
+      const batch = Array.from(pending);
+      pending.clear();
+      batch.forEach(id => loggedRef.add(id));
+      API.logImpressions(batch).catch(() => {
+        // On failure allow re-logging later this session
+        batch.forEach(id => loggedRef.delete(id));
+      });
+    }
+
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const id = entry.target.getAttribute('data-post-id');
+        if (!id || loggedRef.has(id) || pending.has(id)) continue;
+        // Require at least ~50% visible so quick scrolls don't log spam
+        if (entry.intersectionRatio < 0.5) continue;
+        pending.add(id);
+        observer.unobserve(entry.target);
+      }
+      if (pending.size && !flushTimer) flushTimer = setTimeout(flush, 2000);
+    }, { threshold: [0.5] });
+
+    const nodes = document.querySelectorAll('.post-card[data-post-id]');
+    nodes.forEach(n => {
+      const id = n.getAttribute('data-post-id');
+      if (id && !loggedRef.has(id)) observer.observe(n);
+    });
+
+    return () => {
+      observer.disconnect();
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flush();
+      } else if (pending.size) {
+        flush();
+      }
+    };
+  }, [posts]);
 
   async function submitPost() {
     const trimmed = text.trim();
@@ -701,6 +774,49 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
       }
     } catch (err) {
       showToast && showToast(err?.message || 'Could not comment.', true);
+    }
+  }
+
+  async function deleteComment(post, comment) {
+    if (!comment?._id) return;
+    setConfirmDeleteComment({ post, comment });
+  }
+
+  async function doDeleteComment() {
+    const ctx = confirmDeleteComment;
+    setConfirmDeleteComment(null);
+    if (!ctx) return;
+    const { post, comment } = ctx;
+    try {
+      const saved = await API.deletePostComment(post._id, comment._id);
+      if (saved && !saved.error) {
+        setPosts(list => list.map(p => (p._id === post._id ? saved : p)));
+        // Show undo toast for 8 seconds.
+        if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+        setUndoComment({ postId: post._id, commentId: comment._id, expiresAt: Date.now() + 8000 });
+        undoTimerRef.current = setTimeout(() => setUndoComment(null), 8000);
+      } else {
+        throw new Error(saved?.error || 'Could not remove comment.');
+      }
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not remove comment.', true);
+    }
+  }
+
+  async function undoDeleteComment() {
+    const ctx = undoComment;
+    if (!ctx) return;
+    setUndoComment(null);
+    if (undoTimerRef.current) { clearTimeout(undoTimerRef.current); undoTimerRef.current = null; }
+    try {
+      const saved = await API.restorePostComment(ctx.postId, ctx.commentId);
+      if (saved && !saved.error) {
+        setPosts(list => list.map(p => (p._id === ctx.postId ? saved : p)));
+      } else {
+        throw new Error(saved?.error || 'Could not restore comment.');
+      }
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not restore comment.', true);
     }
   }
 
@@ -854,22 +970,42 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
       </div>
 
       <div className="socials-section">
-        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:10 }}>
+        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:10, gap:8, flexWrap:'wrap' }}>
           <h3 className="socials-heading" style={{ marginBottom:0 }}>Feed</h3>
-          {!hideScope && (
-            <div className="feed-scope-pills">
-              <button
-                type="button"
-                className={`feed-scope-pill${feedScope === 'global' ? ' active' : ''}`}
-                onClick={() => switchFeedScope('global')}
-              >Your Feed</button>
-              <button
-                type="button"
-                className={`feed-scope-pill${feedScope === 'friends' ? ' active' : ''}`}
-                onClick={() => switchFeedScope('friends')}
-              >Friend Feed</button>
-            </div>
-          )}
+          <div style={{ display:'flex', alignItems:'center', gap:8, flexWrap:'wrap' }}>
+            {feedScope === 'global' && (
+              <div className="feed-scope-pills" role="tablist" aria-label="Feed sort">
+                <button
+                  type="button"
+                  className={`feed-scope-pill${feedSort === 'top' ? ' active' : ''}`}
+                  onClick={() => switchFeedSort('top')}
+                  aria-pressed={feedSort === 'top'}
+                  title="Personalized ranking based on recency, engagement, and your interests"
+                >Top</button>
+                <button
+                  type="button"
+                  className={`feed-scope-pill${feedSort === 'recent' ? ' active' : ''}`}
+                  onClick={() => switchFeedSort('recent')}
+                  aria-pressed={feedSort === 'recent'}
+                  title="Newest posts first"
+                >Recent</button>
+              </div>
+            )}
+            {!hideScope && (
+              <div className="feed-scope-pills">
+                <button
+                  type="button"
+                  className={`feed-scope-pill${feedScope === 'global' ? ' active' : ''}`}
+                  onClick={() => switchFeedScope('global')}
+                >Your Feed</button>
+                <button
+                  type="button"
+                  className={`feed-scope-pill${feedScope === 'friends' ? ' active' : ''}`}
+                  onClick={() => switchFeedScope('friends')}
+                >Friend Feed</button>
+              </div>
+            )}
+          </div>
         </div>
         {loading && posts.length === 0 ? <div className="loading-ring" /> : posts.length === 0 ? (
           <div className="empty">
@@ -887,7 +1023,7 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
               const isMine = post.userId === myId;
               const isCensored = reportedByMe && !unlockedPosts.has(post._id);
               return (
-                <div key={post._id} className={`post-card${isCensored ? ' post-censored' : ''}`}>
+                <div key={post._id} data-post-id={post._id} className={`post-card${isCensored ? ' post-censored' : ''}`}>
                   <div className="post-header">
                     {post.author?.profilePicture
                       ? <img className="socials-avatar" src={post.author.profilePicture} alt="" />
@@ -923,7 +1059,7 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
                       {post.cardRef?.name && (
                         <div
                           className="post-card-ref"
-                          onClick={() => onPreviewCard && onPreviewCard(post.cardRef)}
+                          onClick={() => { API.logFeedEvent(post._id, 'cardClick'); onPreviewCard && onPreviewCard(post.cardRef); }}
                         >
                           {post.cardRef.imageUrl && <img src={post.cardRef.imageUrl} alt="" />}
                           <div>
@@ -946,7 +1082,11 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
                     <button
                       type="button"
                       className="post-action"
-                      onClick={() => setOpenComments(o => ({ ...o, [post._id]: !o[post._id] }))}
+                      onClick={() => setOpenComments(o => {
+                        const willOpen = !o[post._id];
+                        if (willOpen) API.logFeedEvent(post._id, 'expand');
+                        return { ...o, [post._id]: willOpen };
+                      })}
                     >
                       💬 {comments.length}
                     </button>
@@ -973,17 +1113,42 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
 
                   {commentsOpen && (
                     <div className="post-comments">
-                      {comments.map((c, idx) => (
-                        <div key={idx} className="post-comment">
-                          <div className="post-comment-meta">
-                            {c.userId === myId
-                              ? <span className="post-comment-author">You</span>
-                              : <button type="button" className="post-author-btn" onClick={() => openUserProfile(c.userId, c.authorNickname, '')}>{c.authorNickname || c.userId.slice(0, 8) + '…'}</button>}
-                            <span className="post-comment-when">{formatWhen(c.createdAt)}</span>
+                      {comments.map((c, idx) => {
+                        const canDelete = !c.deleted && (c.userId === myId || post.userId === myId);
+                        if (c.deleted) {
+                          const tombstone = c.deletedBy === 'author'
+                            ? 'Comment removed by the post author.'
+                            : 'Comment removed by the commenter.';
+                          return (
+                            <div key={c._id || idx} className="post-comment post-comment-deleted">
+                              <div className="post-comment-meta">
+                                <span className="post-comment-when">{formatWhen(c.deletedAt || c.createdAt)}</span>
+                              </div>
+                              <div style={{ fontStyle: 'italic', opacity: 0.7 }}>{tombstone}</div>
+                            </div>
+                          );
+                        }
+                        return (
+                          <div key={c._id || idx} className="post-comment">
+                            <div className="post-comment-meta">
+                              {c.userId === myId
+                                ? <span className="post-comment-author">You</span>
+                                : <button type="button" className="post-author-btn" onClick={() => openUserProfile(c.userId, c.authorNickname, '')}>{c.authorNickname || 'Anonymous'}</button>}
+                              <span className="post-comment-when">{formatWhen(c.createdAt)}</span>
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  className="post-comment-delete"
+                                  onClick={() => deleteComment(post, c)}
+                                  title={c.userId === myId ? 'Remove your comment' : 'Remove as post author'}
+                                  aria-label="Remove comment"
+                                >×</button>
+                              )}
+                            </div>
+                            <div>{c.text}</div>
                           </div>
-                          <div>{c.text}</div>
-                        </div>
-                      ))}
+                        );
+                      })}
                       <div className="post-comment-composer">
                         <input
                           className="search-input"
@@ -1060,6 +1225,28 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
               <button type="button" className="btn-danger" onClick={() => doDeletePost(confirmDeletePost)}>Delete</button>
             </div>
           </div>
+        </div>
+      )}
+      {confirmDeleteComment && (
+        <div className="overlay" onClick={e => e.target === e.currentTarget && setConfirmDeleteComment(null)}>
+          <div className="modal">
+            <h2>Remove comment?</h2>
+            <p style={{ marginBottom: 16, color: 'var(--text2)', fontSize: 14 }}>
+              {confirmDeleteComment.comment.userId === myId
+                ? 'Your comment will be hidden from the feed. You can undo for a few seconds.'
+                : 'As the post author, you can remove this comment. You can undo for a few seconds.'}
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="btn-cancel" onClick={() => setConfirmDeleteComment(null)}>Cancel</button>
+              <button type="button" className="btn-danger" onClick={doDeleteComment}>Remove</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {undoComment && (
+        <div className="undo-toast" role="status" aria-live="polite">
+          <span>Comment removed.</span>
+          <button type="button" className="undo-toast-btn" onClick={undoDeleteComment}>Undo</button>
         </div>
       )}
     </>

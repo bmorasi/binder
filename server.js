@@ -18,8 +18,58 @@ const io     = new Server(server, {
   cors: { origin: "*", methods: ["GET", "POST", "PUT", "DELETE"] },
 });
 
-app.use(cors());
+app.use(cors({
+  origin: true,              // reflect request origin (credentials need explicit origin)
+  credentials: true,
+  allowedHeaders: ["Content-Type", "X-Client-Id"],
+  methods: ["GET", "POST", "PUT", "DELETE"],
+}));
 app.use(express.json());
+
+// ─── Security headers ─────────────────────────────────────────────────────────
+// CSP tuned for the current CDN-based stack (React/Babel/Socket.io from jsDelivr
+// + inline styles + R2 image host). Tighten further once we move to a build step.
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Permissions-Policy", "camera=(self), microphone=(), geolocation=()");
+  res.setHeader(
+    "Content-Security-Policy",
+    [
+      "default-src 'self'",
+      // Babel standalone + React from jsDelivr/unpkg; 'unsafe-eval' is needed by Babel in-browser.
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' https://fonts.gstatic.com data:",
+      // Images: self, R2, any https (card art is proxied/external).
+      "img-src 'self' data: blob: https:",
+      "connect-src 'self' https: wss: ws:",
+      "media-src 'self' https:",
+      "frame-ancestors 'self'",
+      "base-uri 'self'",
+      "form-action 'self'",
+    ].join("; ")
+  );
+  next();
+});
+
+// ─── Client-ID resolver ───────────────────────────────────────────────────────
+// Prefer the `X-Client-Id` header. Fall back to body/query for backward compat
+// during the migration. Future auth work will replace this with a signed token.
+app.use((req, res, next) => {
+  const hdr = String(req.headers["x-client-id"] || "").trim();
+  if (hdr) {
+    req.clientId = hdr;
+    if (req.query && !req.query.userId) req.query.userId = hdr;
+    if (req.body  && typeof req.body === "object" && !req.body.userId) req.body.userId = hdr;
+  } else {
+    req.clientId =
+      String((req.body && req.body.userId) || req.query.userId || "").trim();
+  }
+  next();
+});
+
 app.use(express.static(path.join(__dirname, "public")));
 
 // ─── Cloudflare R2 ────────────────────────────────────────────────────────────
@@ -413,9 +463,15 @@ const postSchema = new mongoose.Schema({
     createdAt: { type: Date, default: Date.now },
   }],
   comments:   [{
-    userId:   { type: String, required: true },
-    text:     { type: String, required: true, maxlength: 1000 },
-    createdAt:{ type: Date, default: Date.now },
+    userId:      { type: String, required: true },
+    // text is required only while the comment is not soft-deleted; we scrub
+    // it to '' on delete and keep the original in `originalText` for undo.
+    text:        { type: String, default: '', maxlength: 1000 },
+    createdAt:   { type: Date, default: Date.now },
+    deleted:     { type: Boolean, default: false },
+    deletedBy:   { type: String, enum: ['', 'commenter', 'author'], default: '' },
+    deletedAt:   { type: Date, default: null },
+    originalText:{ type: String, default: '' },
   }],
 }, { timestamps: true });
 postSchema.index({ userId: 1, createdAt: -1 });
@@ -493,6 +549,35 @@ const notifPrefsSchema = new mongoose.Schema({
   followedConventions: { type: [String], default: [] },
 });
 
+// ── Post impression tracking (for feed ranking) ───────────────────────────────
+// One document per (userId, postId). We bump `count` and `lastSeenAt` each
+// time the user sees the post in their feed. A TTL index expires rows after
+// 30 days so the collection can't grow unbounded.
+const impressionSchema = new mongoose.Schema({
+  userId:     { type: String, required: true, index: true },
+  postId:     { type: String, required: true, index: true },
+  count:      { type: Number, default: 1 },
+  lastSeenAt: { type: Date,   default: Date.now },
+}, { timestamps: true });
+impressionSchema.index({ userId: 1, postId: 1 }, { unique: true });
+impressionSchema.index({ lastSeenAt: 1 }, { expireAfterSeconds: 60 * 60 * 24 * 30 });
+
+// ── Feed interaction events (for per-user weight tuning) ──────────────────────
+// Lightweight event log used to learn which kinds of posts each user engages
+// with (images vs text, followed vs strangers, etc.). TTL'd after 60 days.
+const feedEventSchema = new mongoose.Schema({
+  userId: { type: String, required: true, index: true },
+  postId: { type: String, required: true },
+  kind:   { type: String, required: true }, // 'like' | 'comment' | 'cardClick' | 'expand'
+  // Snapshot of the post features at event time so aggregation is cheap.
+  hasImage:  { type: Boolean, default: false },
+  hasCard:   { type: Boolean, default: false },
+  game:      { type: String,  default: "" },
+  authorId:  { type: String,  default: "" },
+  createdAt: { type: Date,    default: Date.now, index: true },
+});
+feedEventSchema.index({ createdAt: 1 }, { expireAfterSeconds: 60 * 60 * 24 * 60 });
+
 // ── Two named Mongoose connections ───────────────────────────────────────────
 // coreConn   → MONGODB_URI        (Card, List, Share, User, LinkCode)
 // socialConn → MONGODB_URI_SOCIAL (Post, Friend, FriendRequest, Convention,
@@ -513,6 +598,8 @@ const Convention    = socialConn.model("Convention",    conventionSchema);
 const Notification  = socialConn.model("Notification",  notificationSchema);
 const AppUpdate     = socialConn.model("AppUpdate",     appUpdateSchema);
 const NotifPrefs    = socialConn.model("NotifPrefs",    notifPrefsSchema);
+const Impression    = socialConn.model("Impression",    impressionSchema);
+const FeedEvent     = socialConn.model("FeedEvent",     feedEventSchema);
 
 // ── Notification helper ───────────────────────────────────────────────────────
 async function pushNotification(userId, type, data = {}) {
@@ -564,7 +651,9 @@ async function attachAuthors(posts) {
         : { userId: p.userId, nickname: "", profilePicture: "" },
       comments: (p.comments || []).map(c => {
         const cu = byId.get(c.userId);
-        return { ...c, authorNickname: cu?.nickname || "" };
+        // never leak the pre-deletion text to clients
+        const { originalText, ...safe } = c;
+        return { ...safe, authorNickname: cu?.nickname || "" };
       }),
     };
   });
@@ -2816,18 +2905,327 @@ app.get("/api/posts/feed", async (req, res) => {
     const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || "50"), 10) || 50));
     const before = req.query.before ? new Date(String(req.query.before)) : null;
     const scope = String(req.query.scope || "friends");
+    const ranked = String(req.query.ranked || "") === "1" || scope === "global";
+    const excludeIds = String(req.query.excludeIds || "")
+      .split(",").map(s => s.trim()).filter(Boolean);
+
+    if (scope === "global" && ranked) {
+      // ── Algorithmic feed ────────────────────────────────────────────────
+      // Fetch a larger window of recent posts, score them, return top `limit`.
+      const fetchWindow = 500;
+      const query = {};
+      if (before && !isNaN(+before)) query.createdAt = { $lt: before };
+      if (excludeIds.length) query._id = { $nin: excludeIds };
+
+      const [candidates, friendIds, prefs, myCards] = await Promise.all([
+        Post.find(query).sort({ createdAt: -1 }).limit(fetchWindow).lean(),
+        listFriendIds(userId),
+        NotifPrefs.findOne({ userId }).lean(),
+        // Distinct games the user collects (fast, small result)
+        Card.distinct("game", { userId }),
+      ]);
+
+      const userWeights = await getUserWeights(userId);
+      const topicProfile = await getTopicProfile(userId);
+
+      const friendSet      = new Set(friendIds);
+      const followedSet    = new Set((prefs?.followedUsers) || []);
+      const myGamesSet     = new Set((myCards || []).filter(Boolean).map(String));
+
+      // Users I've interacted with (liked or commented on their posts)
+      const interactedSet = new Set(
+        (await Post.find(
+          { $or: [{ likes: userId }, { "comments.userId": userId }] },
+          { userId: 1 }
+        ).lean()).map(p => p.userId).filter(id => id && id !== userId)
+      );
+
+      // Impressions for just the candidate set (keeps query bounded).
+      const candidateIds = candidates.map(p => String(p._id));
+      const impressionRows = await Impression.find(
+        { userId, postId: { $in: candidateIds } },
+        { postId: 1, count: 1 }
+      ).lean();
+      const impressionMap = new Map(impressionRows.map(r => [r.postId, r.count || 0]));
+
+      // ── Cold-start detection ────────────────────────────────────────────
+      // A user is "cold" when we have almost no personal signal: no friends,
+      // no one they follow, no past interactions. Tiny collections also count.
+      // For cold users, we lean harder on engagement and any game match we
+      // can find, and give a slightly slower recency decay so good older
+      // posts aren't instantly buried.
+      const isCold =
+        friendSet.size === 0 &&
+        followedSet.size === 0 &&
+        interactedSet.size === 0;
+      const coldWeights = {
+        engagement: isCold ? 0.7 : 0.4,
+        gameMatch:  isCold ? 0.45 : 0.25,
+        recencyTau: isCold ? 48 : 24, // hours to half-decay
+      };
+
+      const now = Date.now();
+
+      function scorePost(p) {
+        const ageHours = Math.max(0, (now - new Date(p.createdAt).getTime()) / 36e5);
+        // Exponential decay (configurable per cold-start)
+        const recency = Math.max(0.02, Math.exp(-ageHours / coldWeights.recencyTau));
+
+        const likes    = Array.isArray(p.likes)    ? p.likes.length    : 0;
+        const comments = Array.isArray(p.comments) ? p.comments.length : 0;
+        // Log-scaled engagement so viral posts don't dominate completely
+        const engagement = Math.log(1 + likes + comments * 2);
+
+        let affinity = 0;
+        if (p.userId === userId)           affinity += 0.0;   // own posts: neutral in global
+        if (friendSet.has(p.userId))       affinity += 0.6;
+        if (followedSet.has(p.userId))     affinity += 0.4;
+        if (interactedSet.has(p.userId))   affinity += 0.3;
+
+        let gameMatch = 0;
+        const game = p.cardRef?.game || "";
+        if (game && myGamesSet.has(game))  gameMatch = coldWeights.gameMatch;
+
+        const hasImage = p.imageUrl ? userWeights.imageBoost : 0;
+        const hasCard  = p.cardRef?.apiId ? userWeights.cardBoost : 0;
+
+        // Content similarity against the user's topic profile (cosine in [0,1]).
+        // We scale into a boost comparable to other additive terms.
+        const topic = topicSimilarity(p, topicProfile);
+        const topicBoost = topic * 0.5;
+
+        // Impression penalty: each prior view multiplies score by 0.6,
+        // asymptoting toward ~0 after many views. Posts never fully die (a
+        // sudden burst of engagement can still resurface them), just fade.
+        const seen = impressionMap.get(String(p._id)) || 0;
+        const repeatPenalty = Math.pow(0.6, Math.min(seen, 6));
+
+        // Combine multiplicatively (recency gates everything) + additive boosts.
+        // engagementScale is a per-user nudge toward how much raw engagement matters.
+        return repeatPenalty * recency * (1 + engagement * coldWeights.engagement * userWeights.engagementScale + affinity + gameMatch + hasImage + hasCard + topicBoost);
+      }
+
+      const scored = candidates
+        .map(p => ({ post: p, score: scorePost(p) }))
+        .sort((a, b) => b.score - a.score);
+
+      // Diversity cap: max 3 posts per author in the returned slice
+      const perAuthor = new Map();
+      const picked = [];
+      for (const s of scored) {
+        const uid = s.post.userId;
+        const count = perAuthor.get(uid) || 0;
+        if (count >= 3) continue;
+        perAuthor.set(uid, count + 1);
+        picked.push(s.post);
+        if (picked.length >= limit) break;
+      }
+
+      const withAuthors = await attachAuthors(picked);
+      return res.json(withAuthors);
+    }
+
+    // ── Simple chronological path (friends scope, or ranked=0) ──────────
     let authorIds;
     if (scope === "global") {
-      authorIds = null; // no filter — all posts
+      authorIds = null;
     } else {
       const friendIds = await listFriendIds(userId);
       authorIds = Array.from(new Set([userId, ...friendIds]));
     }
     const query = authorIds ? { userId: { $in: authorIds } } : {};
     if (before && !isNaN(+before)) query.createdAt = { $lt: before };
+    if (excludeIds.length) query._id = { $nin: excludeIds };
     const rows = await Post.find(query).sort({ createdAt: -1 }).limit(limit).lean();
     const withAuthors = await attachAuthors(rows);
     res.json(withAuthors);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Batch-log post impressions from the client (posts that scrolled into view).
+// Body: { userId, postIds: ["id1","id2",...] }
+app.post("/api/posts/impressions", async (req, res) => {
+  try {
+    const userId = String(req.body?.userId || "").trim();
+    const postIds = Array.isArray(req.body?.postIds) ? req.body.postIds : [];
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    if (!postIds.length) return res.json({ logged: 0 });
+    const unique = Array.from(new Set(postIds.map(id => String(id)).filter(Boolean))).slice(0, 200);
+    if (!unique.length) return res.json({ logged: 0 });
+    const now = new Date();
+    const ops = unique.map(postId => ({
+      updateOne: {
+        filter: { userId, postId },
+        update: { $inc: { count: 1 }, $set: { lastSeenAt: now } },
+        upsert: true,
+      },
+    }));
+    await Impression.bulkWrite(ops, { ordered: false });
+    res.json({ logged: unique.length });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── Feed-event helpers for per-user weight tuning ────────────────────────────
+async function logFeedEvent(userId, postDoc, kind) {
+  if (!userId || !postDoc || !kind) return;
+  try {
+    await FeedEvent.create({
+      userId,
+      postId: String(postDoc._id),
+      kind,
+      hasImage: !!postDoc.imageUrl,
+      hasCard:  !!(postDoc.cardRef && postDoc.cardRef.apiId),
+      game:     postDoc.cardRef?.game || "",
+      authorId: postDoc.userId || "",
+    });
+  } catch { /* non-critical */ }
+}
+
+// Cache of per-user weight multipliers so we don't aggregate on every request.
+const userWeightCache = new Map(); // userId -> { expires, weights }
+const USER_WEIGHT_TTL_MS = 5 * 60 * 1000;
+
+async function getUserWeights(userId) {
+  const now = Date.now();
+  const cached = userWeightCache.get(userId);
+  if (cached && cached.expires > now) return cached.weights;
+
+  const events = await FeedEvent.find(
+    { userId },
+    { hasImage: 1, hasCard: 1, game: 1, kind: 1 }
+  ).sort({ createdAt: -1 }).limit(200).lean();
+
+  const n = events.length;
+  const weights = {
+    imageBoost: 0.1,
+    cardBoost:  0.15,
+    engagementScale: 1.0,
+  };
+  if (n >= 10) {
+    const imgRatio  = events.filter(e => e.hasImage).length / n;
+    const cardRatio = events.filter(e => e.hasCard).length  / n;
+    // Nudge weights toward user's historical preferences: up to 2x, down to 0.4x
+    weights.imageBoost = Math.min(0.3, Math.max(0.03, imgRatio * 0.4));
+    weights.cardBoost  = Math.min(0.4, Math.max(0.05, cardRatio * 0.5));
+    // Users who engage a lot get a slightly bolder engagement weight (loosens
+    // recency's grip); quiet users keep baseline.
+    weights.engagementScale = Math.min(1.5, 0.8 + Math.min(n, 150) / 300);
+  }
+
+  userWeightCache.set(userId, { expires: now + USER_WEIGHT_TTL_MS, weights });
+  return weights;
+}
+
+// ── Lightweight content-similarity (TF-IDF-style) ────────────────────────────
+// A stand-in for proper text embeddings. We tokenize post text + card ref,
+// build a per-user "topic profile" from posts they've liked or commented on,
+// and compute cosine similarity against each candidate. Swap this for real
+// embeddings (OpenAI/Cohere/bge) without touching callers.
+const STOPWORDS = new Set([
+  "the","a","an","and","or","but","is","are","was","were","be","been","being",
+  "to","of","in","on","for","with","by","at","from","as","it","its","this",
+  "that","these","those","i","you","he","she","they","we","my","your","our",
+  "their","his","her","me","us","them","not","no","do","does","did","have",
+  "has","had","will","would","can","could","should","just","like","so","if",
+  "about","up","out","over","into","than","then","too","very","more","most",
+  "some","any","all","one","two","new","get","got","go","going","make","made",
+  "lol","yeah","okay","ok","im","dont","cant","wont","thats","ive","youre",
+]);
+
+function tokenize(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .split(/\s+/)
+    .filter(t => t.length >= 3 && t.length <= 30 && !STOPWORDS.has(t));
+}
+
+function postTokens(p) {
+  const parts = [p.text || ""];
+  if (p.cardRef) {
+    if (p.cardRef.name) parts.push(p.cardRef.name);
+    if (p.cardRef.game) parts.push(p.cardRef.game);
+    if (p.cardRef.set)  parts.push(p.cardRef.set);
+  }
+  return tokenize(parts.join(" "));
+}
+
+// Cache topic profiles: userId -> { expires, profile: Map<token,weight>, norm }
+const topicProfileCache = new Map();
+const TOPIC_PROFILE_TTL_MS = 10 * 60 * 1000;
+
+async function getTopicProfile(userId) {
+  const now = Date.now();
+  const cached = topicProfileCache.get(userId);
+  if (cached && cached.expires > now) return cached;
+
+  // Source corpus: posts the user liked or commented on recently.
+  const source = await Post.find(
+    { $or: [{ likes: userId }, { "comments.userId": userId }] },
+    { text: 1, cardRef: 1, createdAt: 1 }
+  ).sort({ createdAt: -1 }).limit(100).lean();
+
+  const tf = new Map();
+  for (const p of source) {
+    for (const tok of postTokens(p)) {
+      tf.set(tok, (tf.get(tok) || 0) + 1);
+    }
+  }
+  // Log-dampen so a single verbose post can't dominate
+  const profile = new Map();
+  let sumSq = 0;
+  for (const [tok, count] of tf) {
+    const w = Math.log(1 + count);
+    profile.set(tok, w);
+    sumSq += w * w;
+  }
+  const norm = Math.sqrt(sumSq) || 1;
+  const entry = { expires: now + TOPIC_PROFILE_TTL_MS, profile, norm, size: source.length };
+  topicProfileCache.set(userId, entry);
+  return entry;
+}
+
+function topicSimilarity(post, profileEntry) {
+  if (!profileEntry || profileEntry.size < 3) return 0;
+  const tokens = postTokens(post);
+  if (!tokens.length) return 0;
+  // TF for this post
+  const ptf = new Map();
+  for (const t of tokens) ptf.set(t, (ptf.get(t) || 0) + 1);
+  let dot = 0;
+  let pSumSq = 0;
+  for (const [tok, count] of ptf) {
+    const w = Math.log(1 + count);
+    pSumSq += w * w;
+    const uW = profileEntry.profile.get(tok);
+    if (uW) dot += w * uW;
+  }
+  const pNorm = Math.sqrt(pSumSq) || 1;
+  return dot / (pNorm * profileEntry.norm);
+}
+
+// Log arbitrary client-side feed interactions (card-click, expand-comments, etc.).
+// Body: { userId, postId, kind }
+app.post("/api/posts/feed-event", async (req, res) => {
+  try {
+    const userId = String(req.body?.userId || "").trim();
+    const postId = String(req.body?.postId || "").trim();
+    const kind   = String(req.body?.kind   || "").trim();
+    if (!userId || !postId || !kind) return res.status(400).json({ error: "Missing fields" });
+    const allowed = new Set(["cardClick", "expand", "like", "comment"]);
+    if (!allowed.has(kind)) return res.status(400).json({ error: "Bad kind" });
+    const post = await Post.findById(postId).lean();
+    if (!post) return res.json({ logged: false });
+    await logFeedEvent(userId, post, kind);
+    // Invalidate caches so the next feed load sees updated weights/topics
+    userWeightCache.delete(userId);
+    topicProfileCache.delete(userId);
+    res.json({ logged: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -2868,6 +3266,7 @@ app.post("/api/posts/:postId/like", async (req, res) => {
     if (has) post.likes = post.likes.filter(u => u !== userId);
     else post.likes.push(userId);
     await post.save();
+    if (!has) logFeedEvent(userId, post, "like").catch(() => {});
     res.json({ liked: !has, likes: post.likes.length });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2931,6 +3330,7 @@ app.post("/api/posts/:postId/comments", async (req, res) => {
     if (!post) return res.status(404).json({ error: "Post not found" });
     post.comments.push({ userId, text });
     await post.save();
+    logFeedEvent(userId, post, "comment").catch(() => {});
     // Notify post author of new comment (unless they commented on their own post)
     if (post.userId && post.userId !== userId) {
       const commenter = await User.findOne({ userId }).lean();
@@ -2942,6 +3342,74 @@ app.post("/api/posts/:postId/comments", async (req, res) => {
         preview: text.slice(0, 120),
       });
     }
+    const [withAuthor] = await attachAuthors([post.toObject()]);
+    res.json(withAuthor);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Soft-delete a comment. Allowed if the requester is either the commenter
+// (removes their own comment) or the post author (moderates their post).
+// The tombstone records who removed it so the client can render distinct text.
+// The original text is preserved in `originalText` so the same user can undo.
+app.delete("/api/posts/:postId/comments/:commentId", async (req, res) => {
+  try {
+    const { postId, commentId } = req.params;
+    const userId = String(req.body?.userId || req.query.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const post = await Post.findById(postId);
+    if (!post) return res.status(404).json({ error: "Post not found" });
+    const comment = post.comments.id(commentId);
+    if (!comment) return res.status(404).json({ error: "Comment not found" });
+    if (comment.deleted) return res.status(400).json({ error: "Already removed" });
+
+    let deletedBy = "";
+    // If the commenter is also the post author, attribute to "author" so the
+    // tombstone reads "removed by the post author" rather than "by the commenter".
+    if (post.userId === userId) deletedBy = "author";
+    else if (comment.userId === userId) deletedBy = "commenter";
+    else return res.status(403).json({ error: "Not allowed" });
+
+    comment.originalText = comment.text || "";
+    comment.deleted = true;
+    comment.deletedBy = deletedBy;
+    comment.deletedAt = new Date();
+    comment.text = ""; // scrub visible content
+    await post.save();
+
+    const [withAuthor] = await attachAuthors([post.toObject()]);
+    res.json(withAuthor);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Restore a soft-deleted comment. Only the user who performed the deletion
+// may restore it (commenter can restore their own; author can restore ones
+// they moderated). Restores `text` from `originalText`.
+app.post("/api/posts/:postId/comments/:commentId/restore", async (req, res) => {
+  try {
+    const { postId, commentId } = req.params;
+    const userId = String(req.body?.userId || req.query.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const post = await Post.findById(postId);
+    if (!post) return res.status(404).json({ error: "Post not found" });
+    const comment = post.comments.id(commentId);
+    if (!comment) return res.status(404).json({ error: "Comment not found" });
+    if (!comment.deleted) return res.status(400).json({ error: "Not removed" });
+
+    const isCommenter = comment.userId === userId && comment.deletedBy === "commenter";
+    const isAuthor = post.userId === userId && comment.deletedBy === "author";
+    if (!isCommenter && !isAuthor) return res.status(403).json({ error: "Not allowed" });
+
+    comment.text = comment.originalText || "";
+    comment.originalText = "";
+    comment.deleted = false;
+    comment.deletedBy = "";
+    comment.deletedAt = null;
+    await post.save();
+
     const [withAuthor] = await attachAuthors([post.toObject()]);
     res.json(withAuthor);
   } catch (err) {
