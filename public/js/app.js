@@ -794,6 +794,8 @@ function App() {
         socialBadge={friendRequestCount + newPostsCount}
       />
 
+      <BackToTop />
+
       {tab === 'search' && (
         <SearchTab
           searchGame={searchGame}
