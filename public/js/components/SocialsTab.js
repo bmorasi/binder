@@ -1,5 +1,5 @@
 ﻿function SocialsTab({ nickname, showToast, onPreviewCard, newPostsCount = 0, onFeedViewed, onFriendsViewed }) {
-  const [subTab, setSubTab] = useState('friend-feed');
+  const [subTab, setSubTab] = useState('your-feed');
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -119,17 +119,17 @@
       <div className="socials-subtabs">
         <button
           type="button"
-          className={`socials-subtab${subTab === 'friend-feed' ? ' active' : ''}`}
-          onClick={() => { setSubTab('friend-feed'); onFeedViewed && onFeedViewed(); }}
-        >
-          Friend Feed {newPostsCount > 0 && <span className="tab-badge">{newPostsCount}</span>}
-        </button>
-        <button
-          type="button"
           className={`socials-subtab${subTab === 'your-feed' ? ' active' : ''}`}
           onClick={() => setSubTab('your-feed')}
         >
           Your Feed
+        </button>
+        <button
+          type="button"
+          className={`socials-subtab${subTab === 'friend-feed' ? ' active' : ''}`}
+          onClick={() => { setSubTab('friend-feed'); onFeedViewed && onFeedViewed(); }}
+        >
+          Friend Feed {newPostsCount > 0 && <span className="tab-badge">{newPostsCount}</span>}
         </button>
         <button
           type="button"
@@ -147,12 +147,12 @@
         </button>
       </div>
 
-      {subTab === 'friend-feed' && (
-        <BlogFeed key="friend-feed" defaultScope="friends" hideScope showToast={showToast} onPreviewCard={onPreviewCard} onFeedViewed={onFeedViewed} />
-      )}
-
       {subTab === 'your-feed' && (
         <BlogFeed key="your-feed" defaultScope="global" hideScope showToast={showToast} onPreviewCard={onPreviewCard} />
+      )}
+
+      {subTab === 'friend-feed' && (
+        <BlogFeed key="friend-feed" defaultScope="friends" hideScope showToast={showToast} onPreviewCard={onPreviewCard} onFeedViewed={onFeedViewed} />
       )}
 
       {subTab === 'conventions' && (
