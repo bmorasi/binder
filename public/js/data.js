@@ -10,7 +10,10 @@ const CLIENT_ID_COOKIE = 'tcg-vault-uid';
 
 function setClientIdCookie(id) {
   const exp = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toUTCString();
-  document.cookie = `${CLIENT_ID_COOKIE}=${encodeURIComponent(id)};expires=${exp};path=/;SameSite=Lax`;
+  // Secure + SameSite=Strict: no cross-site leaks, HTTPS-only in production.
+  // (Browsers silently accept Secure on http://localhost for dev.)
+  const secure = (typeof location !== 'undefined' && location.protocol === 'https:') ? ';Secure' : '';
+  document.cookie = `${CLIENT_ID_COOKIE}=${encodeURIComponent(id)};expires=${exp};path=/;SameSite=Strict${secure}`;
 }
 
 function getClientIdCookie() {
@@ -56,7 +59,14 @@ function appendQuery(url, params = {}) {
 }
 
 async function requestJson(url, options = {}) {
-  const res = await fetch(url, options);
+  const opts = { ...options };
+  // Always attach the client id via header so it stops leaking through query
+  // strings (access logs, Referer). FormData bodies keep their auto headers;
+  // JSON bodies keep whatever the caller set.
+  const headers = new Headers(opts.headers || {});
+  if (!headers.has('X-Client-Id') && CLIENT_ID) headers.set('X-Client-Id', CLIENT_ID);
+  opts.headers = headers;
+  const res = await fetch(url, opts);
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const err = data?.error || data?.message || res.statusText || 'Request failed';
@@ -66,11 +76,11 @@ async function requestJson(url, options = {}) {
 }
 
 const API = {
-  getCards:     (list, listId) => requestJson(appendQuery('/api/cards', { list, listId, userId: CLIENT_ID })),
+  getCards:     (list, listId) => requestJson(appendQuery('/api/cards', { list, listId })),
   addCard:      (data) => requestJson('/api/cards', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ ...data, userId: CLIENT_ID }) }),
   updateCard:   (id,data) => requestJson(`/api/cards/${id}`, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ ...data, userId: CLIENT_ID }) }),
-  deleteCard:   (id) => requestJson(appendQuery(`/api/cards/${id}`, { userId: CLIENT_ID }), { method:'DELETE' }),
-  getStats:     () => requestJson(appendQuery('/api/stats', { userId: CLIENT_ID })),
+  deleteCard:   (id) => requestJson(`/api/cards/${id}`, { method:'DELETE' }),
+  getStats:     () => requestJson('/api/stats'),
   createShare:  (list, listId, type='snapshot', privateLists=[], nickname='') => requestJson('/api/share', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ list, listId, type, userId: CLIENT_ID, privateLists, nickname }) }),
   getShare:     (code) => requestJson(`/api/share/${code}`),
   getShareCards: (code) => requestJson(`/api/share/${code}/cards`),
@@ -120,7 +130,7 @@ const API = {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: CLIENT_ID, lists }),
   }),
-  getMyLists: () => requestJson(appendQuery('/api/lists', { userId: CLIENT_ID })),
+  getMyLists: () => requestJson('/api/lists'),
   uploadListLogo: (file) => {
     const form = new FormData();
     form.append('logo', file);
@@ -136,13 +146,13 @@ const API = {
     body: JSON.stringify({ userId: CLIENT_ID, requestId, accept }),
   }),
   cancelFriendRequest: (requestId) => requestJson(
-    appendQuery(`/api/friends/requests/${requestId}`, { userId: CLIENT_ID }),
+    `/api/friends/requests/${requestId}`,
     { method: 'DELETE' }
   ),
-  getFriends: () => requestJson(appendQuery('/api/friends', { userId: CLIENT_ID })),
-  getFriendRequests: () => requestJson(appendQuery('/api/friends/requests', { userId: CLIENT_ID })),
+  getFriends: () => requestJson('/api/friends'),
+  getFriendRequests: () => requestJson('/api/friends/requests'),
   removeFriend: (friendId) => requestJson(
-    appendQuery(`/api/friends/${encodeURIComponent(friendId)}`, { userId: CLIENT_ID }),
+    `/api/friends/${encodeURIComponent(friendId)}`,
     { method: 'DELETE' }
   ),
   getFriendLists: (friendId) => requestJson(
@@ -158,9 +168,23 @@ const API = {
     form.append('userId', CLIENT_ID);
     return requestJson('/api/posts/image', { method: 'POST', body: form });
   },
-  getFeed: ({ before, limit, scope } = {}) => requestJson(appendQuery('/api/posts/feed', {
-    userId: CLIENT_ID, before, limit, scope: scope || 'friends',
+  getFeed: ({ before, limit, scope, ranked, excludeIds } = {}) => requestJson(appendQuery('/api/posts/feed', {
+    before,
+    limit,
+    scope: scope || 'friends',
+    ranked: ranked ? '1' : '',
+    excludeIds: Array.isArray(excludeIds) ? excludeIds.join(',') : (excludeIds || ''),
   })),
+  logImpressions: (postIds) => requestJson('/api/posts/impressions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, postIds: Array.isArray(postIds) ? postIds : [] }),
+  }),
+  logFeedEvent: (postId, kind) => requestJson('/api/posts/feed-event', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, postId, kind }),
+  }).catch(() => {}),
   getUserPosts: (userId) => requestJson(appendQuery(
     `/api/posts/user/${encodeURIComponent(userId)}`,
     { viewerId: CLIENT_ID }
@@ -185,19 +209,26 @@ const API = {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: CLIENT_ID, text }),
   }),
+  deletePostComment: (postId, commentId) => requestJson(
+    `/api/posts/${encodeURIComponent(postId)}/comments/${encodeURIComponent(commentId)}`,
+    { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: CLIENT_ID }) }
+  ),
+  restorePostComment: (postId, commentId) => requestJson(
+    `/api/posts/${encodeURIComponent(postId)}/comments/${encodeURIComponent(commentId)}/restore`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: CLIENT_ID }) }
+  ),
   deletePost: (postId) => requestJson(
-    appendQuery(`/api/posts/${encodeURIComponent(postId)}`, { userId: CLIENT_ID }),
+    `/api/posts/${encodeURIComponent(postId)}`,
     { method: 'DELETE' }
   ),
   getNotifications: ({ sincePosts, sinceFriends } = {}) => requestJson(
     appendQuery('/api/notifications', {
-      userId: CLIENT_ID,
       sincePosts: sincePosts || '',
       sinceFriends: sinceFriends || '',
     })
   ),
   getNotificationInbox: ({ limit } = {}) => requestJson(
-    appendQuery('/api/notifications/inbox', { userId: CLIENT_ID, limit: limit || '' })
+    appendQuery('/api/notifications/inbox', { limit: limit || '' })
   ),
   markNotificationsRead: (ids) => requestJson('/api/notifications/mark-read', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -208,10 +239,10 @@ const API = {
     body: JSON.stringify({ userId: CLIENT_ID }),
   }),
   clearAllNotifications: () => requestJson(
-    appendQuery('/api/notifications/clear-all', { userId: CLIENT_ID }),
+    '/api/notifications/clear-all',
     { method: 'DELETE' }
   ),
-  getNotifPrefs: () => requestJson(appendQuery('/api/notification-prefs', { userId: CLIENT_ID })),
+  getNotifPrefs: () => requestJson('/api/notification-prefs'),
   saveNotifPrefs: (prefs) => requestJson('/api/notification-prefs', {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: CLIENT_ID, ...prefs }),
