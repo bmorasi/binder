@@ -46,7 +46,7 @@ function ScannerResults({ detections, onSelectCard, onClose, targetList, lists, 
 
               <div className="scanner-detection-actions">
                 <button className="add-btn" onClick={() => onSelectCard && onSelectCard(top)}>
-                  {cardInList ? `✓ In ${targetListMeta.name}` : `+ Add to ${targetListMeta.name}`}
+                  {cardInList ? `✓ In ${targetListMeta.name}` : `+ Add to Collection`}
                 </button>
               </div>
 

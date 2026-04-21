@@ -1,5 +1,5 @@
 ﻿function SocialsTab({ nickname, showToast, onPreviewCard, newPostsCount = 0, onFeedViewed, onFriendsViewed }) {
-  const [subTab, setSubTab] = useState('feed');
+  const [subTab, setSubTab] = useState('friend-feed');
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -8,9 +8,6 @@
   const [outgoing, setOutgoing] = useState([]);
   const [loading, setLoading] = useState(false);
   const [selectedFriend, setSelectedFriend] = useState(null);
-  const [friendData, setFriendData] = useState(null);
-  const [friendDataLoading, setFriendDataLoading] = useState(false);
-  const [friendActiveListId, setFriendActiveListId] = useState('');
 
   const debouncedQuery = useDebounce(query, 300);
 
@@ -83,36 +80,15 @@
     try {
       await API.removeFriend(friendId);
       showToast && showToast('Friend removed.');
-      if (selectedFriend?.userId === friendId) {
-        setSelectedFriend(null);
-        setFriendData(null);
-      }
+      if (selectedFriend?.userId === friendId) setSelectedFriend(null);
       refresh();
     } catch (err) {
       showToast && showToast(err?.message || 'Could not remove friend.', true);
     }
   }
 
-  async function openFriend(friend) {
-    setSelectedFriend(friend);
-    setFriendData(null);
-    setFriendActiveListId('');
-    setFriendDataLoading(true);
-    try {
-      const data = await API.getFriendLists(friend.userId);
-      setFriendData(data);
-    } catch (err) {
-      showToast && showToast(err?.message || 'Could not load friend lists.', true);
-      setFriendData({ user: friend, lists: [], cards: [] });
-    } finally {
-      setFriendDataLoading(false);
-    }
-  }
-
   function closeFriend() {
     setSelectedFriend(null);
-    setFriendData(null);
-    setFriendActiveListId('');
   }
 
   const outgoingIdSet = new Set(outgoing.map(r => r.peerId));
@@ -127,93 +103,14 @@
   }
 
   if (selectedFriend) {
-    const visibleLists = friendData?.lists || [];
-    const activeListMeta = visibleLists.find(l => l.listId === friendActiveListId);
-    const friendCards = friendData?.cards || [];
-    const listCards = friendActiveListId
-      ? friendCards.filter(c => String(c.listId) === friendActiveListId)
-      : [];
     return (
-      <>
-        <div className="toolbar" style={{ alignItems:'center' }}>
-          <button className="add-btn" type="button" onClick={closeFriend}>← Back to socials</button>
-          <div className="search-view-title">
-            {selectedFriend.nickname || selectedFriend.userId.slice(0, 8)} — Public lists
-          </div>
-        </div>
-        {friendDataLoading ? <div className="loading-ring" /> : (
-          !friendActiveListId ? (
-            visibleLists.length === 0 ? (
-              <div className="empty">
-                <div className="empty-icon">♦</div>
-                <h3>No public lists</h3>
-                <p style={{ marginTop:8 }}>This friend has no public lists to share.</p>
-              </div>
-            ) : (
-              <div className="list-pill-grid" style={{ marginTop:16 }}>
-                {visibleLists.map(list => {
-                  const count = friendCards.filter(c => String(c.listId) === list.listId).length;
-                  const hasLogo = !!list.logoUrl;
-                  return (
-                    <button
-                      key={list.listId}
-                      type="button"
-                      className={`list-pill-card${hasLogo ? ' has-logo' : ''}`}
-                      style={hasLogo ? { '--list-bg': `url(${list.logoUrl})` } : undefined}
-                      onClick={() => setFriendActiveListId(list.listId)}
-                    >
-                      <div className="list-pill-logo">
-                        {hasLogo ? <img src={list.logoUrl} alt="" /> : <span className="list-pill-logo-placeholder">♦</span>}
-                      </div>
-                      <div className="list-pill-title">{list.name}</div>
-                      <div className="list-pill-meta">{count} card{count !== 1 ? 's' : ''}</div>
-                      <div className="list-pill-meta">{list.isWishlist ? 'Wishlist' : 'Collection'}</div>
-                    </button>
-                  );
-                })}
-              </div>
-            )
-          ) : (
-            <>
-              <div className="toolbar" style={{ alignItems:'center', marginTop:10 }}>
-                <button className="add-btn" type="button" onClick={() => setFriendActiveListId('')}>← Back to lists</button>
-                <div className="search-view-title">
-                  {activeListMeta?.name || 'List'} {activeListMeta?.isWishlist ? '(Wishlist)' : '(Collection)'}
-                </div>
-              </div>
-              {listCards.length === 0 ? (
-                <div className="empty">
-                  <div className="empty-icon">♦</div>
-                  <h3>List is empty</h3>
-                </div>
-              ) : (
-                <div className="card-grid">
-                  {listCards.map(card => (
-                    <div key={card._id} className="card-item card-clickable" onClick={() => onPreviewCard && onPreviewCard(card)}>
-                      <div className="card-img-wrap">
-                        <CardImage card={card} />
-                      </div>
-                      <div className="card-body">
-                        <div className="card-name">{card.name}</div>
-                        <div className="card-set">{formatCardSet(card)}</div>
-                        <div className="card-tags">
-                          {card.condition && !activeListMeta?.isWishlist && <span className="tag tag-cond">{card.condition}</span>}
-                          {!activeListMeta?.isWishlist && card.quantity > 1 && <span className="tag tag-qty">×{card.quantity}</span>}
-                          {card.graded && <span className="tag tag-graded">◆ {[card.gradingCompany, card.grade].filter(Boolean).join(' ') || 'Graded'}</span>}
-                          {card.rarity && <span className={`tag ${rarityClass(card.rarity, card.game)}`}>{card.rarity}</span>}
-                          {card.language && card.language !== 'EN' && <span className="tag tag-lang">{card.language}</span>}
-                          {card.foil && <span className="tag tag-foil">✦ Foil</span>}
-                        </div>
-                        {card.notes && <div className="card-notes">"{card.notes}"</div>}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </>
-          )
-        )}
-      </>
+      <UserProfileView
+        user={selectedFriend}
+        onBack={closeFriend}
+        backLabel="Back to socials"
+        showToast={showToast}
+        onPreviewCard={onPreviewCard}
+      />
     );
   }
 
@@ -222,10 +119,17 @@
       <div className="socials-subtabs">
         <button
           type="button"
-          className={`socials-subtab${subTab === 'feed' ? ' active' : ''}`}
-          onClick={() => { setSubTab('feed'); onFeedViewed && onFeedViewed(); }}
+          className={`socials-subtab${subTab === 'friend-feed' ? ' active' : ''}`}
+          onClick={() => { setSubTab('friend-feed'); onFeedViewed && onFeedViewed(); }}
         >
-          Feed {newPostsCount > 0 && <span className="tab-badge">{newPostsCount}</span>}
+          Friend Feed {newPostsCount > 0 && <span className="tab-badge">{newPostsCount}</span>}
+        </button>
+        <button
+          type="button"
+          className={`socials-subtab${subTab === 'your-feed' ? ' active' : ''}`}
+          onClick={() => setSubTab('your-feed')}
+        >
+          Your Feed
         </button>
         <button
           type="button"
@@ -243,8 +147,12 @@
         </button>
       </div>
 
-      {subTab === 'feed' && (
-        <BlogFeed showToast={showToast} onPreviewCard={onPreviewCard} onFeedViewed={onFeedViewed} />
+      {subTab === 'friend-feed' && (
+        <BlogFeed key="friend-feed" defaultScope="friends" hideScope showToast={showToast} onPreviewCard={onPreviewCard} onFeedViewed={onFeedViewed} />
+      )}
+
+      {subTab === 'your-feed' && (
+        <BlogFeed key="your-feed" defaultScope="global" hideScope showToast={showToast} onPreviewCard={onPreviewCard} />
       )}
 
       {subTab === 'conventions' && (
@@ -369,18 +277,18 @@
                 <div
                   className="socials-user"
                   style={{ cursor:'pointer' }}
-                  onClick={() => openFriend(friend)}
+                  onClick={() => setSelectedFriend(friend)}
                 >
                   {friend.profilePicture
                     ? <img className="socials-avatar" src={friend.profilePicture} alt="" />
                     : <div className="socials-avatar socials-avatar-ph">{(friend.nickname || '?').slice(0,1).toUpperCase()}</div>}
                   <div>
                     <div className="socials-name">{friend.nickname || '(no nickname)'}</div>
-                    <div className="socials-sub">Click to view public lists</div>
+                    <div className="socials-sub">Click to view profile</div>
                   </div>
                 </div>
                 <div className="socials-actions">
-                  <button className="add-btn" onClick={() => openFriend(friend)}>View lists</button>
+                  <button className="add-btn" onClick={() => setSelectedFriend(friend)}>View profile</button>
                   <button className="btn-cancel" onClick={() => removeFriend(friend.userId)}>Remove</button>
                 </div>
               </div>
@@ -395,7 +303,273 @@
 }
 
 
-function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
+// ── Shared helpers ────────────────────────────────────────────────────────────
+function formatWhen(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const diff = (Date.now() - d.getTime()) / 1000;
+  if (diff < 60) return 'just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  if (diff < 86400 * 7) return `${Math.floor(diff / 86400)}d ago`;
+  return d.toLocaleDateString();
+}
+
+// ── UserProfileView ───────────────────────────────────────────────────────────
+// Shared component used when opening a user profile from the feed or friends list.
+// Shows Posts / Replies / Lists tabs for that user.
+function UserProfileView({ user, onBack, backLabel, showToast, onPreviewCard }) {
+  const [tab, setTab] = useState('posts');
+  const [posts, setPosts] = useState(null);
+  const [replies, setReplies] = useState(null);
+  const [listsData, setListsData] = useState(null);
+  const [activeListId, setActiveListId] = useState('');
+  const [loadingPosts, setLoadingPosts] = useState(false);
+  const [loadingReplies, setLoadingReplies] = useState(false);
+  const [loadingLists, setLoadingLists] = useState(false);
+
+  useEffect(() => { loadPosts(); }, []);
+
+  useEffect(() => {
+    if (tab === 'replies' && replies === null) loadReplies();
+    if (tab === 'lists' && listsData === null) loadLists();
+  }, [tab]);
+
+  async function loadPosts() {
+    setLoadingPosts(true);
+    try {
+      const rows = await API.getUserPosts(user.userId);
+      setPosts(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not load posts.', true);
+      setPosts([]);
+    } finally {
+      setLoadingPosts(false);
+    }
+  }
+
+  async function loadReplies() {
+    setLoadingReplies(true);
+    try {
+      const rows = await API.getUserReplies(user.userId);
+      setReplies(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not load replies.', true);
+      setReplies([]);
+    } finally {
+      setLoadingReplies(false);
+    }
+  }
+
+  async function loadLists() {
+    setLoadingLists(true);
+    try {
+      const data = await API.getFriendLists(user.userId);
+      setListsData(data);
+    } catch {
+      setListsData({ lists: [], cards: [] });
+    } finally {
+      setLoadingLists(false);
+    }
+  }
+
+  function renderPost(post) {
+    return (
+      <div key={post._id} className="post-card">
+        <div className="post-header">
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="socials-sub">{formatWhen(post.createdAt)}</div>
+          </div>
+        </div>
+        {post.text && <div className="post-text">{post.text}</div>}
+        {post.imageUrl && (
+          <a href={post.imageUrl} target="_blank" rel="noopener noreferrer" className="post-image-wrap">
+            <img src={post.imageUrl} alt="" className="post-image" loading="lazy" />
+          </a>
+        )}
+        {post.cardRef?.name && (
+          <div className="post-card-ref" onClick={() => onPreviewCard && onPreviewCard(post.cardRef)}>
+            {post.cardRef.imageUrl && <img src={post.cardRef.imageUrl} alt="" />}
+            <div>
+              <div className="sri-name">{post.cardRef.name}</div>
+              <div className="sri-sub">{[post.cardRef.game, post.cardRef.set].filter(Boolean).join(' · ')}</div>
+            </div>
+          </div>
+        )}
+        <div className="post-actions">
+          <span className="post-action">♡ {post.likes?.length || 0}</span>
+          <span className="post-action">💬 {post.comments?.length || 0}</span>
+        </div>
+      </div>
+    );
+  }
+
+  function renderReply(post) {
+    const userComments = (post.comments || []).filter(c => c.userId === user.userId);
+    if (!userComments.length) return null;
+    return (
+      <div key={post._id} className="post-card">
+        <div className="post-header">
+          {post.author?.profilePicture
+            ? <img className="socials-avatar" src={post.author.profilePicture} alt="" />
+            : <div className="socials-avatar socials-avatar-ph">{(post.author?.nickname || '?').slice(0, 1).toUpperCase()}</div>}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="socials-name">{post.author?.nickname || '(no nickname)'}</div>
+            <div className="socials-sub">{formatWhen(post.createdAt)}</div>
+          </div>
+        </div>
+        {post.text && <div className="post-text" style={{ opacity: 0.65, fontSize: 13 }}>{post.text}</div>}
+        {userComments.map((c, i) => (
+          <div key={i} className="post-comment" style={{ marginTop: 8, background: 'var(--bg2)', borderRadius: 6, padding: '8px 10px' }}>
+            <div className="post-comment-meta">
+              <span className="post-comment-author">{user.nickname || user.userId.slice(0, 8)}</span>
+              <span className="post-comment-when">{formatWhen(c.createdAt)}</span>
+            </div>
+            <div>{c.text}</div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  const visibleLists = listsData?.lists || [];
+  const listCards = listsData?.cards || [];
+  const activeList = visibleLists.find(l => l.listId === activeListId);
+
+  return (
+    <>
+      <div className="toolbar" style={{ alignItems: 'center' }}>
+        <button className="add-btn" type="button" onClick={onBack}>← {backLabel || 'Back'}</button>
+        <div className="search-view-title">{user.nickname || user.userId.slice(0, 8)}</div>
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0 8px' }}>
+        {user.profilePicture
+          ? <img className="socials-avatar" src={user.profilePicture} alt="" style={{ width: 48, height: 48 }} />
+          : <div className="socials-avatar socials-avatar-ph" style={{ width: 48, height: 48, fontSize: 20 }}>{(user.nickname || '?').slice(0, 1).toUpperCase()}</div>}
+        <div>
+          <div style={{ fontWeight: 600, fontSize: 16 }}>{user.nickname || '(no nickname)'}</div>
+          <div style={{ color: 'var(--text3)', fontSize: 12 }}>{user.userId.slice(0, 12)}…</div>
+        </div>
+      </div>
+
+      <div className="socials-subtabs" style={{ marginBottom: 0 }}>
+        <button type="button" className={`socials-subtab${tab === 'posts' ? ' active' : ''}`} onClick={() => setTab('posts')}>Posts</button>
+        <button type="button" className={`socials-subtab${tab === 'replies' ? ' active' : ''}`} onClick={() => setTab('replies')}>Replies</button>
+        <button type="button" className={`socials-subtab${tab === 'lists' ? ' active' : ''}`} onClick={() => setTab('lists')}>Lists</button>
+      </div>
+
+      {tab === 'posts' && (
+        <div className="socials-section" style={{ paddingTop: 8 }}>
+          {loadingPosts ? <div className="loading-ring" /> : (
+            !posts || posts.length === 0 ? (
+              <div className="empty">
+                <div className="empty-icon">✦</div>
+                <h3>No posts yet</h3>
+              </div>
+            ) : (
+              <div className="post-list">{posts.map(renderPost)}</div>
+            )
+          )}
+        </div>
+      )}
+
+      {tab === 'replies' && (
+        <div className="socials-section" style={{ paddingTop: 8 }}>
+          {loadingReplies ? <div className="loading-ring" /> : (
+            !replies || replies.length === 0 ? (
+              <div className="empty">
+                <div className="empty-icon">💬</div>
+                <h3>No replies yet</h3>
+              </div>
+            ) : (
+              <div className="post-list">{replies.map(renderReply).filter(Boolean)}</div>
+            )
+          )}
+        </div>
+      )}
+
+      {tab === 'lists' && !activeListId && (
+        <div className="socials-section" style={{ paddingTop: 8 }}>
+          {loadingLists ? <div className="loading-ring" /> : (
+            visibleLists.length === 0 ? (
+              <div className="empty">
+                <div className="empty-icon">♦</div>
+                <h3>No public lists</h3>
+                <p style={{ marginTop: 8 }}>This user has no public lists to share.</p>
+              </div>
+            ) : (
+              <div className="list-pill-grid" style={{ marginTop: 16 }}>
+                {visibleLists.map(list => {
+                  const count = listCards.filter(c => String(c.listId) === list.listId).length;
+                  const hasLogo = !!list.logoUrl;
+                  return (
+                    <button
+                      key={list.listId}
+                      type="button"
+                      className={`list-pill-card${hasLogo ? ' has-logo' : ''}`}
+                      style={hasLogo ? { '--list-bg': `url(${list.logoUrl})` } : undefined}
+                      onClick={() => setActiveListId(list.listId)}
+                    >
+                      <div className="list-pill-logo">
+                        {hasLogo ? <img src={list.logoUrl} alt="" /> : <span className="list-pill-logo-placeholder">♦</span>}
+                      </div>
+                      <div className="list-pill-title">{list.name}</div>
+                      <div className="list-pill-meta">{count} card{count !== 1 ? 's' : ''}</div>
+                      <div className="list-pill-meta">{list.isWishlist ? 'Wishlist' : 'Collection'}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            )
+          )}
+        </div>
+      )}
+
+      {tab === 'lists' && activeListId && (
+        <>
+          <div className="toolbar" style={{ alignItems: 'center', marginTop: 10 }}>
+            <button className="add-btn" type="button" onClick={() => setActiveListId('')}>← Back to lists</button>
+            <div className="search-view-title">
+              {activeList?.name || 'List'} {activeList?.isWishlist ? '(Wishlist)' : '(Collection)'}
+            </div>
+          </div>
+          {listCards.filter(c => String(c.listId) === activeListId).length === 0 ? (
+            <div className="empty">
+              <div className="empty-icon">♦</div>
+              <h3>List is empty</h3>
+            </div>
+          ) : (
+            <div className="card-grid">
+              {listCards.filter(c => String(c.listId) === activeListId).map(card => (
+                <div key={card._id} className="card-item card-clickable" onClick={() => onPreviewCard && onPreviewCard(card)}>
+                  <div className="card-img-wrap">
+                    <CardImage card={card} />
+                  </div>
+                  <div className="card-body">
+                    <div className="card-name">{card.name}</div>
+                    <div className="card-set">{formatCardSet(card)}</div>
+                    <div className="card-tags">
+                      {card.condition && !activeList?.isWishlist && <span className="tag tag-cond">{card.condition}</span>}
+                      {!activeList?.isWishlist && card.quantity > 1 && <span className="tag tag-qty">×{card.quantity}</span>}
+                      {card.graded && <span className="tag tag-graded">◆ {[card.gradingCompany, card.grade].filter(Boolean).join(' ') || 'Graded'}</span>}
+                      {card.rarity && <span className={`tag ${rarityClass(card.rarity, card.game)}`}>{card.rarity}</span>}
+                      {card.language && card.language !== 'EN' && <span className="tag tag-lang">{card.language}</span>}
+                      {card.foil && <span className="tag tag-foil">✦ Foil</span>}
+                    </div>
+                    {card.notes && <div className="card-notes">"{card.notes}"</div>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideScope }) {
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(false);
   const [text, setText] = useState('');
@@ -419,37 +593,20 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
 
   // ── User profile viewer ──────────────────────────────────────────────────
   const [viewingUser, setViewingUser] = useState(null);
-  const [viewingUserData, setViewingUserData] = useState(null);
-  const [viewingUserLoading, setViewingUserLoading] = useState(false);
-  const [viewingActiveListId, setViewingActiveListId] = useState('');
 
-  async function openUserProfile(userId, nickname, profilePicture) {
+  function openUserProfile(userId, nickname, profilePicture) {
     setViewingUser({ userId, nickname: nickname || '', profilePicture: profilePicture || '' });
-    setViewingUserData(null);
-    setViewingActiveListId('');
-    setViewingUserLoading(true);
-    try {
-      const data = await API.getFriendLists(userId);
-      setViewingUserData(data);
-    } catch (err) {
-      showToast && showToast(err?.message || 'Could not load profile.', true);
-      setViewingUserData({ lists: [], cards: [] });
-    } finally {
-      setViewingUserLoading(false);
-    }
   }
 
   function closeUserProfile() {
     setViewingUser(null);
-    setViewingUserData(null);
-    setViewingActiveListId('');
   }
 
   function persistUnlocked(next) {
     try { localStorage.setItem('tcgvault.unlockedPosts', JSON.stringify(Array.from(next))); } catch {}
   }
 
-  const [feedScope, setFeedScope] = useState('friends');
+  const [feedScope, setFeedScope] = useState(defaultScope || 'friends');
 
   async function loadFeed(scope) {
     setLoading(true);
@@ -468,7 +625,7 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
     loadFeed(scope);
   }
 
-  useEffect(() => { loadFeed('friends'); onFeedViewed && onFeedViewed(); }, []);
+  useEffect(() => { loadFeed(defaultScope || 'friends'); onFeedViewed && onFeedViewed(); }, []);
 
   async function submitPost() {
     const trimmed = text.trim();
@@ -631,76 +788,16 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
     });
   }
 
-  function formatWhen(iso) {
-    if (!iso) return '';
-    const d = new Date(iso);
-    const diff = (Date.now() - d.getTime()) / 1000;
-    if (diff < 60) return 'just now';
-    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-    if (diff < 86400 * 7) return `${Math.floor(diff / 86400)}d ago`;
-    return d.toLocaleDateString();
-  }
-
   return (
     <>
       {viewingUser ? (
-        <>
-          <div className="toolbar" style={{ alignItems:'center' }}>
-            <button className="add-btn" type="button" onClick={closeUserProfile}>← Back to feed</button>
-            <div className="search-view-title">
-              {viewingUser.nickname || viewingUser.userId.slice(0, 8)} — Public lists
-            </div>
-          </div>
-          {viewingUserLoading ? <div className="loading-ring" /> : (
-            !viewingActiveListId ? (
-              (viewingUserData?.lists || []).length === 0 ? (
-                <div className="empty">
-                  <div className="empty-icon">♦</div>
-                  <h3>No public lists</h3>
-                  <p style={{ marginTop:8 }}>This user has no public lists to share.</p>
-                </div>
-              ) : (
-                <div className="list-pill-grid" style={{ marginTop:16 }}>
-                  {(viewingUserData.lists || []).map(list => {
-                    const count = (viewingUserData.cards || []).filter(c => String(c.listId) === list.listId).length;
-                    const hasLogo = !!list.logoUrl;
-                    return (
-                      <button
-                        key={list.listId}
-                        type="button"
-                        className={`list-pill-card${hasLogo ? ' has-logo' : ''}`}
-                        style={hasLogo ? { '--list-bg': `url(${list.logoUrl})` } : undefined}
-                        onClick={() => setViewingActiveListId(list.listId)}
-                      >
-                        <div className="list-pill-logo"></div>
-                        <div className="list-pill-info">
-                          <div className="list-pill-name">{list.name}</div>
-                          <div className="list-pill-count">{count} card{count !== 1 ? 's' : ''}</div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )
-            ) : (
-              <>
-                <div className="toolbar">
-                  <button className="btn-cancel" onClick={() => setViewingActiveListId('')}>← Lists</button>
-                </div>
-                <div className="card-grid">
-                  {(viewingUserData?.cards || []).filter(c => String(c.listId) === viewingActiveListId).map(card => (
-                    <div key={card._id} className="card-item" onClick={() => onPreviewCard && onPreviewCard(card)}>
-                      {card.imageUrl
-                        ? <img src={card.imageUrl} alt={card.name} className="card-img" loading="lazy" />
-                        : <div className="card-img card-img-placeholder">{card.name}</div>}
-                    </div>
-                  ))}
-                </div>
-              </>
-            )
-          )}
-        </>
+        <UserProfileView
+          user={viewingUser}
+          onBack={closeUserProfile}
+          backLabel="Back to feed"
+          showToast={showToast}
+          onPreviewCard={onPreviewCard}
+        />
       ) : (
       <>
       <div className="socials-section">
@@ -759,18 +856,20 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
       <div className="socials-section">
         <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:10 }}>
           <h3 className="socials-heading" style={{ marginBottom:0 }}>Feed</h3>
-          <div className="feed-scope-pills">
-            <button
-              type="button"
-              className={`feed-scope-pill${feedScope === 'friends' ? ' active' : ''}`}
-              onClick={() => switchFeedScope('friends')}
-            >Friends</button>
-            <button
-              type="button"
-              className={`feed-scope-pill${feedScope === 'global' ? ' active' : ''}`}
-              onClick={() => switchFeedScope('global')}
-            >Global</button>
-          </div>
+          {!hideScope && (
+            <div className="feed-scope-pills">
+              <button
+                type="button"
+                className={`feed-scope-pill${feedScope === 'friends' ? ' active' : ''}`}
+                onClick={() => switchFeedScope('friends')}
+              >Friend Feed</button>
+              <button
+                type="button"
+                className={`feed-scope-pill${feedScope === 'global' ? ' active' : ''}`}
+                onClick={() => switchFeedScope('global')}
+              >Your Feed</button>
+            </div>
+          )}
         </div>
         {loading && posts.length === 0 ? <div className="loading-ring" /> : posts.length === 0 ? (
           <div className="empty">
