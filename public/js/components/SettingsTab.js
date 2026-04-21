@@ -1,4 +1,4 @@
-function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePicture, theme, setTheme, themeOptions, customTheme, setCustomTheme, themePresets, onOpenProfileShare }) {
+function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePicture, theme, setTheme, themeOptions, customTheme, setCustomTheme, themePresets, onOpenProfileShare, onRedoTutorial }) {
   const [draft, setDraft] = useState(nickname);
   const [saved, setSaved] = useState(false);
   const [currentProfilePicture, setCurrentProfilePicture] = useState(() => getProfilePicture());
@@ -337,6 +337,26 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
           </div>
 
         </div>
+      </section>
+
+      {typeof onRedoTutorial === 'function' && (
+        <section style={{ marginTop: 32 }}>
+          <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 14 }}>
+            Help
+          </h2>
+          <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, padding: '18px 20px' }}>
+            <p style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 12, lineHeight: 1.5 }}>
+              New here, or just need a refresher? Replay the introduction tour.
+            </p>
+            <button className="btn-cancel" type="button" onClick={onRedoTutorial}>
+              Replay Tutorial
+            </button>
+          </div>
+        </section>
+      )}
+
+      <section style={{ marginTop: 32 }}>
+        <NotifPrefsSection />
       </section>
 
     </div>
