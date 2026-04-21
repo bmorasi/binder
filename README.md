@@ -10,6 +10,7 @@ A real-time TCG card collection tracker. Track your collection and wishlist, sha
 * **Frontend**: React (served as a static file from Express)
 * **Storage**: Cloudflare R2 (profile pictures, post images)
 * **AI Vision**: Google Gemini (card scanner — currently in mock mode)
+* **Charts**: Chart.js 4.4.4 (CDN, price trend visualization)
 
 ## How real-time sync works
 
@@ -28,19 +29,21 @@ User adds card → REST API → MongoDB insert
 
 | Feature | Details |
 |-|-|
-| **Collection tracking** | Name, set, game, condition (NM→DMG), quantity, language, foil, notes |
+| **Collection tracking** | Name, set, game, condition (NM→DMG), quantity, language, foil, graded (company + grade), notes |
 | **Wishlist** | Same fields + priority (High/Med/Low) + max price budget |
 | **Real-time sync** | Changes appear instantly in all open tabs via WebSocket |
 | **Share lists** | Generates a 6-char code; others enter it to see a read-only snapshot |
 | **Share expiry** | Snapshots auto-delete after 30 days (MongoDB TTL index) |
 | **Price links** | Every card links to Cardmarket search + eBay sold listings |
-| **Search & filter** | Filter by name, set, or game type |
+| **Price trend chart** | Card details modal shows a live price trend chart (Cardmarket avg/trend, TCGplayer low/mid/market/high) with source + variant tabs; data from TCGdex (Pokémon), Scryfall (MTG), ygoprodeck (YGO), Cardmarket (Lorcana/One Piece) |
+| **Search & filter** | Filter by name, set, or game type; Pokémon search returns up to 300 results (paginated via TCGdex) |
 | **Socials / Conventions** | Post card photos from conventions; like, report, and delete posts |
 | **Report system** | Report posts with a reason + notes; undo report; confirm-before-delete with 5s undo |
 | **List management** | Confirm-before-delete with 5s undo toast for lists |
 | **AI Card Scanner** | Upload or capture a card photo; Gemini vision identifies the card across all games. Currently in mock/WIP mode. |
 | **Camera capture** | Scanner supports direct camera capture (getUserMedia) with front/back flip, plus mobile file-capture fallback |
-| **Themes** | 4 selectable themes: Obsidian Gold, Ivory Mint, Forest Atlas, Sunset Ember |
+| **Themes** | 14 selectable themes: Obsidian Gold, Ivory Mint, Forest Atlas, Sunset Ember, Aurora Drift, Graphite Glow, Rosewood Dust, Glacier Tide, Lavender Dream, Mint Breeze, Peach Blossom, Sky Horizon, Lilac Whisper, Sage Meadow — plus fully custom color editor |
+| **Audit logging** | Structured server-side logs for all card CRUD, search, scan, set, and pricing actions |
 
 ## Running the server
 
@@ -67,6 +70,8 @@ node server.js
 | `R2_SECRET_ACCESS_KEY` | R2 secret key |
 | `R2_PUBLIC_URL` | Public base URL for R2 assets |
 
+> No API key is required for Pokémon card data — all Pokémon search, set, and pricing data is sourced from [TCGdex](https://tcgdex.dev) (free, no auth).
+
 ## AI Card Scanner
 
 The scanner uses **Google Gemini** (free tier, `gemini-2.0-flash`) as a backend proxy — the browser never calls Gemini directly, avoiding CORS issues.
@@ -80,7 +85,7 @@ Free tier limits: 15 requests/minute. The server returns a clear message if rate
 ## Clients
 
 - Web app: current primary client in `public/`
-- Mobile app: Expo client starter in `mobile/`
+- Mobile app: Expo/React Native client in `mobile/` — full feature parity pass completed (see [MOBILE_WEB_PARITY.md](MOBILE_WEB_PARITY.md))
 - Shared parity contract: see [MOBILE_WEB_PARITY.md](MOBILE_WEB_PARITY.md)
 
 ## Utility scripts
@@ -96,13 +101,32 @@ node scripts/generate-link-code.js <userId>
 tcg-vault/
 ├── server.js              ← Express + Mongoose + Socket.io + Gemini proxy
 ├── public/
-│   ├── index.html         ← Entry point
+│   ├── index.html         ← Entry point (loads Chart.js CDN + Babel components)
 │   ├── styles.css         ← All styles
 │   └── js/
-│       ├── app.js         ← Root React app
+│       ├── app.js         ← Root React app (14 themes, 5 tabs)
 │       ├── data.js        ← API client + global hooks
-│       └── components/    ← Feature components
+│       └── components/
+│           ├── CardDetailsModal.js  ← Card detail view + add-to-list form
+│           ├── PriceTrend.js        ← Price trend chart (Chart.js, source/variant tabs)
+│           ├── CardImage.js         ← Card image with no-image placeholder
+│           └── ...                  ← Other feature components
 ├── mobile/                ← Expo React Native client
+│   ├── app/
+│   │   ├── (tabs)/
+│   │   │   ├── index.tsx    ← Lists screen
+│   │   │   ├── two.tsx      ← Search screen
+│   │   │   ├── scanner.tsx  ← Scanner screen
+│   │   │   ├── three.tsx    ← Shared screen (snapshot/live/profile)
+│   │   │   ├── socials.tsx  ← Socials tab (feed, friends, requests)
+│   │   │   └── four.tsx     ← Settings (themes, notif prefs, device link)
+│   │   ├── card-details.tsx ← Card detail + graded/priority/maxPrice add/edit
+│   │   ├── set-cards.tsx    ← Set card browser with owned count
+│   │   └── list-cards.tsx   ← List card browser
+│   └── lib/
+│       ├── api.ts           ← Typed API client (all endpoints)
+│       ├── theme.ts         ← 14 theme presets + custom
+│       └── ...              ← session, offline, sync, realtime
 ├── scripts/               ← Utility scripts
 ├── .env                   ← Local config (git-ignored)
 └── package.json
