@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { adoptAccount, getClientId } from '@/lib/clientId';
 import { getNickname, setNickname as saveNickname } from '@/lib/session';
 import { THEME_OPTIONS, THEME_PRESETS, Theme, ThemeType } from '@/lib/theme';
 import { useTheme } from '@/lib/useTheme';
+import { BinderApi } from '@/lib/api';
 
 const THEME_LABELS: Record<ThemeType, string> = {
   obsidian: 'Obsidian Gold',
@@ -59,6 +61,41 @@ export default function SettingsScreen() {
   const [profilePictureDraft, setProfilePictureDraft] = useState('');
   const [profilePictureSaved, setProfilePictureSaved] = useState(false);
   const [customDraft, setCustomDraft] = useState<Theme>(customTheme);
+
+  // ── Link device ────────────────────────────────────────────────────────────
+  const [currentDeviceId, setCurrentDeviceId] = useState('');
+  const [linkCode, setLinkCode] = useState('');
+  const [linkError, setLinkError] = useState('');
+  const [linkSuccess, setLinkSuccess] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const linkSuccessTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    getClientId().then(setCurrentDeviceId);
+  }, []);
+
+  async function handleLinkDevice() {
+    const code = linkCode.trim().toUpperCase();
+    if (code.length !== 8) { setLinkError('Enter the 8-character code from the web app.'); return; }
+    setLinkError('');
+    setLinking(true);
+    try {
+      const result = await BinderApi.adoptByCode(code);
+      if (result?.error) { setLinkError(result.error); return; }
+      if (!result?.userId) { setLinkError('Invalid response from server.'); return; }
+      await adoptAccount(result.userId);
+      setCurrentDeviceId(result.userId);
+      setLinkCode('');
+      setLinkSuccess(true);
+      if (linkSuccessTimer.current) clearTimeout(linkSuccessTimer.current);
+      linkSuccessTimer.current = setTimeout(() => setLinkSuccess(false), 4000);
+    } catch (err: any) {
+      setLinkError(err?.message || 'Could not link device.');
+    } finally {
+      setLinking(false);
+    }
+  }
+  // ── End link device ────────────────────────────────────────────────────────
 
   useEffect(() => {
     getNickname().then((v) => {
@@ -212,6 +249,44 @@ export default function SettingsScreen() {
             </View>
           </View>
         ) : null}
+      </View>
+
+      {/* Link Device */}
+      <Text style={styles.sectionHeader}>Account</Text>
+      <View style={styles.card}>
+        <Text style={styles.label}>Link This Device to Web Account</Text>
+        <Text style={styles.hint}>
+          On the web app, go to Settings → Generate Link Code. Enter the 8-character code below to merge this device with your web account.
+        </Text>
+
+        <View style={styles.row}>
+          <TextInput
+            style={[styles.input, { fontFamily: 'SpaceMono', letterSpacing: 2, textTransform: 'uppercase' }]}
+            value={linkCode}
+            onChangeText={(v) => { setLinkCode(v.toUpperCase()); setLinkError(''); }}
+            placeholder="XXXXXXXX"
+            placeholderTextColor={theme.text3}
+            maxLength={8}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            returnKeyType="done"
+            onSubmitEditing={handleLinkDevice}
+          />
+          <Pressable
+            style={[styles.saveBtn, linkSuccess && styles.saveBtnDone, linking && { opacity: 0.6 }]}
+            onPress={handleLinkDevice}
+            disabled={linking}
+          >
+            <Text style={styles.saveBtnText}>{linkSuccess ? '✓ Linked' : linking ? '…' : 'Link'}</Text>
+          </Pressable>
+        </View>
+
+        {linkError ? <Text style={[styles.hint, { color: theme.red, marginTop: 6 }]}>{linkError}</Text> : null}
+        {linkSuccess ? <Text style={[styles.hint, { color: theme.green, marginTop: 6 }]}>Device linked! Your data will now sync with your web account.</Text> : null}
+
+        <View style={{ marginTop: 14, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 10 }}>
+          <Text style={[styles.hint, { marginBottom: 0 }]}>Current device ID: <Text style={{ fontFamily: 'SpaceMono', fontSize: 10 }}>{currentDeviceId || '…'}</Text></Text>
+        </View>
       </View>
 
     </ScrollView>
