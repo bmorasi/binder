@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { getClientId } from './clientId';
 
 export type BinderCard = {
   _id?: string;
@@ -83,7 +84,13 @@ function appendQuery(path: string, params: Record<string, string>) {
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE_URL}${path}`, init);
+  // Always attach the mobile client id so the server can scope writes/reads
+  // to this account. Without this, requests fall through to endpoints that
+  // filter by `req.query.userId`, which would return or mutate other users' data.
+  const clientId = await getClientId();
+  const headers = new Headers(init?.headers || {});
+  if (!headers.has('X-Client-Id')) headers.set('X-Client-Id', clientId);
+  const res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const message = data?.error || data?.message || `HTTP ${res.status}`;
@@ -176,4 +183,18 @@ export const BinderApi = {
     }),
   getShareCards: (code: string) =>
     requestJson<BinderCard[]>(`/api/share/${code}/cards`),
+  // Account linking: generate a code on this device (then enter it on another),
+  // or adopt an account by entering a code generated on the primary device.
+  generateLinkCode: (userId: string) =>
+    requestJson<{ code: string; expiresAt: string }>('/api/account/link-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId }),
+    }),
+  adoptByCode: (code: string) =>
+    requestJson<{ userId: string; error?: string }>('/api/account/adopt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    }),
 };

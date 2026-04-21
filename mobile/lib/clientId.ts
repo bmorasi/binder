@@ -15,3 +15,8 @@ export async function getClientId(): Promise<string> {
   await AsyncStorage.setItem(CLIENT_ID_KEY, id);
   return id;
 }
+
+/** Overwrite the stored client id with the one from the linked web account. */
+export async function adoptAccount(newUserId: string): Promise<void> {
+  await AsyncStorage.setItem(CLIENT_ID_KEY, newUserId);
+}

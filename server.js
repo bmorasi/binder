@@ -742,35 +742,54 @@ async function searchCardsByGame(q, game = "MTG") {
     // ── Pokémon — TCGdex (api.tcgdex.net/v2/en) ────────────────────────────
     else if (game === "Pokémon") {
       const rawQuery = String(q || "").trim();
-      const r = await fetch(
-        `https://api.tcgdex.net/v2/en/cards?name=${encodeURIComponent(rawQuery)}&pagination:itemsPerPage=50`
-      );
-      if (r.ok) {
-        const briefs = await r.json();
-        const top = (Array.isArray(briefs) ? briefs : []).slice(0, 20);
-        // Fetch full card detail in parallel to get set name, rarity, and types.
-        // Falls back to the brief object if the individual fetch fails.
-        const fullCards = await Promise.all(
-          top.map((b) =>
+
+      // Paginate through TCGdex to collect all brief matches (max 300 guard).
+      const PAGE_SIZE = 100;
+      const MAX_BRIEFS = 300;
+      let briefs = [];
+      let page = 1;
+      while (briefs.length < MAX_BRIEFS) {
+        const r = await fetch(
+          `https://api.tcgdex.net/v2/en/cards?name=${encodeURIComponent(rawQuery)}&pagination:itemsPerPage=${PAGE_SIZE}&pagination:page=${page}`
+        );
+        if (!r.ok) break;
+        const pageData = await r.json();
+        const pageCards = Array.isArray(pageData) ? pageData : [];
+        briefs = briefs.concat(pageCards);
+        if (pageCards.length < PAGE_SIZE) break; // last page
+        page++;
+      }
+
+      // Enrich briefs in batches of 15 to avoid overwhelming TCGdex.
+      const BATCH = 15;
+      const fullCards = [];
+      for (let i = 0; i < briefs.length; i += BATCH) {
+        const batch = briefs.slice(i, i + BATCH);
+        const enriched = await Promise.all(
+          batch.map((b) =>
             fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(b.id)}`)
               .then((r2) => (r2.ok ? r2.json() : b))
               .catch(() => b)
           )
         );
-        results = fullCards.map((c) =>
-          normalizeCardItem({
-            id: c.id,
-            name: c.name,
-            set: c.set?.name,
-            setCode: c.set?.id || (typeof c.id === "string" ? c.id.split("-").slice(0, -1).join("-") : ""),
-            imageUrl: c.image ? `${c.image}/high.webp` : "",
-            types: c.types,
-            rarity: c.rarity,
-            localId: c.localId,
-            flavorText: c.description,
-          }, game, "EN")
-        );
+        fullCards.push(...enriched);
       }
+
+      results = fullCards.map((c) =>
+        normalizeCardItem({
+          id: c.id,
+          name: c.name,
+          set: c.set?.name,
+          setCode: c.set?.id || (typeof c.id === "string" ? c.id.split("-").slice(0, -1).join("-") : ""),
+          imageUrl: c.image ? `${c.image}/high.webp` : "",
+          types: c.types,
+          rarity: c.rarity,
+          localId: c.localId,
+          flavorText: c.description,
+        }, game, "EN")
+      );
+      const noImage = results.filter((c) => !c.imageUrl).length;
+      console.log(`[search] Pokémon TCGdex q="${rawQuery}" pages=${page} briefs=${briefs.length} enriched=${fullCards.length} results=${results.length} no-image=${noImage}`);
     }
 
     // ── Yu-Gi-Oh! — YGOProDeck ───────────────────────────────────────────────
@@ -1385,7 +1404,10 @@ app.get("/api/search-card", async (req, res) => {
   const allGamesEnabled = String(allGames).toLowerCase() === "true";
   const cacheKey = `${String(q).trim().toLowerCase()}|${String(game)}|${allGamesEnabled ? "all" : "single"}|${maxResults}`;
   const cached = getSearchCache(cacheKey);
-  if (cached) return res.json(cached);
+  if (cached) {
+    console.log(`[search] cache hit q="${q}" game=${allGamesEnabled ? "all" : game} results=${cached.length}`);
+    return res.json(cached);
+  }
 
   try {
     if (allGamesEnabled) {
@@ -1410,6 +1432,7 @@ app.get("/api/search-card", async (req, res) => {
         .slice(0, maxResults);
 
       if (ranked.length > 0) setSearchCache(cacheKey, ranked);
+      console.log(`[search] all-games q="${q}" results=${ranked.length}`);
       return res.json(ranked);
     }
 
@@ -1421,9 +1444,10 @@ app.get("/api/search-card", async (req, res) => {
       .map((item) => item.card)
       .slice(0, maxResults);
     if (ranked.length > 0) setSearchCache(cacheKey, ranked);
+    console.log(`[search] q="${q}" game=${game} raw=${results.length} ranked=${ranked.length}`);
     res.json(ranked);
   } catch (err) {
-    console.error("Card search proxy error:", err.message);
+    console.error(`[search] error q="${q}" game=${game}:`, err.message);
     res.status(502).json({ error: "Card search failed", detail: err.message });
   }
 });
@@ -1568,7 +1592,7 @@ app.post("/api/scan-card", upload.single("image"), async (req, res) => {
       ocrText: "",
     });
   } catch (err) {
-    console.error("Card scan failed:", err.message);
+    console.error(`[scan] error game=${game} lang=${lang}:`, err.message);
     res.status(500).json({ error: "Card scan failed", detail: err.message });
   }
 });
@@ -2017,7 +2041,7 @@ app.get("/api/sets", async (req, res) => {
     }
     res.json(sets);
   } catch (err) {
-    console.error("Card set lookup failed:", err.message);
+    console.error(`[sets] error game=${game}:`, err.message);
     res.status(502).json({ error: "Set lookup failed", detail: err.message });
   }
 });
@@ -2189,8 +2213,124 @@ app.get("/api/set-cards", async (req, res) => {
     }
     res.json(cards);
   } catch (err) {
-    console.error("Card set cards failed:", err.message);
+    console.error(`[set-cards] error game=${game} setCode=${setRef}:`, err.message);
     res.status(502).json({ error: "Failed to load set cards", detail: err.message });
+  }
+});
+
+// ─── Card Prices (trend data per game) ───────────────────────────────────────
+app.get("/api/card-prices", async (req, res) => {
+  const { game, apiId, name, setCode } = req.query;
+  if (!game || !name) return res.status(400).json({ error: "Missing game or name" });
+
+  try {
+    // ── Pokémon — pokemontcg.io (TCGdex has no pricing) ──────────────────────
+    if (game === "Pokémon") {
+      const q = setCode ? `name:"${name}" set.id:"${setCode}"` : `name:"${name}"`;
+      const headers = {};
+      if (process.env.POKEMON_TCG_API_KEY) headers["X-Api-Key"] = process.env.POKEMON_TCG_API_KEY;
+      const r = await fetch(
+        `https://api.pokemontcg.io/v2/cards?q=${encodeURIComponent(q)}&pageSize=5`,
+        { headers }
+      );
+      if (!r.ok) return res.json({ sources: [] });
+      const data = await r.json();
+      const cards = data.data || [];
+      const match =
+        cards.find(
+          (c) =>
+            String(c.name || "").toLowerCase() === String(name || "").toLowerCase() &&
+            (!setCode || c.set?.id === setCode)
+        ) || cards[0];
+      if (!match) return res.json({ sources: [] });
+
+      const sources = [];
+      const result = {};
+
+      if (match.cardmarket?.prices) {
+        sources.push("cardmarket");
+        const p = match.cardmarket.prices;
+        const variants = {};
+        const normalFields = {
+          averageSell: p.averageSellPrice ?? null,
+          low: p.lowPrice ?? null,
+          trend: p.trendPrice ?? null,
+          avg1: p.avg1 ?? null,
+          avg7: p.avg7 ?? null,
+          avg30: p.avg30 ?? null,
+        };
+        if (Object.values(normalFields).some((v) => v != null)) variants.normal = normalFields;
+        const reverseFields = {
+          averageSell: p.reverseHoloSell ?? null,
+          low: p.reverseHoloLow ?? null,
+          trend: p.reverseHoloTrend ?? null,
+          avg1: p.reverseHoloAvg1 ?? null,
+          avg7: p.reverseHoloAvg7 ?? null,
+          avg30: p.reverseHoloAvg30 ?? null,
+        };
+        if (Object.values(reverseFields).some((v) => v != null)) variants.reverseHolo = reverseFields;
+        result.cardmarket = { url: match.cardmarket.url || "", updatedAt: match.cardmarket.updatedAt || "", variants };
+      }
+
+      if (match.tcgplayer?.prices) {
+        sources.push("tcgplayer");
+        const variants = {};
+        for (const [vName, vData] of Object.entries(match.tcgplayer.prices)) {
+          if (vData && typeof vData === "object") {
+            variants[vName] = {
+              low: vData.low ?? null,
+              mid: vData.mid ?? null,
+              high: vData.high ?? null,
+              market: vData.market ?? null,
+              directLow: vData.directLow ?? null,
+            };
+          }
+        }
+        result.tcgplayer = { url: match.tcgplayer.url || "", updatedAt: match.tcgplayer.updatedAt || "", variants };
+      }
+
+      return res.json({ sources, ...result });
+    }
+
+    // ── MTG — Scryfall ────────────────────────────────────────────────────────
+    if (game === "MTG" && apiId) {
+      const r = await fetch(`https://api.scryfall.com/cards/${encodeURIComponent(apiId)}`);
+      if (!r.ok) return res.json({ sources: [] });
+      const card = await r.json();
+      const p = card.prices || {};
+      const variants = {};
+      if (p.usd != null) variants["USD"] = { market: parseFloat(p.usd) };
+      if (p.usd_foil != null) variants["USD Foil"] = { market: parseFloat(p.usd_foil) };
+      if (p.usd_etched != null) variants["USD Etched"] = { market: parseFloat(p.usd_etched) };
+      if (p.eur != null) variants["EUR"] = { market: parseFloat(p.eur) };
+      if (p.eur_foil != null) variants["EUR Foil"] = { market: parseFloat(p.eur_foil) };
+      if (!Object.keys(variants).length) return res.json({ sources: [] });
+      return res.json({ sources: ["scryfall"], scryfall: { variants } });
+    }
+
+    // ── Yu-Gi-Oh! — YGOProDeck ───────────────────────────────────────────────
+    if (game === "Yu-Gi-Oh!" && apiId) {
+      const r = await fetch(
+        `https://db.ygoprodeck.com/api/v7/cardinfo.php?id=${encodeURIComponent(apiId)}`
+      );
+      if (!r.ok) return res.json({ sources: [] });
+      const data = await r.json();
+      const card = data.data?.[0];
+      if (!card?.card_prices?.length) return res.json({ sources: [] });
+      const p = card.card_prices[0];
+      const variants = {};
+      if (p.tcgplayer_price) variants["TCGplayer"] = { market: parseFloat(p.tcgplayer_price) };
+      if (p.cardmarket_price) variants["Cardmarket"] = { market: parseFloat(p.cardmarket_price) };
+      if (p.ebay_price) variants["eBay"] = { market: parseFloat(p.ebay_price) };
+      if (p.amazon_price) variants["Amazon"] = { market: parseFloat(p.amazon_price) };
+      if (!Object.keys(variants).length) return res.json({ sources: [] });
+      return res.json({ sources: ["ygoprodeck"], ygoprodeck: { variants } });
+    }
+
+    return res.json({ sources: [] });
+  } catch (err) {
+    console.error(`[card-prices] error game=${game} name="${name}":`, err.message);
+    return res.json({ sources: [] });
   }
 });
 
@@ -2223,8 +2363,10 @@ app.get("/api/cards", async (req, res) => {
     const filter = { userId };
     if (req.query.listId) filter.listId = req.query.listId;
     else if (req.query.list) filter.list = req.query.list;
-    res.json(await Card.find(filter).sort({ createdAt: -1 }));
+    const cards = await Card.find(filter).sort({ createdAt: -1 });
+    res.json(cards);
   } catch (err) {
+    console.error(`[cards] GET error:`, err.message);
     res.status(500).json({ error: err.message });
   }
 });
@@ -2232,8 +2374,11 @@ app.get("/api/cards", async (req, res) => {
 app.post("/api/cards", async (req, res) => {
   try {
     if (!req.body.userId) return res.status(400).json({ error: "Missing userId" });
-    res.status(201).json(await Card.create(req.body));
+    const card = await Card.create(req.body);
+    console.log(`[cards] POST userId=${req.body.userId} name="${req.body.name}" game=${req.body.game} id=${card._id}`);
+    res.status(201).json(card);
   } catch (err) {
+    console.error(`[cards] POST error userId=${req.body?.userId}:`, err.message);
     res.status(400).json({ error: err.message });
   }
 });
@@ -2245,8 +2390,10 @@ app.put("/api/cards/:id", async (req, res) => {
       new: true, runValidators: true,
     });
     if (!card) return res.status(404).json({ error: "Card not found" });
+    console.log(`[cards] PUT id=${req.params.id} userId=${req.body.userId} name="${card.name}"`);
     res.json(card);
   } catch (err) {
+    console.error(`[cards] PUT error id=${req.params.id}:`, err.message);
     res.status(400).json({ error: err.message });
   }
 });
@@ -2257,8 +2404,10 @@ app.delete("/api/cards/:id", async (req, res) => {
     if (!userId) return res.status(400).json({ error: "Missing userId" });
     const card = await Card.findOneAndDelete({ _id: req.params.id, userId });
     if (!card) return res.status(404).json({ error: "Card not found" });
+    console.log(`[cards] DELETE id=${req.params.id} userId=${userId} name="${card.name}"`);
     res.json({ success: true });
   } catch (err) {
+    console.error(`[cards] DELETE error id=${req.params.id}:`, err.message);
     res.status(500).json({ error: err.message });
   }
 });
