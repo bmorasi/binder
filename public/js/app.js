@@ -182,6 +182,7 @@ function App() {
   const [nickname, setNickname] = useState(() => getNickname());
   const [profilePicture, setProfilePicture] = useState(() => getProfilePicture());
   const [modal, setModal] = useState(null);
+  const [pendingSearchQuery, setPendingSearchQuery] = useState(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [profileShareOpen, setProfileShareOpen] = useState(false);
   const [createListOpen, setCreateListOpen] = useState(false);
@@ -219,7 +220,7 @@ function App() {
   });
   const [connected, setConnected] = useState(false);
   const [newIds, setNewIds] = useState(new Set());
-  const [toast, setToast] = useState({ msg:'', err:false });
+  const [toast, setToast] = useState({ msg:'', err:false, action:null });
   const toastRef = useRef();
   const [pendingAddCard, setPendingAddCard] = useState(null); // { card, defaultListId }
   const [logoModalList, setLogoModalList] = useState(null);
@@ -406,10 +407,10 @@ function App() {
     return () => { cancelled = true; clearInterval(id); };
   }, []);
 
-  function showToast(msg, err=false) {
-    setToast({ msg, err });
+  function showToast(msg, err=false, action=null) {
+    setToast({ msg, err, action });
     clearTimeout(toastRef.current);
-    toastRef.current = setTimeout(() => setToast({ msg:'', err:false }), 2400);
+    toastRef.current = setTimeout(() => setToast({ msg:'', err:false, action:null }), action ? 5000 : 2400);
   }
 
   function handleRenameNickname(name) {
@@ -641,20 +642,42 @@ function App() {
   async function deleteList(listId) {
     const list = lists.find(l => l.id === listId);
     if (!list) return;
-    if (!window.confirm(`Delete the list “${list.name}”? This will remove all cards in that collection.`)) return;
     const cardsToRemove = cards.filter(c => getCardListId(c) === listId);
-    try {
-      await Promise.all(cardsToRemove.map(card => API.deleteCard(card._id)));
-    } catch {
-      showToast('Could not remove all cards from the list.', true);
-      return;
-    }
+    // Optimistically remove from UI
     setCards(p => p.filter(c => c.listId !== listId));
     setManualLists(p => p.filter(item => item.id !== listId));
     const remainingLists = lists.filter(item => item.id !== listId);
     setActiveList(remainingLists[0]?.id || '');
     if (targetList === listId) setTargetList(remainingLists[0]?.id || '');
-    showToast(`Deleted list ${list.name}.`);
+    let undone = false;
+    const undoTimer = setTimeout(async () => {
+      if (undone) return;
+      try {
+        await Promise.all(cardsToRemove.map(card => API.deleteCard(card._id)));
+      } catch {
+        // Restore on failure
+        setCards(p => [...cardsToRemove, ...p]);
+        setManualLists(p => [list, ...p]);
+        showToast('Could not delete list.', true);
+      }
+    }, 5000);
+    showToast(
+      `Deleted list "${list.name}".`,
+      false,
+      {
+        label: 'Undo',
+        onClick: () => {
+          undone = true;
+          clearTimeout(undoTimer);
+          setCards(p => [...cardsToRemove, ...p]);
+          setManualLists(p => {
+            const without = p.filter(item => item.id !== listId);
+            return [list, ...without];
+          });
+          setActiveList(listId);
+        },
+      }
+    );
   }
 
   async function saveCard(cardData) {
@@ -686,6 +709,7 @@ function App() {
         connected={connected}
         nickname={nickname}
         profilePicture={profilePicture}
+        onOpenSettings={() => setTab('settings')}
       />
 
       <AppTabs
@@ -744,6 +768,8 @@ function App() {
           onBackToSets={backToSetsFromCards}
           onPreviewCard={setPreviewCard}
           onOpenCreateList={() => setCreateListOpen(true)}
+          initialQuery={pendingSearchQuery}
+          onInitialQueryConsumed={() => setPendingSearchQuery(null)}
         />
       )}
 
@@ -833,7 +859,10 @@ function App() {
 
       {modal && (
         <CardModal mode={activeList} lists={lists}
-          initial={modal.initial} onSave={saveCard} onClose={() => setModal(null)} saving={saving} />
+          initial={modal.initial} onSave={saveCard} onClose={() => setModal(null)} saving={saving}
+          onOpenSearch={(q) => { setModal(null); setPendingSearchQuery(q); setTab('search'); }}
+          onPreviewCard={(card) => { if (activeList) setTargetList(activeList); setPreviewCard(card); }}
+        />
       )}
       {previewCard && <CardDetailsModal card={previewCard} onClose={() => setPreviewCard(null)} lists={lists} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} onRemoveCard={removeCardFromList} />}
       {shareOpen && <ShareModal listName={lists.find(l => l.id === activeList)?.name || ''} listId={activeList} itemCount={activeCards.length} onClose={() => setShareOpen(false)} manualLists={manualLists} />}
@@ -883,7 +912,18 @@ function App() {
           onClose={() => setLogoModalList(null)}
         />
       )}
-      {toast.msg && <div className={`toast${toast.err?' err':''}`}>{toast.msg}</div>}
+      {toast.msg && (
+        <div className={`toast${toast.err?' err':''}${toast.action?' has-action':''}`}>
+          {toast.msg}
+          {toast.action && (
+            <button
+              type="button"
+              className="toast-action-btn"
+              onClick={() => { clearTimeout(toastRef.current); setToast({ msg:'', err:false, action:null }); toast.action.onClick(); }}
+            >{toast.action.label}</button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
