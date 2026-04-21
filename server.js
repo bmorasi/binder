@@ -704,7 +704,7 @@ function startChangeStream() {
 //
 // Supported games / APIs:
 //   MTG       → Scryfall          (api.scryfall.com)         — no key needed
-//   Pokémon   → Pokémon TCG API   (api.pokemontcg.io)        — no key needed
+//   Pokémon   → TCGdex             (api.tcgdex.net/v2/en)     — no key needed
 //   Yu-Gi-Oh! → YGOProDeck        (db.ygoprodeck.com)        — no key needed
 //   Lorcana   → lorcana-api.com                              — no key needed
 //   Riftbound → Riftcodex         (api.riftcodex.com)        — no key needed
@@ -739,63 +739,38 @@ async function searchCardsByGame(q, game = "MTG") {
       }
     }
 
-    // ── Pokémon — pokemontcg.io ───────────────────────────────────────────────
+    // ── Pokémon — TCGdex (api.tcgdex.net/v2/en) ────────────────────────────
     else if (game === "Pokémon") {
-      const rawQuery = String(q || "").trim().replace(/"/g, "");
-      const queryTokens = normalizeScoreText(rawQuery).split(" ").filter(Boolean);
-
-      // Use progressive fallback queries so combined input like
-      // "Pikachu Base Set 2" still resolves by name + set hints.
-      const pokemonApiQueries = [];
-      pokemonApiQueries.push(`name:"${rawQuery}*"`);
-      pokemonApiQueries.push(`name:"${rawQuery}"`);
-
-      if (queryTokens.length > 1) {
-        const nameToken = queryTokens[0];
-        const setPhrase = queryTokens.slice(1).join(" ");
-        const twoWordName = queryTokens.slice(0, 2).join(" ");
-        pokemonApiQueries.push(`name:"${twoWordName}*"`);
-        pokemonApiQueries.push(`name:"${nameToken}*"`);
-        pokemonApiQueries.push(`name:"${nameToken}*" set.name:"${setPhrase}"`);
-      }
-
-      const deduped = new Map();
-      const pokemonApiHeaders = {};
-      if (process.env.POKEMON_TCG_API_KEY) pokemonApiHeaders["X-Api-Key"] = process.env.POKEMON_TCG_API_KEY;
-
-      for (const apiQuery of pokemonApiQueries) {
-        const r = await fetch(
-          `https://api.pokemontcg.io/v2/cards?q=${encodeURIComponent(apiQuery)}&pageSize=50`,
-          { headers: pokemonApiHeaders }
+      const rawQuery = String(q || "").trim();
+      const r = await fetch(
+        `https://api.tcgdex.net/v2/en/cards?name=${encodeURIComponent(rawQuery)}&pagination:itemsPerPage=50`
+      );
+      if (r.ok) {
+        const briefs = await r.json();
+        const top = (Array.isArray(briefs) ? briefs : []).slice(0, 20);
+        // Fetch full card detail in parallel to get set name, rarity, and types.
+        // Falls back to the brief object if the individual fetch fails.
+        const fullCards = await Promise.all(
+          top.map((b) =>
+            fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(b.id)}`)
+              .then((r2) => (r2.ok ? r2.json() : b))
+              .catch(() => b)
+          )
         );
-        if (!r.ok) {
-          console.warn(`[pokemontcg] API error ${r.status} for query: ${apiQuery}`);
-          continue;
-        }
-
-        const data = await r.json();
-        for (const c of data.data || []) {
-          const normalized = normalizeCardItem({
+        results = fullCards.map((c) =>
+          normalizeCardItem({
             id: c.id,
             name: c.name,
             set: c.set?.name,
-            setCode: c.set?.id,
-            tcgplayer: c.tcgplayer,
-            cardmarket: c.cardmarket,
-            imageUrl: c.images?.large || c.images?.small || "",
+            setCode: c.set?.id || (typeof c.id === "string" ? c.id.split("-").slice(0, -1).join("-") : ""),
+            imageUrl: c.image ? `${c.image}/high.webp` : "",
             types: c.types,
             rarity: c.rarity,
-            flavorText: c.flavorText,
-            attacks: c.attacks,
-          }, game, "EN");
-
-          const key = String(normalized.apiId || `${normalized.name}-${normalized.setCode}`);
-          if (!deduped.has(key)) deduped.set(key, normalized);
-        }
-        if (deduped.size >= 60) break;
+            localId: c.localId,
+            flavorText: c.description,
+          }, game, "EN")
+        );
       }
-
-      results = Array.from(deduped.values());
     }
 
     // ── Yu-Gi-Oh! — YGOProDeck ───────────────────────────────────────────────
@@ -2243,7 +2218,9 @@ app.get("/api/tcgplayer/market-price", async (req, res) => {
 // ─── REST API: Cards ──────────────────────────────────────────────────────────
 app.get("/api/cards", async (req, res) => {
   try {
-    const filter = { userId: req.query.userId };
+    const userId = String(req.query.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const filter = { userId };
     if (req.query.listId) filter.listId = req.query.listId;
     else if (req.query.list) filter.list = req.query.list;
     res.json(await Card.find(filter).sort({ createdAt: -1 }));
@@ -2276,7 +2253,9 @@ app.put("/api/cards/:id", async (req, res) => {
 
 app.delete("/api/cards/:id", async (req, res) => {
   try {
-    const card = await Card.findOneAndDelete({ _id: req.params.id, userId: req.query.userId });
+    const userId = String(req.query.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const card = await Card.findOneAndDelete({ _id: req.params.id, userId });
     if (!card) return res.status(404).json({ error: "Card not found" });
     res.json({ success: true });
   } catch (err) {
