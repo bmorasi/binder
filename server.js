@@ -461,15 +461,77 @@ const linkCodeSchema = new mongoose.Schema({
 });
 linkCodeSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
-const Card  = mongoose.model("Card",  cardSchema);
-const Share = mongoose.model("Share", shareSchema);
-const User = mongoose.model("User", userSchema);
-const ListModel = mongoose.model("List", listSchema);
-const FriendRequest = mongoose.model("FriendRequest", friendRequestSchema);
-const Friend = mongoose.model("Friend", friendSchema);
-const Post = mongoose.model("Post", postSchema);
-const Convention = mongoose.model("Convention", conventionSchema);
-const LinkCode = mongoose.model("LinkCode", linkCodeSchema);
+// ── Persisted notification inbox ─────────────────────────────────────────────
+const notificationSchema = new mongoose.Schema({
+  userId:    { type: String, required: true, index: true },
+  type:      { type: String, required: true },   // friend_request|friend_accepted|new_post|new_comment|app_update|convention_update
+  read:      { type: Boolean, default: false },
+  data:      { type: Object, default: {} },
+}, { timestamps: true });
+notificationSchema.index({ userId: 1, createdAt: -1 });
+notificationSchema.index({ userId: 1, read: 1 });
+
+// ── App-level update announcements ───────────────────────────────────────────
+const appUpdateSchema = new mongoose.Schema({
+  version:   { type: String, required: true },
+  title:     { type: String, required: true, maxlength: 200 },
+  body:      { type: String, default: "", maxlength: 2000 },
+  notify:    { type: Boolean, default: true },   // push to users?
+  authorId:  { type: String, default: "" },
+}, { timestamps: true });
+
+// ── Per-user notification preferences ────────────────────────────────────────
+const notifPrefsSchema = new mongoose.Schema({
+  userId:          { type: String, required: true, unique: true, index: true },
+  friendRequest:   { type: Boolean, default: true },
+  friendAccepted:  { type: Boolean, default: true },
+  newPost:         { type: Boolean, default: true },
+  newComment:      { type: Boolean, default: true },
+  appUpdate:       { type: Boolean, default: true },
+  conventionUpdate:{ type: Boolean, default: true },
+  followedUsers:   { type: [String], default: [] },   // extra users to get new-post notifs for
+  followedConventions: { type: [String], default: [] },
+});
+
+// ── Two named Mongoose connections ───────────────────────────────────────────
+// coreConn   → MONGODB_URI        (Card, List, Share, User, LinkCode)
+// socialConn → MONGODB_URI_SOCIAL (Post, Friend, FriendRequest, Convention,
+//                                   Notification, NotifPrefs, AppUpdate)
+const coreConn   = mongoose.createConnection();
+const socialConn = mongoose.createConnection();
+
+const Card      = coreConn.model("Card",      cardSchema);
+const Share     = coreConn.model("Share",     shareSchema);
+const User      = coreConn.model("User",      userSchema);
+const ListModel = coreConn.model("List",      listSchema);
+const LinkCode  = coreConn.model("LinkCode",  linkCodeSchema);
+
+const FriendRequest = socialConn.model("FriendRequest", friendRequestSchema);
+const Friend        = socialConn.model("Friend",        friendSchema);
+const Post          = socialConn.model("Post",          postSchema);
+const Convention    = socialConn.model("Convention",    conventionSchema);
+const Notification  = socialConn.model("Notification",  notificationSchema);
+const AppUpdate     = socialConn.model("AppUpdate",     appUpdateSchema);
+const NotifPrefs    = socialConn.model("NotifPrefs",    notifPrefsSchema);
+
+// ── Notification helper ───────────────────────────────────────────────────────
+async function pushNotification(userId, type, data = {}) {
+  try {
+    if (!userId) return;
+    // Check user prefs before creating
+    const prefs = await NotifPrefs.findOne({ userId }).lean();
+    const prefKey = {
+      friend_request:    "friendRequest",
+      friend_accepted:   "friendAccepted",
+      new_post:          "newPost",
+      new_comment:       "newComment",
+      app_update:        "appUpdate",
+      convention_update: "conventionUpdate",
+    }[type];
+    if (prefKey && prefs && prefs[prefKey] === false) return;
+    await Notification.create({ userId, type, data });
+  } catch {}
+}
 
 function sortPair(a, b) {
   return String(a) < String(b) ? [String(a), String(b)] : [String(b), String(a)];
@@ -511,9 +573,16 @@ async function attachAuthors(posts) {
 // ─── MongoDB Connection ───────────────────────────────────────────────────────
 async function connectDB() {
   try {
-    const mongoUri = process.env.MONGODB_URI || "mongodb://localhost:27017/tcg-vault";
-    await mongoose.connect(mongoUri);
-    console.log("✓ MongoDB connected");
+    const coreUri   = process.env.MONGODB_URI        || "mongodb://localhost:27017/tcg-vault";
+    const socialUri = process.env.MONGODB_URI_SOCIAL || coreUri;
+
+    await Promise.all([
+      coreConn.openUri(coreUri),
+      socialConn.openUri(socialUri),
+    ]);
+
+    console.log("✓ MongoDB core connected");
+    console.log("✓ MongoDB social connected");
     startChangeStream();
   } catch (err) {
     console.error("✗ MongoDB connection failed:", err.message);
@@ -2530,6 +2599,14 @@ app.post("/api/friends/request", async (req, res) => {
     });
     if (existing) return res.status(400).json({ error: "Request already exists" });
     const doc = await FriendRequest.create({ fromUserId, toUserId, status: "pending" });
+    // Notify recipient
+    const sender = await User.findOne({ userId: fromUserId }).lean();
+    pushNotification(toUserId, "friend_request", {
+      fromUserId,
+      fromNickname: sender?.nickname || "",
+      fromProfilePicture: sender?.profilePicture || "",
+      requestId: String(doc._id),
+    });
     res.status(201).json(doc);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2551,6 +2628,15 @@ app.post("/api/friends/respond", async (req, res) => {
     if (accept) {
       const [a, b] = sortPair(doc.fromUserId, doc.toUserId);
       await Friend.updateOne({ userA: a, userB: b }, { $setOnInsert: { userA: a, userB: b } }, { upsert: true });
+      // Notify the requester that their request was accepted
+      const accepter = await User.findOne({ userId }).lean();
+      pushNotification(doc.fromUserId, "friend_accepted", {
+        byUserId: userId,
+        byNickname: accepter?.nickname || "",
+        byProfilePicture: accepter?.profilePicture || "",
+      });
+    } else {
+      // Notify the requester of decline (optional — type "friend_declined" can be filtered client-side)
     }
     res.json({ success: true });
   } catch (err) {
@@ -2694,6 +2780,28 @@ app.post("/api/posts", async (req, res) => {
       game:     String(cardRefRaw.game || ""),
     } : undefined;
     const doc = await Post.create({ userId, text, imageUrl, cardRef });
+    // Notify followers/friends of new post
+    setImmediate(async () => {
+      try {
+        const author = await User.findOne({ userId }).lean();
+        // All friends get notified if they have newPost pref on
+        const friends = await Friend.find({ $or: [{ userA: userId }, { userB: userId }] }).lean();
+        const friendIds = friends.map(f => f.userA === userId ? f.userB : f.userA);
+        // Also users who explicitly follow this userId
+        const explicitFollowers = await NotifPrefs.find({ followedUsers: userId }).lean();
+        const extraIds = explicitFollowers.map(p => p.userId);
+        const recipientIds = Array.from(new Set([...friendIds, ...extraIds])).filter(id => id !== userId);
+        for (const rid of recipientIds) {
+          pushNotification(rid, "new_post", {
+            byUserId: userId,
+            byNickname: author?.nickname || "",
+            byProfilePicture: author?.profilePicture || "",
+            postId: String(doc._id),
+            preview: (text || "").slice(0, 120),
+          });
+        }
+      } catch {}
+    });
     const [withAuthor] = await attachAuthors([doc.toObject()]);
     res.json(withAuthor);
   } catch (err) {
@@ -2823,6 +2931,17 @@ app.post("/api/posts/:postId/comments", async (req, res) => {
     if (!post) return res.status(404).json({ error: "Post not found" });
     post.comments.push({ userId, text });
     await post.save();
+    // Notify post author of new comment (unless they commented on their own post)
+    if (post.userId && post.userId !== userId) {
+      const commenter = await User.findOne({ userId }).lean();
+      pushNotification(post.userId, "new_comment", {
+        byUserId: userId,
+        byNickname: commenter?.nickname || "",
+        byProfilePicture: commenter?.profilePicture || "",
+        postId: String(post._id),
+        preview: text.slice(0, 120),
+      });
+    }
     const [withAuthor] = await attachAuthors([post.toObject()]);
     res.json(withAuthor);
   } catch (err) {
@@ -2880,6 +2999,136 @@ app.get("/api/notifications", async (req, res) => {
       })),
       now: new Date().toISOString(),
     });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── REST API: Notification inbox ────────────────────────────────────────────
+app.get("/api/notifications/inbox", async (req, res) => {
+  try {
+    const userId = String(req.query.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || "50"), 10) || 50));
+    const items = await Notification.find({ userId }).sort({ createdAt: -1 }).limit(limit).lean();
+    const unreadCount = await Notification.countDocuments({ userId, read: false });
+    res.json({ items, unreadCount });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/notifications/mark-read", async (req, res) => {
+  try {
+    const userId = String(req.body?.userId || "").trim();
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    await Notification.updateMany(
+      { userId, _id: { $in: ids } },
+      { $set: { read: true } }
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/notifications/mark-all-read", async (req, res) => {
+  try {
+    const userId = String(req.body?.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    await Notification.updateMany({ userId, read: false }, { $set: { read: true } });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete("/api/notifications/clear-all", async (req, res) => {
+  try {
+    const userId = String(req.query.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    await Notification.deleteMany({ userId });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── REST API: Notification prefs ────────────────────────────────────────────
+app.get("/api/notification-prefs", async (req, res) => {
+  try {
+    const userId = String(req.query.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const prefs = await NotifPrefs.findOne({ userId }).lean() || {
+      userId, friendRequest: true, friendAccepted: true, newPost: true,
+      newComment: true, appUpdate: true, conventionUpdate: true,
+      followedUsers: [], followedConventions: [],
+    };
+    res.json(prefs);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put("/api/notification-prefs", async (req, res) => {
+  try {
+    const userId = String(req.body?.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const allowed = ["friendRequest","friendAccepted","newPost","newComment","appUpdate","conventionUpdate","followedUsers","followedConventions"];
+    const update = {};
+    for (const key of allowed) {
+      if (req.body[key] !== undefined) update[key] = req.body[key];
+    }
+    const prefs = await NotifPrefs.findOneAndUpdate(
+      { userId },
+      { $set: update },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    res.json(prefs);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── REST API: App updates (admin) ───────────────────────────────────────────
+const ADMIN_KEY = process.env.ADMIN_KEY || "";
+
+app.get("/api/app-updates", async (req, res) => {
+  try {
+    const limit = Math.min(20, Math.max(1, parseInt(String(req.query.limit || "10"), 10) || 10));
+    const rows = await AppUpdate.find().sort({ createdAt: -1 }).limit(limit).lean();
+    res.json(rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/app-updates", async (req, res) => {
+  try {
+    const authKey = String(req.headers["x-admin-key"] || "").trim();
+    if (!ADMIN_KEY || authKey !== ADMIN_KEY) return res.status(403).json({ error: "Forbidden" });
+    const version = String(req.body?.version || "").trim();
+    const title = String(req.body?.title || "").trim();
+    const body = String(req.body?.body || "").trim();
+    const notify = req.body?.notify !== false;
+    if (!version || !title) return res.status(400).json({ error: "Missing version or title" });
+    const doc = await AppUpdate.create({ version, title, body, notify, authorId: String(req.body?.authorId || "") });
+    // Push to all users who have appUpdate pref enabled
+    if (notify) {
+      setImmediate(async () => {
+        try {
+          // All users in NotifPrefs with appUpdate !== false, or all users in User collection
+          const optedOut = await NotifPrefs.find({ appUpdate: false }).distinct("userId");
+          const allUsers = await User.find({ userId: { $nin: optedOut } }).distinct("userId");
+          const notifs = allUsers.map(uid => ({
+            userId: uid, type: "app_update", data: { version, title, body, updateId: String(doc._id) }
+          }));
+          if (notifs.length) await Notification.insertMany(notifs, { ordered: false });
+        } catch {}
+      });
+    }
+    res.status(201).json(doc);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

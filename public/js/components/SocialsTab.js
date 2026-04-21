@@ -860,14 +860,14 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
             <div className="feed-scope-pills">
               <button
                 type="button"
-                className={`feed-scope-pill${feedScope === 'friends' ? ' active' : ''}`}
-                onClick={() => switchFeedScope('friends')}
-              >Friend Feed</button>
-              <button
-                type="button"
                 className={`feed-scope-pill${feedScope === 'global' ? ' active' : ''}`}
                 onClick={() => switchFeedScope('global')}
               >Your Feed</button>
+              <button
+                type="button"
+                className={`feed-scope-pill${feedScope === 'friends' ? ' active' : ''}`}
+                onClick={() => switchFeedScope('friends')}
+              >Friend Feed</button>
             </div>
           )}
         </div>
