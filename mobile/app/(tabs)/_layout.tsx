@@ -93,6 +93,20 @@ export default function TabLayout() {
           tabBarIcon: ({ color }) => <TabBarIcon name="share-alt" color={color} />,
         }}
       />
+      <Tabs.Screen
+        name="socials"
+        options={{
+          title: 'Socials',
+          tabBarIcon: ({ color }) => <TabBarIcon name="users" color={color} />,
+        }}
+      />
+      <Tabs.Screen
+        name="four"
+        options={{
+          title: 'Settings',
+          tabBarIcon: ({ color }) => <TabBarIcon name="cog" color={color} />,
+        }}
+      />
     </Tabs>
   );
 }
