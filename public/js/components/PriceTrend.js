@@ -167,7 +167,7 @@ function PriceTrend({ card }) {
           {sourceData?.updatedAt && (
             <div className="price-stat price-stat-updated">
               <span>Updated</span>
-              <strong>{sourceData.updatedAt}</strong>
+              <strong>{priceTrendFormatDate(sourceData.updatedAt)}</strong>
             </div>
           )}
         </div>
@@ -232,6 +232,27 @@ function priceTrendSourceLabel(s) {
   return { cardmarket: 'Cardmarket', tcgplayer: 'TCGplayer', scryfall: 'Scryfall', ygoprodeck: 'YGOProDeck' }[s] || s;
 }
 
+function priceTrendFormatDate(raw) {
+  if (!raw) return '';
+  const d = new Date(typeof raw === 'number' ? raw : raw);
+  if (isNaN(d)) return String(raw);
+  const now = new Date();
+  const diffMs = now - d;
+  const diffMins = Math.floor(diffMs / 60000);
+  const diffHours = Math.floor(diffMs / 3600000);
+  const diffDays = Math.floor(diffMs / 86400000);
+  if (diffMins < 1)   return 'Just now';
+  if (diffMins < 60)  return `${diffMins}m ago`;
+  if (diffHours < 24) return `${diffHours}h ago`;
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays < 7)   return `${diffDays} days ago`;
+  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
 function priceTrendFormatVariant(v) {
-  return String(v).replace(/([A-Z])/g, ' $1').replace(/^./, s => s.toUpperCase()).trim();
+  return String(v)
+    .replace(/-/g, ' ')
+    .replace(/([A-Z])/g, ' $1')
+    .replace(/^./, s => s.toUpperCase())
+    .trim();
 }
