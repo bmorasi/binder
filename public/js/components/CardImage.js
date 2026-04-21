@@ -5,6 +5,7 @@ function CardImage({ card }) {
       <div className="card-img-placeholder">
         <div className="ph-icon">♠</div>
         <div className="ph-text">{card.game || 'TCG'}</div>
+        <div className="ph-no-image">No image available</div>
       </div>
     );
   }

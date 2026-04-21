@@ -224,6 +224,8 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
           </div>
         ) : null}
 
+          <PriceTrend card={activeCard} />
+
           <div className="card-details-grid">
             {details.map(item => (
               <div key={item.label} className="card-details-row">
