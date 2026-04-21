@@ -1,11 +1,22 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { BinderApi, BinderCard, SharedWishlist } from '@/lib/api';
 import { getAllLists, MobileList } from '@/lib/lists';
+import { subscribeToBinderRealtime } from '@/lib/realtime';
 import { getSessionState } from '@/lib/session';
 
 type Mode = 'view' | 'generate';
+type ShareGenerateType = 'snapshot' | 'live' | 'profile';
+
+const CARDMARKET_GAME_PATH: Record<string, string> = {
+  MTG: 'Magic',
+  'Pokémon': 'Pokemon',
+  'Yu-Gi-Oh!': 'Yugioh',
+  Lorcana: 'Lorcana',
+  Riftbound: 'riftbound',
+  'One Piece': 'OnePiece',
+};
 
 export default function SharedScreen() {
   const [mode, setMode] = useState<Mode>('view');
@@ -17,11 +28,12 @@ export default function SharedScreen() {
   // Generate mode state
   const [lists, setLists] = useState<MobileList[]>([]);
   const [selectedList, setSelectedList] = useState('');
-  const [shareType, setShareType] = useState<'snapshot' | 'live'>('snapshot');
+  const [shareType, setShareType] = useState<ShareGenerateType>('snapshot');
   const [generatedCode, setGeneratedCode] = useState('');
   const [generateLoading, setGenerateLoading] = useState(false);
   const [generateError, setGenerateError] = useState('');
   const [copied, setCopied] = useState(false);
+  const realtimeUnsubRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const loadLists = async () => {
@@ -52,7 +64,26 @@ export default function SharedScreen() {
       if (data.error) {
         setError(data.error);
       } else {
-        setShared(data as SharedWishlist & { cards: BinderCard[] });
+        setShared(data as SharedWishlist & { cards: BinderCard[]; userId?: string });
+
+        // Subscribe to real-time updates for live shares
+        if (data.type === 'live' && (data as any).userId) {
+          realtimeUnsubRef.current?.();
+          realtimeUnsubRef.current = subscribeToBinderRealtime((data as any).userId, {
+            onCardCreated: async () => {
+              const updated = await BinderApi.getShare(trimmedCode);
+              if (!updated.error) setShared(updated as any);
+            },
+            onCardUpdated: async () => {
+              const updated = await BinderApi.getShare(trimmedCode);
+              if (!updated.error) setShared(updated as any);
+            },
+            onCardDeleted: async () => {
+              const updated = await BinderApi.getShare(trimmedCode);
+              if (!updated.error) setShared(updated as any);
+            },
+          });
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load shared wishlist');
@@ -61,8 +92,13 @@ export default function SharedScreen() {
     }
   }
 
+  // Cleanup realtime subscription when screen unmounts or share is closed
+  useEffect(() => {
+    return () => { realtimeUnsubRef.current?.(); };
+  }, []);
+
   async function generateCode() {
-    if (!selectedList) {
+    if (!selectedList && shareType !== 'profile') {
       setGenerateError('Please select a list');
       return;
     }
@@ -75,8 +111,8 @@ export default function SharedScreen() {
       const data = await BinderApi.createShareWithProfile(
         session.userId,
         shareType,
-        list?.name || '',
-        selectedList,
+        shareType === 'profile' ? '' : (list?.name || ''),
+        shareType === 'profile' ? '' : selectedList,
         [],
         ''
       );
@@ -106,15 +142,41 @@ export default function SharedScreen() {
       month: 'short',
       year: 'numeric',
     });
+    const isLive = shared.type === 'live';
+
+    const getCardmarketUrl = (card: BinderCard) => {
+      const gamePath = CARDMARKET_GAME_PATH[card.game || ''] || 'Pokemon';
+      const q = [card.name, card.setCode || card.set].filter(Boolean).join(' ');
+      return `https://www.cardmarket.com/en/${gamePath}/Products/Search?searchString=${encodeURIComponent(q)}`;
+    };
+
+    const getEbayUrl = (card: BinderCard) => {
+      const q = [card.name, card.set].filter(Boolean).join(' ') + ' sold';
+      return `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(q)}&LH_Sold=1&LH_Complete=1`;
+    };
+
+    async function openUrl(url: string) {
+      try {
+        if (await Linking.canOpenURL(url)) await Linking.openURL(url);
+      } catch { /* ignore */ }
+    }
 
     return (
       <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
         <View style={styles.headerRow}>
           <View style={{ flex: 1 }}>
             <Text style={styles.headerTitle}>Shared Wishlist</Text>
-            <Text style={styles.headerSubtitle}>{shared.code} • {cardCount} cards • {createdDate}</Text>
+            <Text style={styles.headerSubtitle}>
+              {shared.code} • {cardCount} cards • {createdDate}
+              {isLive ? ' • 🔴 Live' : ''}
+            </Text>
           </View>
-          <Pressable style={styles.closeBtn} onPress={() => { setShared(null); setCode(''); }}>
+          <Pressable style={styles.closeBtn} onPress={() => {
+            realtimeUnsubRef.current?.();
+            realtimeUnsubRef.current = null;
+            setShared(null);
+            setCode('');
+          }}>
             <Text style={styles.closeBtnText}>✕</Text>
           </Pressable>
         </View>
@@ -168,6 +230,14 @@ export default function SharedScreen() {
                     "{card.notes}"
                   </Text>
                 )}
+                <View style={styles.cardLinks}>
+                  <Pressable onPress={() => openUrl(getCardmarketUrl(card))}>
+                    <Text style={styles.cardLinkText}>Cardmarket ↗</Text>
+                  </Pressable>
+                  <Pressable onPress={() => openUrl(getEbayUrl(card))}>
+                    <Text style={styles.cardLinkText}>eBay Sold ↗</Text>
+                  </Pressable>
+                </View>
               </View>
             </View>
           ))}
@@ -312,7 +382,28 @@ export default function SharedScreen() {
                   ✏️ Live
                 </Text>
               </Pressable>
+              <Pressable
+                style={[
+                  styles.typeButton,
+                  shareType === 'profile' && styles.typeButtonActive,
+                ]}
+                onPress={() => setShareType('profile')}
+              >
+                <Text
+                  style={[
+                    styles.typeButtonText,
+                    shareType === 'profile' && styles.typeButtonTextActive,
+                  ]}
+                >
+                  👤 Profile
+                </Text>
+              </Pressable>
             </View>
+            {shareType === 'profile' && (
+              <Text style={[styles.fieldLabel, { fontSize: 11, marginTop: 8, opacity: 0.7 }]}>
+                Profile shares include all your lists (respecting private settings).
+              </Text>
+            )}
           </View>
 
           {generateError ? <Text style={styles.errorText}>{generateError}</Text> : null}
@@ -320,7 +411,7 @@ export default function SharedScreen() {
           <Pressable
             style={[styles.loadBtn, generateLoading && styles.disabledBtn]}
             onPress={generateCode}
-            disabled={generateLoading || !selectedList}
+            disabled={generateLoading || (!selectedList && shareType !== 'profile')}
           >
             <Text style={styles.loadBtnText}>
               {generateLoading ? 'Generating...' : 'Generate Code'}
@@ -367,6 +458,8 @@ const styles = StyleSheet.create({
   tagLow: { backgroundColor: '#2a2a3d' },
   tagLowText: { color: '#9999ff' },
   cardNotes: { color: '#9ca3b4', fontSize: 11, marginTop: 6, fontStyle: 'italic' },
+  cardLinks: { flexDirection: 'row', gap: 10, marginTop: 6 },
+  cardLinkText: { color: '#6ea5f2', fontSize: 11, fontWeight: '600' },
   tabButtons: { flexDirection: 'row', gap: 8, marginBottom: 24, width: '100%' },
   tabButton: { flex: 1, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 8, backgroundColor: '#1b2030', borderWidth: 1, borderColor: '#2a3146' },
   tabButtonActive: { backgroundColor: '#3f8e64', borderColor: '#3f8e64' },

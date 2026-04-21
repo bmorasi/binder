@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 
 import { adoptAccount, getClientId } from '@/lib/clientId';
 import { getNickname, setNickname as saveNickname } from '@/lib/session';
@@ -16,6 +16,12 @@ const THEME_LABELS: Record<ThemeType, string> = {
   graphite: 'Graphite Glow',
   rosewood: 'Rosewood Dust',
   glacier: 'Glacier Tide',
+  lavender: 'Lavender Dream',
+  mint: 'Mint Breeze',
+  peach: 'Peach Blossom',
+  sky: 'Sky Horizon',
+  lilac: 'Lilac Whisper',
+  sage: 'Sage Meadow',
   custom: 'Custom Colors',
 };
 
@@ -62,6 +68,19 @@ export default function SettingsScreen() {
   const [profilePictureSaved, setProfilePictureSaved] = useState(false);
   const [customDraft, setCustomDraft] = useState<Theme>(customTheme);
 
+  // ── Notification preferences ───────────────────────────────────────────────
+  const NOTIF_PREF_KEYS = [
+    { key: 'friend_request', label: 'Friend Requests' },
+    { key: 'friend_accepted', label: 'Friend Accepted' },
+    { key: 'new_comment', label: 'New Comments' },
+    { key: 'new_post', label: 'New Posts from Friends' },
+    { key: 'app_update', label: 'App Updates' },
+    { key: 'convention_update', label: 'Convention Updates' },
+  ] as const;
+  const [notifPrefs, setNotifPrefs] = useState<Record<string, boolean>>({});
+  const [notifPrefsSaved, setNotifPrefsSaved] = useState(false);
+  // ── End notification preferences ───────────────────────────────────────────
+
   // ── Link device ────────────────────────────────────────────────────────────
   const [currentDeviceId, setCurrentDeviceId] = useState('');
   const [linkCode, setLinkCode] = useState('');
@@ -72,6 +91,16 @@ export default function SettingsScreen() {
 
   useEffect(() => {
     getClientId().then(setCurrentDeviceId);
+  }, []);
+
+  useEffect(() => {
+    // Load notification preferences
+    getClientId().then(async (clientId) => {
+      try {
+        const prefs = await BinderApi.getNotifPrefs(clientId);
+        if (prefs && typeof prefs === 'object') setNotifPrefs(prefs);
+      } catch { /* silent fail — prefs UI still renders with defaults */ }
+    });
   }, []);
 
   async function handleLinkDevice() {
@@ -140,6 +169,17 @@ export default function SettingsScreen() {
     const normalized = normalizeHex(customDraft[key], fallback);
     setCustomDraft((prev) => ({ ...prev, [key]: normalized }));
     await setCustomTheme({ [key]: normalized });
+  }
+
+  async function toggleNotifPref(key: string, value: boolean) {
+    const next = { ...notifPrefs, [key]: value };
+    setNotifPrefs(next);
+    try {
+      const clientId = await getClientId();
+      await BinderApi.setNotifPrefs(clientId, next);
+      setNotifPrefsSaved(true);
+      setTimeout(() => setNotifPrefsSaved(false), 1500);
+    } catch { /* silent fail */ }
   }
 
   async function copyPresetToCustom(themeId: Exclude<ThemeType, 'custom'>) {
@@ -220,7 +260,7 @@ export default function SettingsScreen() {
         {currentTheme === 'custom' ? (
           <View style={styles.customWrap}>
             <View style={styles.copyPresetRow}>
-              {(['obsidian', 'ivory', 'forest', 'sunset', 'aurora', 'graphite', 'rosewood', 'glacier'] as Array<Exclude<ThemeType, 'custom'>>).map((id) => (
+              {(['obsidian', 'ivory', 'forest', 'sunset', 'aurora', 'graphite', 'rosewood', 'glacier', 'lavender', 'mint', 'peach', 'sky', 'lilac', 'sage'] as Array<Exclude<ThemeType, 'custom'>>).map((id) => (
                 <Pressable key={`copy-${id}`} style={styles.copyPresetBtn} onPress={() => copyPresetToCustom(id)}>
                   <Text style={styles.copyPresetBtnText}>{id === 'obsidian' ? 'Reset' : THEME_LABELS[id]}</Text>
                 </Pressable>
@@ -287,6 +327,25 @@ export default function SettingsScreen() {
         <View style={{ marginTop: 14, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 10 }}>
           <Text style={[styles.hint, { marginBottom: 0 }]}>Current device ID: <Text style={{ fontFamily: 'SpaceMono', fontSize: 10 }}>{currentDeviceId || '…'}</Text></Text>
         </View>
+      </View>
+
+      {/* Notification Preferences */}
+      <Text style={styles.sectionHeader}>Notifications{notifPrefsSaved ? ' ✔' : ''}</Text>
+      <View style={styles.card}>
+        {NOTIF_PREF_KEYS.map(({ key, label }) => (
+          <View
+            key={key}
+            style={[styles.row, { justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }]}
+          >
+            <Text style={[styles.label, { marginBottom: 0 }]}>{label}</Text>
+            <Switch
+              value={notifPrefs[key] !== false}
+              onValueChange={(v) => toggleNotifPref(key, v)}
+              trackColor={{ false: theme.border2, true: theme.gold }}
+              thumbColor={theme.text}
+            />
+          </View>
+        ))}
       </View>
 
     </ScrollView>
