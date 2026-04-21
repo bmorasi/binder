@@ -45,6 +45,8 @@ function SearchTab({
   onBackToSets,
   onPreviewCard,
   onOpenCreateList,
+  initialQuery,
+  onInitialQueryConsumed,
 }) {
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
   const [globalSearchGame, setGlobalSearchGame] = useState('All');
@@ -87,6 +89,42 @@ function SearchTab({
     const id = setTimeout(() => setCardAutoCompleteQuery(q), 90);
     return () => clearTimeout(id);
   }, [globalSearchQuery]);
+
+  useEffect(() => {
+    if (!initialQuery) return;
+    setGlobalSearchQuery(initialQuery);
+    // Small delay so the query state has settled before triggering search
+    const id = setTimeout(() => {
+      if (typeof onInitialQueryConsumed === 'function') onInitialQueryConsumed();
+      setGlobalSearchViewOpen(true);
+      setGlobalSearchLoading(true);
+      setGlobalSearchError('');
+      setGlobalSearchResults([]);
+      const abortCtrl = new AbortController();
+      globalSearchAbortRef.current = abortCtrl;
+      const reqId = ++globalSearchRequestIdRef.current;
+      globalSearchInFlightRef.current = true;
+      API.searchCards(initialQuery.trim(), 'MTG', true, { signal: abortCtrl.signal })
+        .then(results => {
+          if (reqId !== globalSearchRequestIdRef.current) return;
+          const next = Array.isArray(results) ? results : [];
+          setGlobalSearchResults(next);
+          if (!next.length) setGlobalSearchError('No matching cards found. Try card name, set name, or a combined query like "Pikachu Base Set".');
+        })
+        .catch(err => {
+          if (err?.name === 'AbortError' || reqId !== globalSearchRequestIdRef.current) return;
+          setGlobalSearchResults([]);
+          setGlobalSearchError('Search failed. Please try again.');
+        })
+        .finally(() => {
+          if (reqId === globalSearchRequestIdRef.current) {
+            setGlobalSearchLoading(false);
+            globalSearchInFlightRef.current = false;
+          }
+        });
+    }, 60);
+    return () => clearTimeout(id);
+  }, [initialQuery]);
 
   function getCachedPrefixSuggestions(cache, gameKey, q, maxItems = 8) {
     const normalizedQ = String(q || '').toLowerCase();
@@ -406,15 +444,6 @@ function SearchTab({
   return (
     <>
       <div className="toolbar">
-        <label className="search-toolbar-control search-toolbar-control-wide">
-          <span>Add Cards To List</span>
-          <select className="list-select" value={targetList} onChange={e => handleTargetListChange(e.target.value)} title="Choose which list receives cards from search/scanner actions">
-            <option value="">Select a list…</option>
-            {lists.map(list => <option key={list.id} value={list.id}>{list.name}</option>)}
-            <option value="__CREATE__">+ Create new list</option>
-          </select>
-        </label>
-
         <label className="search-toggle-inline" title="Enable to browse sets and filter within sets. Disable to use card name search.">
           <span className="search-toggle-label">Advanced Search</span>
           <span className="toggle">
@@ -509,22 +538,6 @@ function SearchTab({
               />
               {cardAutoCompleteOpen && (cardSuggestionsLoading || cardSuggestions.length || globalSearchQuery.trim()) ? (
                 <div className="search-results">
-                  {globalSearchQuery.trim() ? (
-                    <div
-                      className="search-result-item search-result-action"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        setCardAutoCompleteOpen(false);
-                        runGlobalCardSearch();
-                      }}
-                    >
-                      <div className="sri-thumb-ph" aria-hidden="true">⌕</div>
-                      <div className="sri-info">
-                        <div className="sri-name">Search for “{globalSearchQuery.trim()}”</div>
-                        <div className="sri-sub">See all matching cards</div>
-                      </div>
-                    </div>
-                  ) : null}
                   {cardSuggestionsLoading ? (
                     <div className="search-loading-row">
                       <span className="search-loading-dot" />
@@ -548,7 +561,7 @@ function SearchTab({
                       </div>
                     </div>
                   ))}
-                  {globalSearchQuery.trim() && cardSuggestions.length > 0 ? (
+                  {globalSearchQuery.trim() ? (
                     <div
                       className="search-result-item search-result-action"
                       onMouseDown={(e) => {
@@ -560,7 +573,6 @@ function SearchTab({
                       <div className="sri-thumb-ph" aria-hidden="true">⌕</div>
                       <div className="sri-info">
                         <div className="sri-name">Find all matches for “{globalSearchQuery.trim()}”</div>
-                        <div className="sri-sub">These {cardSuggestions.length} suggestions aren't the only results — search for the full list.</div>
                       </div>
                     </div>
                   ) : null}

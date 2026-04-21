@@ -169,8 +169,12 @@ const API = {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: CLIENT_ID }),
   }),
-  reportPost: (postId) => requestJson(`/api/posts/${encodeURIComponent(postId)}/report`, {
+  reportPost: (postId, reason = '', notes = '') => requestJson(`/api/posts/${encodeURIComponent(postId)}/report`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, reason, notes }),
+  }),
+  unreportPost: (postId) => requestJson(`/api/posts/${encodeURIComponent(postId)}/report`, {
+    method: 'DELETE', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: CLIENT_ID }),
   }),
   addPostComment: (postId, text) => requestJson(`/api/posts/${encodeURIComponent(postId)}/comments`, {

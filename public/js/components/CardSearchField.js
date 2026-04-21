@@ -1,4 +1,4 @@
-function CardSearchField({ game, onSelect }) {
+function CardSearchField({ game, onSelect, onQueryChange }) {
   const [query, setQuery]     = useState('');
   const [results, setResults] = useState([]);
   const [sets, setSets] = useState([]);
@@ -94,7 +94,7 @@ function CardSearchField({ game, onSelect }) {
             onChange={e => { setSelectedSet(e.target.value); setQuery(''); setFocused(-1); }}
             style={{ flex:1, background:'var(--bg3)', border:'1px solid var(--border)', color:'var(--text)', borderRadius:'var(--rsm)', padding:'8px 10px', fontSize:13, fontFamily:'DM Sans' }}
           >
-            <option value="">Choose a set…</option>
+            <option value="">All sets</option>
             {sets.map(set => (
               <option key={set.id} value={set.id}>{set.name}{set.code ? ` (${set.code})` : ''}</option>
             ))}
@@ -105,7 +105,7 @@ function CardSearchField({ game, onSelect }) {
       <div style={{position:'relative'}}>
         <input
           value={query}
-          onChange={e => { setQuery(e.target.value); setFocused(-1); }}
+          onChange={e => { setQuery(e.target.value); setFocused(-1); if (typeof onQueryChange === 'function') onQueryChange(e.target.value); }}
           onKeyDown={handleKey}
           placeholder={selectedSet ? `Search ${game} cards in set…` : `Search ${game} cards…`}
           style={{width:'100%',background:'var(--bg3)',border:'1px solid var(--border)',color:'var(--text)',borderRadius:'var(--rsm)',padding:'9px 36px 9px 12px',fontSize:13,fontFamily:'DM Sans',outline:'none'}}
