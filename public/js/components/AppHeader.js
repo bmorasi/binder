@@ -3,6 +3,8 @@ function AppHeader({
   nickname,
   profilePicture,
   onOpenSettings,
+  onNotificationsClick,
+  notificationCount = 0,
 }) {
   return (
     <div className="header">
@@ -32,6 +34,17 @@ function AppHeader({
       <div className="header-right">
         <div className={`conn-dot${connected ? ' on' : ''}`} title={connected ? 'Live sync' : 'Connecting…'} />
         <span className="conn-label">{connected ? 'Live' : 'Connecting…'}</span>
+        <button
+          className="header-notif-btn"
+          onClick={onNotificationsClick}
+          title="Notifications"
+          aria-label={`Notifications${notificationCount > 0 ? `, ${notificationCount} unread` : ''}`}
+        >
+          🔔
+          {notificationCount > 0 && (
+            <span className="notif-badge">{notificationCount > 99 ? '99+' : notificationCount}</span>
+          )}
+        </button>
         <button className="header-settings-btn" onClick={onOpenSettings} title="Settings">⚙</button>
       </div>
     </div>

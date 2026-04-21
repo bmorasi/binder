@@ -189,6 +189,7 @@ function App() {
   const [previewCard, setPreviewCard] = useState(null);
   const [previewVariants, setPreviewVariants] = useState([]);
   const openPreview = (card, variants) => { setPreviewCard(card); setPreviewVariants(Array.isArray(variants) ? variants : []); };
+  const [tutorialOpen, setTutorialOpen] = useState(() => !localStorage.getItem('tcgvault.tutorialDone'));
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
   const [filterGame, setFilterGame] = useState('');
@@ -228,6 +229,10 @@ function App() {
   const [logoModalList, setLogoModalList] = useState(null);
   const [friendRequestCount, setFriendRequestCount] = useState(0);
   const [newPostsCount, setNewPostsCount] = useState(0);
+  const [notifPanelOpen, setNotifPanelOpen] = useState(false);
+  const [notifItems, setNotifItems] = useState([]);
+  const [notifUnread, setNotifUnread] = useState(0);
+  const [notifLoading, setNotifLoading] = useState(false);
 
   const manualListByName = new Map(manualLists.map(item => [item.name.toLowerCase(), item]));
   function getCardListId(card) {
@@ -408,6 +413,59 @@ function App() {
     const id = setInterval(refresh, 30000);
     return () => { cancelled = true; clearInterval(id); };
   }, []);
+
+  // Poll notification inbox unread count every 60s.
+  useEffect(() => {
+    let cancelled = false;
+    async function refreshInbox() {
+      try {
+        const res = await API.getNotificationInbox({ limit: 50 });
+        if (cancelled || !res || res.error) return;
+        setNotifItems(res.items || []);
+        setNotifUnread(res.unreadCount || 0);
+      } catch {}
+    }
+    refreshInbox();
+    const id = setInterval(refreshInbox, 60000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, []);
+
+  async function openNotifPanel() {
+    setNotifPanelOpen(true);
+    setNotifLoading(true);
+    try {
+      const res = await API.getNotificationInbox({ limit: 50 });
+      if (res && !res.error) {
+        setNotifItems(res.items || []);
+        setNotifUnread(res.unreadCount || 0);
+      }
+    } catch {}
+    setNotifLoading(false);
+  }
+
+  async function handleMarkNotifRead(ids) {
+    try {
+      await API.markNotificationsRead(ids);
+      setNotifItems(prev => prev.map(n => ids.includes(n._id) ? { ...n, read: true } : n));
+      setNotifUnread(prev => Math.max(0, prev - ids.length));
+    } catch {}
+  }
+
+  async function handleMarkAllNotifRead() {
+    try {
+      await API.markAllNotificationsRead();
+      setNotifItems(prev => prev.map(n => ({ ...n, read: true })));
+      setNotifUnread(0);
+    } catch {}
+  }
+
+  async function handleClearAllNotifs() {
+    try {
+      await API.clearAllNotifications();
+      setNotifItems([]);
+      setNotifUnread(0);
+    } catch {}
+  }
 
   function showToast(msg, err=false, action=null) {
     setToast({ msg, err, action });
@@ -712,7 +770,21 @@ function App() {
         nickname={nickname}
         profilePicture={profilePicture}
         onOpenSettings={() => setTab('settings')}
+        onNotificationsClick={openNotifPanel}
+        notificationCount={notifUnread}
       />
+      {notifPanelOpen && (
+        <NotificationPanel
+          items={notifItems}
+          unreadCount={notifUnread}
+          loading={notifLoading}
+          onMarkRead={handleMarkNotifRead}
+          onMarkAllRead={handleMarkAllNotifRead}
+          onClearAll={handleClearAllNotifs}
+          onClose={() => setNotifPanelOpen(false)}
+          onNavigate={setTab}
+        />
+      )}
 
       <AppTabs
         tab={tab}
@@ -856,6 +928,14 @@ function App() {
           setCustomTheme={setCustomTheme}
           themePresets={THEME_PRESETS}
           onOpenProfileShare={() => setProfileShareOpen(true)}
+          onRedoTutorial={() => { localStorage.removeItem('tcgvault.tutorialDone'); setTutorialOpen(true); }}
+        />
+      )}
+
+      {tutorialOpen && (
+        <TutorialOverlay
+          onClose={() => setTutorialOpen(false)}
+          onNavigate={setTab}
         />
       )}
 
