@@ -576,6 +576,7 @@ async function searchCardsByGame(q, game = "MTG") {
           type_line: c.type_line,
           rarity: c.rarity,
           oracle_text: c.oracle_text,
+          cardmarketUrl: buildCardmarketUrl(game, c.set_name, c.name),
         }, game, c.lang || "EN"));
       }
     }
@@ -601,11 +602,18 @@ async function searchCardsByGame(q, game = "MTG") {
       }
 
       const deduped = new Map();
+      const pokemonApiHeaders = {};
+      if (process.env.POKEMON_TCG_API_KEY) pokemonApiHeaders["X-Api-Key"] = process.env.POKEMON_TCG_API_KEY;
+
       for (const apiQuery of pokemonApiQueries) {
         const r = await fetch(
-          `https://api.pokemontcg.io/v2/cards?q=${encodeURIComponent(apiQuery)}&pageSize=50`
+          `https://api.pokemontcg.io/v2/cards?q=${encodeURIComponent(apiQuery)}&pageSize=50`,
+          { headers: pokemonApiHeaders }
         );
-        if (!r.ok) continue;
+        if (!r.ok) {
+          console.warn(`[pokemontcg] API error ${r.status} for query: ${apiQuery}`);
+          continue;
+        }
 
         const data = await r.json();
         for (const c of data.data || []) {
@@ -677,6 +685,7 @@ async function searchCardsByGame(q, game = "MTG") {
           description: c.Text,
           text: c.text,
           abilities: c.abilities,
+          cardmarketUrl: buildCardmarketUrl(game, c.Set_Name, c.Name),
         }, game, "EN"));
       }
     }
@@ -698,6 +707,7 @@ async function searchCardsByGame(q, game = "MTG") {
           typeLine: c.classification?.type,
           rarity: c.classification?.rarity,
           description: c.text || c.rules_text || c.description,
+          cardmarketUrl: buildRiftboundCardmarketUrl(c),
         }, game, "EN"));
       }
     }
@@ -748,6 +758,7 @@ async function searchCardsByGame(q, game = "MTG") {
           inventory_price: c.inventory_price,
           tcgplayer: c.tcgplayer,
           cardmarket: c.cardmarket,
+          cardmarketUrl: buildOptcgCardmarketUrl(c),
           card_type: c.card_type,
           type: c.type,
           rarity: c.rarity,
@@ -857,8 +868,12 @@ function extractPokemonHints(ocrText = "") {
   return { setCodes: normalizedSetCodes, numbers: normalizedNumbers };
 }
 
+// Strip diacritics so "Dandan" matches "Dandân", "Lim-Dul" matches "Lim-Dûl", etc.
+const stripDiacritics = (s) =>
+  String(s || "").normalize("NFD").replace(/\p{M}/gu, "");
+
 function normalizeScoreText(value = "") {
-  return String(value || "")
+  return stripDiacritics(value)
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
@@ -866,7 +881,7 @@ function normalizeScoreText(value = "") {
 }
 
 function compactScoreText(value = "") {
-  return String(value || "")
+  return stripDiacritics(value)
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]/gu, "");
 }
@@ -973,6 +988,7 @@ function isStrongSearchCardMatch(card, query = "", score = 0) {
   const combinedNorm = `${nameNorm} ${setNorm} ${setCodeNorm}`.trim();
   const combinedCompact = compactScoreText(`${card?.name || ""} ${card?.set || ""} ${card?.setCode || ""}`);
 
+  // Direct substring match — always pass, no score gate
   if (
     nameNorm.includes(qNorm)
     || setNorm.includes(qNorm)
@@ -1260,7 +1276,7 @@ app.get("/api/search-card", async (req, res) => {
         .map((item) => item.card)
         .slice(0, maxResults);
 
-      setSearchCache(cacheKey, ranked);
+      if (ranked.length > 0) setSearchCache(cacheKey, ranked);
       return res.json(ranked);
     }
 
@@ -1271,7 +1287,7 @@ app.get("/api/search-card", async (req, res) => {
       .sort((a, b) => b.score - a.score)
       .map((item) => item.card)
       .slice(0, maxResults);
-    setSearchCache(cacheKey, ranked);
+    if (ranked.length > 0) setSearchCache(cacheKey, ranked);
     res.json(ranked);
   } catch (err) {
     console.error("Card search proxy error:", err.message);
@@ -1424,6 +1440,34 @@ app.post("/api/scan-card", upload.single("image"), async (req, res) => {
   }
 });
 
+app.post("/api/broken-link", async (req, res) => {
+  try {
+    const {
+      game = "",
+      cardName = "",
+      setCode = "",
+      cardmarketUrl = "",
+      userId = "",
+    } = req.body || {};
+
+    const entry = JSON.stringify({
+      type: "broken-cardmarket-link",
+      ts: new Date().toISOString(),
+      game: String(game || "").slice(0, 50),
+      cardName: String(cardName || "").slice(0, 200),
+      setCode: String(setCode || "").slice(0, 50),
+      cardmarketUrl: String(cardmarketUrl || "").slice(0, 500),
+      userId: String(userId || "").slice(0, 100),
+    }) + "\n";
+
+    await fs.appendFile(SCAN_FEEDBACK_FILE, entry, "utf8");
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("broken-link report failed:", err.message);
+    res.status(500).json({ error: "Could not store report" });
+  }
+});
+
 app.post("/api/scan-feedback", async (req, res) => {
   try {
     const {
@@ -1505,6 +1549,88 @@ const firstNonEmpty = (...values) => {
 const toNumberOrZero = (value) => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const cmSlug = (s) =>
+  String(s || "")
+    .replace(/\(\d+\)/g, "")          // strip "(024)" card-number suffixes
+    .replace(/['.!?,]/g, "")          // remove punctuation that CM just drops (dots, apostrophes, etc.)
+    .replace(/[^a-zA-Z0-9]+/g, "-")  // remaining non-alphanumeric → hyphen
+    .replace(/^-+|-+$/g, "");         // trim leading/trailing hyphens
+
+// Build a direct Cardmarket singles link for games whose URL pattern is:
+//   /en/{gamePath}/Products/Singles/{set-slug}/{card-slug}
+// One Piece appends "-{card_set_id}-V1" to the card slug.
+const CM_GAME_PATH = {
+  MTG: "Magic",
+  "Pokémon": "Pokemon",
+  "Yu-Gi-Oh!": "YuGiOh",
+  Lorcana: "Lorcana",
+  Riftbound: "Riftbound",
+  "One Piece": "OnePiece",
+};
+
+const buildCardmarketUrl = (game, setName, cardName) => {
+  const gamePath = CM_GAME_PATH[game];
+  if (!gamePath || !setName || !cardName) return "";
+  return `https://www.cardmarket.com/en/${gamePath}/Products/Singles/${cmSlug(setName)}/${cmSlug(cardName)}`;
+};
+
+// Riftbound variant rules (derived from API metadata + classification.rarity):
+//   overnumbered  → V2-Overnumbered
+//   alternate_art / rarity=Showcase → V2-Showcase
+//   signature     → V2-Signature
+//   Rare/Common/Epic/Uncommon (no variant flags) → V1-{Rarity}
+//   Promo (no variant flags) → no suffix  (single-print promo sets)
+const buildRiftboundCardmarketUrl = (c) => {
+  const setName  = String(c.set?.label || "").trim();
+  const rawName  = String(c.name || "").trim();
+  if (!setName || !rawName) return "";
+
+  const rarity = String(c.classification?.rarity || "").trim();
+  const meta   = c.metadata || {};
+
+  // Strip variant descriptors the API appends to the name
+  const cardName = rawName
+    .replace(/\s*\((alternate art|overnumbered|showcase|signature)\)\s*/gi, "")
+    .trim();
+
+  const setSlug  = cmSlug(setName);
+  const cardSlug = cmSlug(cardName);
+  const base     = `https://www.cardmarket.com/en/Riftbound/Products/Singles/${setSlug}/${cardSlug}`;
+
+  if (meta.overnumbered)                          return `${base}-V2-Overnumbered`;
+  if (meta.alternate_art || rarity === "Showcase") return `${base}-V2-Showcase`;
+  if (meta.signature)                             return `${base}-V2-Signature`;
+  if (rarity && rarity !== "Promo")               return `${base}-V1-${rarity}`;
+  return base; // Promo-rarity single-prints: no suffix
+};
+
+const buildOptcgCardmarketUrl = (c) => {
+  const setName   = String(c.set_name || c.setName || c.set || "").trim();
+  const rawName   = String(c.card_name || c.name || "").trim();
+  const cardSetId = String(c.card_set_id || "").trim();
+  if (!setName || !rawName || !cardSetId) return "";
+
+  // Determine if this is an English card (default EN if language not specified)
+  const lang = String(c.language || c.lang || c.locale || "en").toLowerCase();
+  const isEN = lang === "en" || lang === "english" || lang === "";
+
+  // Determine variant version from suffixes the API appends to the name
+  // EN:    V1=base, V2=Alternate/Parallel Art, V3=Wanted, V6=Red Super Alternate Art, V3=Manga
+  // Non-EN: V1=base, V2=Alternate/Parallel Art, V4=Red Super Alternate Art, V5=Wanted, V3=Manga
+  let version = "V1";
+  if (/\(alternate art\)|\(parallel art\)/i.test(rawName))  version = "V2";
+  else if (/\(red super alternate art\)/i.test(rawName))     version = isEN ? "V6" : "V4";
+  else if (/\(wanted\)/i.test(rawName))                      version = isEN ? "V3" : "V5";
+  else if (/\(manga\)/i.test(rawName))                       version = "V3";
+
+  // Strip the variant suffix before slugifying
+  const cardName = rawName
+    .replace(/\s*\((alternate art|parallel art|red super alternate art|wanted|manga)\)\s*/i, "")
+    .trim();
+
+  return `https://www.cardmarket.com/en/OnePiece/Products/Singles/${cmSlug(setName)}/${cmSlug(cardName)}-${cardSetId}-${version}`;
 };
 
 const toFiniteNumber = (value) => {
@@ -1646,6 +1772,7 @@ const normalizeCardItem = (raw, game, language = "EN", fallback = {}) => {
     marketPrice: market.price,
     marketPriceCurrency: market.currency,
     marketPriceSource: market.source,
+    cardmarketUrl: firstNonEmpty(raw.cardmarket?.url, raw.cardmarketUrl) || "",
     imageLanguage,
     imageFallbackUsed: !!imageUrl && requestedLanguage !== "EN" && imageLanguage !== requestedLanguage,
     imageFallbackLabel: requestedLanguage !== imageLanguage ? `${requestedLanguage} -> ${imageLanguage}` : "",
@@ -1797,6 +1924,7 @@ app.get("/api/set-cards", async (req, res) => {
           rarity: c.rarity,
           collector_number: c.collector_number,
           oracle_text: c.oracle_text,
+          cardmarketUrl: buildCardmarketUrl(game, c.set_name, c.name),
         }, game, c.lang || langUpper, {
           setCode: setRef,
           setName,
@@ -1878,6 +2006,7 @@ app.get("/api/set-cards", async (req, res) => {
           rarity: c.classification?.rarity,
           collector_number: c.collector_number,
           description: c.text || c.rules_text || c.description,
+          cardmarketUrl: buildRiftboundCardmarketUrl(c),
         }, game, "EN", {
           setCode: setRef,
           setName,
@@ -1908,6 +2037,7 @@ app.get("/api/set-cards", async (req, res) => {
           prices: c.prices,
           tcgplayer: c.tcgplayer,
           cardmarket: c.cardmarket,
+          cardmarketUrl: buildOptcgCardmarketUrl(c),
           card_type: c.card_type,
           type: c.type,
           rarity: c.rarity,
@@ -2598,12 +2728,20 @@ app.get("/api/posts/feed", async (req, res) => {
 app.get("/api/posts/user/:userId", async (req, res) => {
   try {
     const authorId = req.params.userId;
-    const viewerId = String(req.query.viewerId || "").trim();
     if (!authorId) return res.status(400).json({ error: "Missing userId" });
-    if (viewerId && viewerId !== authorId) {
-      if (!(await areFriends(viewerId, authorId))) return res.status(403).json({ error: "Not friends" });
-    }
     const rows = await Post.find({ userId: authorId }).sort({ createdAt: -1 }).limit(100).lean();
+    const withAuthors = await attachAuthors(rows);
+    res.json(withAuthors);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/posts/user/:userId/replies", async (req, res) => {
+  try {
+    const authorId = req.params.userId;
+    if (!authorId) return res.status(400).json({ error: "Missing userId" });
+    const rows = await Post.find({ "comments.userId": authorId }).sort({ createdAt: -1 }).limit(100).lean();
     const withAuthors = await attachAuthors(rows);
     res.json(withAuthors);
   } catch (err) {

@@ -46,9 +46,13 @@ This document defines how Binder web and Binder mobile should behave when a feat
 - Web remains server-first/live-sync
 - Mobile may read cached data, but cached results must preserve the same card/set shape as web
 
+9. Confirmation & undo semantics
+- Destructive actions (delete list, delete post) use a confirm modal, then a 5-second undo toast before the server call
+- Report/unreport actions use a confirm modal with reason + notes fields
+
 ## Current Parity Status
 
-### ✅ IN PARITY (All gaps closed!)
+### ✅ IN PARITY
 - Shared backend/API shape
 - Game coverage (MTG, Pokémon, Yu-Gi-Oh!, Lorcana, One Piece, Riftbound)
 - Card language coverage (EN, JP, KO, ZH, FR, DE)
@@ -65,8 +69,17 @@ This document defines how Binder web and Binder mobile should behave when a feat
 - Localized image fallback badges (language indicators, missing image badges, foil/priority)
 - Theme parity: 4 selectable themes (Obsidian Gold, Ivory Mint, Forest Atlas, Sunset Ember)
 
-### 🚀 READY FOR NEW FEATURES
-Mobile and web clients are now fully aligned on core functionality and can progress together on new features without parity drift.
+### 🌐 WEB ONLY (not yet on mobile)
+
+| Feature | Status |
+|-|-|
+| **Socials / Conventions tab** | Web only — post photos, like, report (with reason + notes), undo report, delete with undo |
+| **AI Card Scanner** | Web only — WIP/mock mode; camera capture (getUserMedia + mobile fallback); results shown as confidence-ranked list with CardDetailsModal integration |
+| **List delete confirm + undo** | Web only — confirm modal + 5s undo toast |
+| **Toast action system** | Web only — toast supports inline undo/action buttons |
+
+### 📱 MOBILE ONLY
+- Native camera integration via Expo Camera (separate from web getUserMedia implementation)
 
 ## Rule For Future Work
 
@@ -75,22 +88,21 @@ When adding or changing any shared feature:
 1. Update backend/API normalization first if payload shape changes.
 2. Update this parity contract if behavior changes.
 3. Note whether the behavior applies to:
-- both web and mobile
-- web only
-- mobile only
+   - both web and mobile
+   - web only
+   - mobile only
 
-## Recommended Priority Order For Remaining Parity
+## Next Steps
 
-**NONE - All parity gaps have been closed! 🎉**
+### High priority mobile gaps to close
+1. **Socials tab** — port post feed, like, report modal, delete with undo
+2. **List delete confirm + undo** — match web confirm modal + 5s undo toast behavior
+3. **Scanner** — once web scanner exits mock/WIP mode, implement equivalent Gemini-backed scan on mobile using native camera
 
-The mobile and web clients are now feature-complete equivalents on all core functionality. Both clients can now:
-- Browse and manage cards identically
-- Edit and organize collections the same way  
-- Share wishlists with the same code system
-- Sync in realtime when connected
-- Support offline queuing when disconnected
-- Apply custom lists and themes
-- View all card metadata consistently
-
-**Next Steps:**
-New features should be implemented simultaneously on both web and mobile to maintain parity going forward. Track any new feature requests in the parity contract to ensure synchronized development.
+### Scanner roadmap (web)
+1. ~~Mock mode for UI testing~~ ✅
+2. ~~Camera capture (getUserMedia)~~ ✅
+3. ~~Confidence-ranked results list~~ ✅
+4. ~~CardDetailsModal integration~~ ✅
+5. Re-enable Gemini scanning (remove mock block in `server.js`)
+6. Multi-card detection UI (currently flattened to single list)

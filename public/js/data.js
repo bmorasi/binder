@@ -165,6 +165,10 @@ const API = {
     `/api/posts/user/${encodeURIComponent(userId)}`,
     { viewerId: CLIENT_ID }
   )),
+  getUserReplies: (userId) => requestJson(appendQuery(
+    `/api/posts/user/${encodeURIComponent(userId)}/replies`,
+    { viewerId: CLIENT_ID }
+  )),
   likePost: (postId) => requestJson(`/api/posts/${encodeURIComponent(postId)}/like`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: CLIENT_ID }),
@@ -315,9 +319,7 @@ function rarityClass(r = '', game = '') {
 
 function rarityAbbr(r = '') {
   if (!r) return r;
-  // Already a single word/code — no abbreviation needed
-  if (!r.trim().includes(' ')) return r;
-  // Known multi-word abbreviations
+  // Known abbreviations (space- or underscore-separated)
   const map = {
     'Special Illustration Rare': 'SIR',
     'Illustration Rare': 'IR',
@@ -338,11 +340,14 @@ function rarityAbbr(r = '') {
     'Starlight Rare': 'SLR',
     'Ghost Rare': 'GR',
     'Ultimate Rare': 'UtR',
+    'Mega_Attack_Rare': 'MAR',
   };
   const key = Object.keys(map).find(k => k.toLowerCase() === r.trim().toLowerCase());
   if (key) return map[key];
-  // Fallback: initials of each word
-  return r.trim().split(/\s+/).map(w => w[0].toUpperCase()).join('');
+  // Already a single word/code — no abbreviation needed
+  if (!r.trim().includes(' ') && !r.trim().includes('_')) return r;
+  // Fallback: initials of each word (split on spaces or underscores)
+  return r.trim().split(/[\s_]+/).map(w => w[0].toUpperCase()).join('');
 }
 
 function useDebounce(value, delay) {
