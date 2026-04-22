@@ -295,4 +295,71 @@ export const BinderApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userId, ...prefs }),
     }),
+  // ── Post interactions ──────────────────────────────────────────────────────
+  reportPost: (postId: string, userId: string, reason: string, notes: string) =>
+    requestJson<{ ok: boolean }>(`/api/posts/${postId}/report`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, reason, notes }),
+    }),
+  unreportPost: (postId: string, userId: string) =>
+    requestJson<{ ok: boolean }>(`/api/posts/${postId}/report`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId }),
+    }),
+  getComments: (postId: string) =>
+    requestJson<any[]>(`/api/posts/${postId}/comments`),
+  addComment: (postId: string, userId: string, text: string) =>
+    requestJson<any>(`/api/posts/${postId}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, text }),
+    }),
+  deleteComment: (postId: string, commentId: string, userId: string) =>
+    requestJson<{ ok: boolean }>(`/api/posts/${postId}/comments/${commentId}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId }),
+    }),
+  getUserPosts: (targetUserId: string, viewerUserId: string) =>
+    requestJson<any[]>(appendQuery(`/api/posts/user/${targetUserId}`, { userId: viewerUserId })),
+  // ── Conventions ─────────────────────────────────────────────────────────────
+  getConventions: (region = '', filter = '') =>
+    requestJson<any[]>(appendQuery('/api/conventions', { region, filter })),
+  getConventionRegions: () =>
+    requestJson<string[]>('/api/conventions/regions'),
+  createConvention: (data: Record<string, any>) =>
+    requestJson<any>('/api/conventions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    }),
+  attendConvention: (id: string, userId: string) =>
+    requestJson<{ ok: boolean }>(`/api/conventions/${id}/attend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId }),
+    }),
+  deleteConvention: (id: string, userId: string) =>
+    requestJson<{ ok: boolean }>(`/api/conventions/${id}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId }),
+    }),
+  // ── Profile picture upload ─────────────────────────────────────────────────
+  uploadProfilePicture: async (imageUri: string): Promise<{ url: string }> => {
+    const clientId = await getClientId();
+    const formData = new FormData();
+    formData.append('profilePicture', { uri: imageUri, name: 'profile.jpg', type: 'image/jpeg' } as any);
+    formData.append('userId', clientId);
+    const res = await fetch(`${API_BASE_URL}/api/profile-picture`, {
+      method: 'POST',
+      headers: { 'X-Client-Id': clientId },
+      body: formData,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+    return data as { url: string };
+  },
 };

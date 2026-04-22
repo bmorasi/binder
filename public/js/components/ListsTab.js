@@ -28,6 +28,8 @@ function ListsTab({
   onOpenCreateList,
   onEditListLogo,
   onOpenShare,
+  currency,
+  exchangeRates,
 }) {
   const [listSettingsOpen, setListSettingsOpen] = React.useState(false);
   const [pillSettingsOpen, setPillSettingsOpen] = React.useState(null);
@@ -60,6 +62,8 @@ function ListsTab({
 
       {!activeList ? (
         <>
+          <CollectionValue currency={currency} exchangeRates={exchangeRates} />
+
           <div className="toolbar">
             <input className="search-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search lists…" />
             <button className="add-btn" onClick={onOpenCreateList}>+ Create list</button>
@@ -138,8 +142,17 @@ function ListsTab({
             <div className="search-view-title">{selectedListName} {activeListIsWishlist ? '(Wishlist)' : '(Collection)'}</div>
           </div>
 
+          <CollectionValue
+            listId={activeList}
+            listName={selectedListName}
+            isWishlist={activeListIsWishlist}
+            currency={currency}
+            exchangeRates={exchangeRates}
+          />
+
           <div className="toolbar" style={{ marginTop: 10 }}>
-            <div className="list-settings-wrap" onClick={e => e.stopPropagation()}>
+            <button className="add-btn" onClick={() => setModal({ initial: null })}>+ Add card</button>
+            <div className="list-settings-wrap" style={{ marginLeft: 'auto' }} onClick={e => e.stopPropagation()}>
               <button
                 className="add-btn"
                 type="button"
@@ -175,7 +188,6 @@ function ListsTab({
                 </div>
               )}
             </div>
-            <button className="add-btn" onClick={() => setModal({ initial: null })}>+ Add card</button>
           </div>
 
           <div className="toolbar" style={{ marginTop: 10 }}>
