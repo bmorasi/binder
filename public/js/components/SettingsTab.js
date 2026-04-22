@@ -1,4 +1,4 @@
-function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePicture, theme, setTheme, themeOptions, customTheme, setCustomTheme, themePresets, onOpenProfileShare, onRedoTutorial }) {
+function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePicture, theme, setTheme, themeOptions, customTheme, setCustomTheme, themePresets, onOpenProfileShare, onRedoTutorial, currency, setCurrency, exchangeRates }) {
   const [draft, setDraft] = useState(nickname);
   const [saved, setSaved] = useState(false);
   const [currentProfilePicture, setCurrentProfilePicture] = useState(() => getProfilePicture());
@@ -192,6 +192,45 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
               </button>
             </div>
           )}
+        </div>
+      </section>
+
+      <section style={{ marginBottom: 32 }}>
+        <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 14 }}>
+          Currency
+        </h2>
+        <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, padding: '18px 20px' }}>
+          <p style={{ fontSize: 12, color: 'var(--text3)', marginBottom: 12, lineHeight: 1.5 }}>
+            Choose which currency is shown in your collection value and history chart. Values are converted in real-time using live exchange rates.
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {[
+              { id: 'usd', label: '$ USD' },
+              { id: 'eur', label: '\u20ac EUR' },
+              { id: 'gbp', label: '\u00a3 GBP' },
+              { id: 'jpy', label: '\u00a5 JPY' },
+              { id: 'cad', label: 'CA$ CAD' },
+              { id: 'aud', label: 'A$ AUD' },
+            ].map(opt => (
+              <button
+                key={opt.id}
+                onClick={() => setCurrency(opt.id)}
+                style={{
+                  padding: '10px 20px',
+                  borderRadius: 10,
+                  border: `2px solid ${currency === opt.id ? 'var(--gold2)' : 'var(--border)'}`,
+                  background: currency === opt.id ? 'var(--bg3)' : 'var(--bg)',
+                  color: currency === opt.id ? 'var(--gold2)' : 'var(--text2)',
+                  fontWeight: currency === opt.id ? 700 : 500,
+                  fontSize: 14,
+                  cursor: 'pointer',
+                  transition: 'border-color 0.15s, color 0.15s',
+                }}
+              >
+                {currency === opt.id ? '● ' : '○ '}{opt.label}
+              </button>
+            ))}
+          </div>
         </div>
       </section>
 
