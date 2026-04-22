@@ -159,6 +159,41 @@ function App() {
       return 'obsidian';
     }
   });
+  const [currency, setCurrency] = useState(() => {
+    const valid = ['usd','eur','gbp','jpy','cad','aud'];
+    try {
+      const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
+      if (valid.includes(data?.currency)) return data.currency;
+    } catch {}
+    // Infer from browser locale when no saved preference exists.
+    try {
+      const localeCurrency = (
+        new Intl.NumberFormat().resolvedOptions().currency ||
+        new Intl.NumberFormat(navigator.language).resolvedOptions().currency ||
+        ''
+      ).toLowerCase();
+      if (valid.includes(localeCurrency)) return localeCurrency;
+      // Fallback: map region from locale tag (e.g. "en-GB" → "gbp")
+      const region = (navigator.language || '').split('-')[1]?.toUpperCase();
+      const regionMap = {
+        US: 'usd', CA: 'cad', AU: 'aud', NZ: 'aud',
+        GB: 'gbp', JP: 'jpy',
+        DE: 'eur', FR: 'eur', IT: 'eur', ES: 'eur', NL: 'eur',
+        BE: 'eur', AT: 'eur', PT: 'eur', IE: 'eur', FI: 'eur',
+        GR: 'eur', LU: 'eur', SK: 'eur', SI: 'eur', EE: 'eur',
+        LV: 'eur', LT: 'eur', CY: 'eur', MT: 'eur',
+      };
+      if (regionMap[region]) return regionMap[region];
+    } catch {}
+    return 'usd';
+  });
+  const [exchangeRates, setExchangeRates] = useState(() => {
+    try {
+      const cached = JSON.parse(localStorage.getItem('tcgvault.exchangeRates') || 'null');
+      if (cached && Date.now() - cached.fetchedAt < 6 * 60 * 60 * 1000) return cached.rates;
+    } catch {}
+    return null;
+  });
   const [customTheme, setCustomTheme] = useState(() => {
     try {
       const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -311,8 +346,23 @@ function App() {
   } = useSearchState({ cards, isWishlistCard });
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ tab, activeList, targetList, manualLists, theme, customTheme }));
-  }, [tab, activeList, targetList, manualLists, theme, customTheme]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ tab, activeList, targetList, manualLists, theme, customTheme, currency }));
+  }, [tab, activeList, targetList, manualLists, theme, customTheme, currency]);
+
+  // Fetch exchange rates from Frankfurter (free, no key). Rates are relative to 1 EUR.
+  useEffect(() => {
+    const RATES_KEY = 'tcgvault.exchangeRates';
+    const TTL = 6 * 60 * 60 * 1000; // 6 hours
+    const cached = (() => { try { return JSON.parse(localStorage.getItem(RATES_KEY) || 'null'); } catch { return null; } })();
+    if (cached && Date.now() - cached.fetchedAt < TTL) { setExchangeRates(cached.rates); return; }
+    fetch('/api/exchange-rates')
+      .then(r => r.ok ? r.json() : Promise.reject())
+      .then(rates => {
+        localStorage.setItem(RATES_KEY, JSON.stringify({ rates, fetchedAt: Date.now() }));
+        setExchangeRates(rates);
+      })
+      .catch(() => {}); // silently fail - component shows raw values
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -894,6 +944,8 @@ function App() {
           onOpenCreateList={() => setCreateListOpen(true)}
           onEditListLogo={(list) => setLogoModalList(list)}
           onOpenShare={() => setShareOpen(true)}
+          currency={currency}
+          exchangeRates={exchangeRates}
         />
       )}
 
@@ -926,6 +978,9 @@ function App() {
           theme={theme}
           setTheme={setTheme}
           themeOptions={THEME_OPTIONS}
+          currency={currency}
+          setCurrency={setCurrency}
+          exchangeRates={exchangeRates}
           customTheme={customTheme}
           setCustomTheme={setCustomTheme}
           themePresets={THEME_PRESETS}

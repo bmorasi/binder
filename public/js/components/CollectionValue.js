@@ -1,0 +1,353 @@
+// --- CollectionValue ----------------------------------------------------------
+// Overview (no listId): shows a "Collection / Wishlist" toggle + history chart.
+// List view (listId provided): shows value of that specific list only.
+// Auto-fetches on mount and whenever the scope changes; manual refresh available.
+
+function CollectionValue({ listId = null, listName = null, isWishlist = false, currency = 'usd', exchangeRates = null }) {
+
+  // Currency metadata: code must match Frankfurter API key (relative to EUR baseline)
+  const CURRENCY_META = {
+    usd: { code: 'USD', sym: '$',    dec: 2 },
+    eur: { code: 'EUR', sym: '\u20ac', dec: 2 },
+    gbp: { code: 'GBP', sym: '\u00a3', dec: 2 },
+    jpy: { code: 'JPY', sym: '\u00a5', dec: 0 },
+    cad: { code: 'CAD', sym: 'CA$',  dec: 2 },
+    aud: { code: 'AUD', sym: 'A$',   dec: 2 },
+  };
+
+  // Convert raw USD+EUR amounts to the selected display currency.
+  // Frankfurter rates are all relative to 1 EUR (e.g. rates.USD = 1.08 means 1 EUR = $1.08).
+  function toDisplay(totalUSD, totalEUR, currId, rates) {
+    const meta = CURRENCY_META[currId] || CURRENCY_META.usd;
+    if (!rates || !rates.USD) {
+      // No rates available — return whichever raw amount matches; don't convert
+      const raw = currId === 'eur' ? (totalEUR || totalUSD) : (totalUSD || totalEUR);
+      return { value: raw || 0, sym: meta.sym, dec: meta.dec };
+    }
+    const eurPerUSD     = 1 / rates.USD;          // how many EUR = 1 USD
+    const totalInEUR    = totalEUR + totalUSD * eurPerUSD;
+    const rate          = meta.code === 'EUR' ? 1 : (rates[meta.code] || 1);
+    return { value: totalInEUR * rate, sym: meta.sym, dec: meta.dec };
+  }
+  // In overview mode, user can toggle between collection and wishlist tabs.
+  // In list mode this is fixed to 'list'.
+  const [listType, setListType] = React.useState(
+    listId ? 'list' : (isWishlist ? 'wishlist' : 'collection')
+  );
+  const [data,     setData]     = React.useState(null);
+  const [history,  setHistory]  = React.useState([]);
+  const [loading,  setLoading]  = React.useState(false);
+  const [saving,   setSaving]   = React.useState(false);
+  const [error,    setError]    = React.useState(null);
+  const [expanded, setExpanded] = React.useState(false);
+  const canvasRef = React.useRef(null);
+  const chartRef  = React.useRef(null);
+
+  // Effective params used in API calls
+  const effectiveListId   = listId || '';
+  const effectiveListType = listId ? 'list' : listType;
+
+  // -- Refresh: fetch live prices, save snapshot, reload history ----------------
+  const handleRefresh = React.useCallback(async () => {
+    if (!CLIENT_ID || loading) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const valueParams = new URLSearchParams({ userId: CLIENT_ID });
+      if (effectiveListId) valueParams.set('listId', effectiveListId);
+      else                 valueParams.set('listType', effectiveListType);
+
+      const r = await fetch(`/api/collection-value?${valueParams}`);
+      if (!r.ok) throw new Error(`Server error ${r.status}`);
+      const result = await r.json();
+      setData(result);
+
+      // Auto-save snapshot
+      setSaving(true);
+      try {
+        await fetch('/api/collection-value/snapshot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Client-Id': CLIENT_ID },
+          body: JSON.stringify({
+            userId:      CLIENT_ID,
+            listType:    effectiveListType,
+            listId:      effectiveListId,
+            totalUSD:    result.totalUSD,
+            totalEUR:    result.totalEUR,
+            perGame:     result.perGame,
+            cardCount:   result.cardCount,
+            pricedCount: result.pricedCount,
+          }),
+        });
+        const histParams = new URLSearchParams({ userId: CLIENT_ID });
+        if (effectiveListId) histParams.set('listId', effectiveListId);
+        else                 histParams.set('listType', effectiveListType);
+        const hr = await fetch(`/api/collection-value/history?${histParams}`);
+        if (hr.ok) {
+          const rows = await hr.json();
+          setHistory(Array.isArray(rows) ? rows : []);
+        }
+      } catch {}
+      setSaving(false);
+
+      setExpanded(true);
+    } catch (err) {
+      setError(err.message || 'Failed to fetch collection value');
+    } finally {
+      setLoading(false);
+    }
+  }, [effectiveListId, effectiveListType]);
+
+  // -- Auto-fetch whenever scope changes (mount + tab/list switches) ------------
+  React.useEffect(() => {
+    if (!CLIENT_ID) return;
+    setData(null);
+    setHistory([]);
+    handleRefresh();
+  }, [handleRefresh]);
+
+  // -- Rebuild chart whenever history / expanded changes ------------------------
+  React.useEffect(() => {
+    if (chartRef.current) {
+      chartRef.current.destroy();
+      chartRef.current = null;
+    }
+    if (!canvasRef.current || !expanded || history.length < 1) return;
+    if (typeof Chart === 'undefined') return;
+
+    // Prepend a synthetic "day 0" point (the day before the first snapshot, value 0)
+    const firstDate = new Date(history[0].createdAt);
+    firstDate.setDate(firstDate.getDate() - 1);
+    const day0Label = firstDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+    const labels = [day0Label, ...history.map(s => {
+      const d = new Date(s.createdAt);
+      return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    })];
+    // Convert history snapshots to the display currency
+    const toChartValue = s => {
+      const { value } = toDisplay(Number(s.totalUSD) || 0, Number(s.totalEUR) || 0, currency, exchangeRates);
+      return Math.round(value * 100) / 100;
+    };
+    const { sym } = toDisplay(0, 0, currency, exchangeRates);
+    const values = [0, ...history.map(toChartValue)];
+
+    const ctx = canvasRef.current.getContext('2d');
+    chartRef.current = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [{
+          label: 'Value',
+          data: values,
+          borderColor: '#4caf82',
+          backgroundColor: 'rgba(76,175,130,0.12)',
+          tension: 0.3,
+          fill: true,
+          pointRadius: 4,
+          pointHoverRadius: 6,
+          borderWidth: 2,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: { label: ctx => ` ${sym}${ctx.parsed.y.toFixed(2)}` },
+          },
+        },
+        scales: {
+          x: {
+            ticks: { color: '#c0c8d8', font: { size: 12 } },
+            grid:  { color: 'rgba(255,255,255,0.07)' },
+          },
+          y: {
+            ticks: {
+              color: '#c0c8d8',
+              font: { size: 12 },
+              callback: v => `${sym}${v}`,
+            },
+            grid: { color: 'rgba(255,255,255,0.07)' },
+          },
+        },
+      },
+    });
+
+    return () => {
+      if (chartRef.current) {
+        chartRef.current.destroy();
+        chartRef.current = null;
+      }
+    };
+  }, [history, expanded, currency, exchangeRates]);
+
+  // -- Formatting helpers -------------------------------------------------------
+  const totalDisplay = () => {
+    if (!data) return null;
+    const { value, sym, dec } = toDisplay(Number(data.totalUSD) || 0, Number(data.totalEUR) || 0, currency, exchangeRates);
+    return value > 0 ? `${sym}${value.toFixed(dec)}` : null;
+  };
+
+  const gameBreakdown = () => {
+    if (!data?.perGame) return [];
+    return Object.entries(data.perGame)
+      .map(([game, vals]) => {
+        const { value, sym, dec } = toDisplay(Number(vals.usd) || 0, Number(vals.eur) || 0, currency, exchangeRates);
+        return value > 0 ? { game, value: `${sym}${value.toFixed(dec)}`, total: value } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.total - a.total);
+  };
+
+  const latestSnapshotDisplay = () => {
+    if (!history.length) return null;
+    const s = history[history.length - 1];
+    const { value, sym, dec } = toDisplay(Number(s.totalUSD) || 0, Number(s.totalEUR) || 0, currency, exchangeRates);
+    return value > 0 ? `${sym}${value.toFixed(dec)}` : null;
+  };
+
+  const displayValue = totalDisplay() || latestSnapshotDisplay();
+
+  // -- Tab bar (overview-only) --------------------------------------------------
+  const tabBtnStyle = (active) => ({
+    padding: '5px 14px',
+    borderRadius: 'var(--rsm, 6px)',
+    border: '1px solid var(--border)',
+    background: active ? 'var(--accent, #7c6ff7)' : 'var(--bg3)',
+    color: active ? '#fff' : 'var(--text2, #8892a4)',
+    cursor: 'pointer',
+    fontSize: '12px',
+    fontWeight: active ? '600' : '400',
+    transition: 'background 0.15s, color 0.15s',
+  });
+
+  const scopeLabel = listId
+    ? (listName || 'This list')
+    : (effectiveListType === 'wishlist' ? 'Wishlist Value' : 'Collection Value');
+
+  return (
+    <div style={{
+      background: 'var(--bg2)',
+      border: '1px solid var(--border)',
+      borderRadius: 'var(--r)',
+      padding: '16px',
+      marginBottom: '16px',
+    }}>
+      {/* Tab toggle � overview only */}
+      {!listId && (
+        <div style={{ display: 'flex', gap: '6px', marginBottom: '12px' }}>
+          <button style={tabBtnStyle(listType === 'collection')} onClick={() => setListType('collection')}>
+            Collection
+          </button>
+          <button style={tabBtnStyle(listType === 'wishlist')} onClick={() => setListType('wishlist')}>
+            Wishlist
+          </button>
+        </div>
+      )}
+
+      {/* Header row */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+        <div>
+          <div style={{ fontSize: '12px', color: 'var(--text2, #8892a4)', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            {scopeLabel}
+          </div>
+          {displayValue ? (
+            <div style={{ fontSize: '24px', fontWeight: '700', color: 'var(--green, #4caf82)', lineHeight: 1.2 }}>
+              {displayValue}
+            </div>
+          ) : loading ? (
+            <div style={{ fontSize: '14px', color: 'var(--text2, #8892a4)' }}>
+              Calculating\u2026
+            </div>
+          ) : (
+            <div style={{ fontSize: '14px', color: 'var(--text2, #8892a4)' }}>
+              Unavailable
+            </div>
+          )}
+          {data && (
+            <div style={{ fontSize: '11px', color: 'var(--text2, #8892a4)', marginTop: '3px' }}>
+              {data.pricedCount} / {data.cardCount} cards priced
+            </div>
+          )}
+          {!data && history.length > 0 && (
+            <div style={{ fontSize: '11px', color: 'var(--text2, #8892a4)', marginTop: '3px' }}>
+              Last updated {new Date(history[history.length - 1].createdAt).toLocaleDateString()}
+            </div>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          {history.length >= 1 && (
+            <button
+              onClick={() => setExpanded(e => !e)}
+              style={{
+                padding: '7px 12px',
+                borderRadius: 'var(--rsm, 6px)',
+                border: '1px solid var(--border)',
+                background: 'var(--bg3)',
+                color: 'var(--text, #e8ecf0)',
+                cursor: 'pointer',
+                fontSize: '12px',
+              }}
+            >
+              {expanded ? 'Hide Chart' : 'Show Chart'}
+            </button>
+          )}
+          <button
+            onClick={handleRefresh}
+            disabled={loading}
+            style={{
+              padding: '7px 14px',
+              borderRadius: 'var(--rsm, 6px)',
+              border: 'none',
+              background: loading ? 'var(--bg4)' : 'var(--accent, #7c6ff7)',
+              color: '#fff',
+              cursor: loading ? 'default' : 'pointer',
+              fontSize: '13px',
+              fontWeight: '600',
+              opacity: loading ? 0.7 : 1,
+              transition: 'opacity 0.15s',
+            }}
+          >
+            {loading ? (saving ? 'Saving\u2026' : 'Calculating\u2026') : 'Refresh'}
+          </button>
+        </div>
+      </div>
+
+      {/* Error */}
+      {error && (
+        <div style={{ marginTop: '10px', fontSize: '13px', color: 'var(--red, #e05c5c)' }}>
+          {error}
+        </div>
+      )}
+
+      {/* Per-game breakdown pills */}
+      {data && gameBreakdown().length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '12px' }}>
+          {gameBreakdown().map(({ game, value }) => (
+            <span key={game} style={{
+              padding: '4px 10px',
+              borderRadius: '99px',
+              background: 'var(--bg3)',
+              border: '1px solid var(--border)',
+              fontSize: '12px',
+              color: 'var(--text, #e8ecf0)',
+            }}>
+              <span style={{ color: 'var(--text2, #8892a4)', marginRight: '4px' }}>{game}</span>
+              {value}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Historical chart */}
+      {expanded && history.length >= 1 && (
+        <div style={{ marginTop: '16px', height: '180px', position: 'relative' }}>
+          <canvas ref={canvasRef} />
+        </div>
+      )}
+    </div>
+  );
+}

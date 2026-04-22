@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Alert, Image, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 
 import { adoptAccount, getClientId } from '@/lib/clientId';
 import { getNickname, setNickname as saveNickname } from '@/lib/session';
@@ -66,6 +67,7 @@ export default function SettingsScreen() {
   const [profilePicture, setProfilePicture] = useState('');
   const [profilePictureDraft, setProfilePictureDraft] = useState('');
   const [profilePictureSaved, setProfilePictureSaved] = useState(false);
+  const [profilePictureUploading, setProfilePictureUploading] = useState(false);
   const [customDraft, setCustomDraft] = useState<Theme>(customTheme);
 
   // ── Notification preferences ───────────────────────────────────────────────
@@ -160,6 +162,35 @@ export default function SettingsScreen() {
     setTimeout(() => setProfilePictureSaved(false), 1800);
   }
 
+  async function pickAndUploadProfilePicture() {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert('Permission required', 'Allow access to your photo library to upload a profile picture.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.8,
+    });
+    if (result.canceled || !result.assets?.[0]?.uri) return;
+    const uri = result.assets[0].uri;
+    setProfilePictureUploading(true);
+    try {
+      const { url } = await BinderApi.uploadProfilePicture(uri);
+      setProfilePicture(url);
+      setProfilePictureDraft(url);
+      localStorage?.setItem?.('profile-picture', url);
+      setProfilePictureSaved(true);
+      setTimeout(() => setProfilePictureSaved(false), 2000);
+    } catch (err: any) {
+      Alert.alert('Upload failed', err?.message || 'Could not upload profile picture.');
+    } finally {
+      setProfilePictureUploading(false);
+    }
+  }
+
   function updateCustomDraft(key: keyof Theme, value: string) {
     setCustomDraft((prev) => ({ ...prev, [key]: value }));
   }
@@ -216,14 +247,30 @@ export default function SettingsScreen() {
 
         <View style={{ marginTop: 16, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 12 }} />
 
-        <Text style={styles.label}>Profile Picture URL</Text>
-        <Text style={styles.hint}>Link to an image (PNG, JPG, etc.)</Text>
+        <Text style={styles.label}>Profile Picture</Text>
+        <Text style={styles.hint}>Upload a photo from your library, or paste a URL below</Text>
         <View style={styles.row}>
+          {profilePicture ? (
+            <Image source={{ uri: profilePicture }} style={{ width: 56, height: 56, borderRadius: 28, marginRight: 10, backgroundColor: theme.bg3 }} />
+          ) : (
+            <View style={{ width: 56, height: 56, borderRadius: 28, marginRight: 10, backgroundColor: theme.bg3, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ color: theme.text3, fontSize: 22 }}>👤</Text>
+            </View>
+          )}
+          <Pressable
+            style={[styles.saveBtn, profilePictureUploading && { opacity: 0.5 }]}
+            onPress={pickAndUploadProfilePicture}
+            disabled={profilePictureUploading}
+          >
+            <Text style={styles.saveBtnText}>{profilePictureUploading ? 'Uploading…' : profilePictureSaved ? '✓ Saved' : 'Upload'}</Text>
+          </Pressable>
+        </View>
+        <View style={[styles.row, { marginTop: 8 }]}>
           <TextInput
             style={styles.input}
             value={profilePictureDraft}
             onChangeText={setProfilePictureDraft}
-            placeholder="https://example.com/pic.jpg"
+            placeholder="Or paste image URL…"
             placeholderTextColor={theme.text3}
             returnKeyType="done"
             onSubmitEditing={commitProfilePicture}
@@ -234,7 +281,7 @@ export default function SettingsScreen() {
             style={[styles.saveBtn, profilePictureSaved && styles.saveBtnDone]}
             onPress={commitProfilePicture}
           >
-            <Text style={styles.saveBtnText}>{profilePictureSaved ? '✓ Saved' : 'Save'}</Text>
+            <Text style={styles.saveBtnText}>{profilePictureSaved ? '✓' : 'Save'}</Text>
           </Pressable>
         </View>
       </View>
