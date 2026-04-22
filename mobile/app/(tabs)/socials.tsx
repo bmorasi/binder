@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   FlatList,
   Image,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -21,7 +23,7 @@ import { Theme } from '@/lib/theme';
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
 
-type SocialsSubTab = 'feed' | 'friends' | 'requests';
+type SocialsSubTab = 'feed' | 'friends' | 'requests' | 'conventions';
 
 interface Post {
   _id: string;
@@ -31,7 +33,17 @@ interface Post {
   text?: string;
   imageUrl?: string;
   likes?: string[];
+  reports?: string[];
   createdAt: string;
+}
+
+interface Comment {
+  _id: string;
+  userId: string;
+  nickname?: string;
+  text: string;
+  createdAt: string;
+  deleted?: boolean;
 }
 
 interface FriendUser {
@@ -47,6 +59,17 @@ interface FriendRequest {
   fromNickname?: string;
   status?: string;
   createdAt?: string;
+}
+
+interface Convention {
+  _id: string;
+  name: string;
+  location?: string;
+  region?: string;
+  startDate?: string;
+  endDate?: string;
+  attendees?: string[];
+  createdBy?: string;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -79,6 +102,28 @@ function FeedTab({ userId, theme, styles }: { userId: string; theme: Theme; styl
   const [scope, setScope] = useState<'global' | 'friends'>('global');
   const [sort, setSort] = useState<'recent' | 'top'>('recent');
 
+  // ── Delete undo ────────────────────────────────────────────────────────────
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const deleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const undoAnim = useRef(new Animated.Value(0)).current;
+
+  // ── Report modal ───────────────────────────────────────────────────────────
+  const [reportModal, setReportModal] = useState<{ visible: boolean; postId: string }>({ visible: false, postId: '' });
+  const [reportReason, setReportReason] = useState('');
+  const [reportNotes, setReportNotes] = useState('');
+  const REPORT_REASONS = ['Spam', 'Inappropriate content', 'Misinformation', 'Harassment', 'Other'];
+
+  // ── Comments ───────────────────────────────────────────────────────────────
+  const [expandedComments, setExpandedComments] = useState<Set<string>>(new Set());
+  const [comments, setComments] = useState<Record<string, Comment[]>>({});
+  const [commentInput, setCommentInput] = useState<Record<string, string>>({});
+  const [commentLoading, setCommentLoading] = useState<Record<string, boolean>>({});
+
+  // ── User profile ───────────────────────────────────────────────────────────
+  const [profileModal, setProfileModal] = useState<{ visible: boolean; targetUserId: string; nickname: string; posts: Post[] }>({
+    visible: false, targetUserId: '', nickname: '', posts: [],
+  });
+
   async function loadPosts(isRefresh = false) {
     try {
       if (isRefresh) setRefreshing(true); else setLoading(true);
@@ -95,6 +140,9 @@ function FeedTab({ userId, theme, styles }: { userId: string; theme: Theme; styl
 
   useEffect(() => { if (userId) loadPosts(); }, [userId, scope, sort]);
 
+  // Cleanup delete timer on unmount
+  useEffect(() => () => { if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current); }, []);
+
   async function handleLike(postId: string) {
     try {
       await BinderApi.likePost(postId, userId);
@@ -109,11 +157,96 @@ function FeedTab({ userId, theme, styles }: { userId: string; theme: Theme; styl
     } catch { /* silent */ }
   }
 
-  async function handleDelete(postId: string) {
+  function startDeleteUndo(postId: string) {
+    if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
+    // Optimistically hide post
+    setPosts((prev) => prev.filter((p) => p._id !== postId));
+    setPendingDelete(postId);
+    Animated.timing(undoAnim, { toValue: 1, duration: 200, useNativeDriver: true }).start();
+    deleteTimerRef.current = setTimeout(async () => {
+      setPendingDelete(null);
+      Animated.timing(undoAnim, { toValue: 0, duration: 150, useNativeDriver: true }).start();
+      try { await BinderApi.deletePost(postId, userId); } catch { /* silent */ }
+    }, 5000);
+  }
+
+  function cancelDeleteUndo(postId: string) {
+    if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
+    // Reload to restore the post
+    loadPosts();
+    setPendingDelete(null);
+    Animated.timing(undoAnim, { toValue: 0, duration: 150, useNativeDriver: true }).start();
+  }
+
+  async function submitReport() {
+    if (!reportReason) return;
     try {
-      await BinderApi.deletePost(postId, userId);
-      setPosts((prev) => prev.filter((p) => p._id !== postId));
+      await BinderApi.reportPost(reportModal.postId, userId, reportReason, reportNotes);
+      setPosts((prev) => prev.map((p) =>
+        p._id === reportModal.postId ? { ...p, reports: [...(p.reports || []), userId] } : p
+      ));
     } catch { /* silent */ }
+    setReportModal({ visible: false, postId: '' });
+    setReportReason('');
+    setReportNotes('');
+  }
+
+  async function handleUnreport(postId: string) {
+    try {
+      await BinderApi.unreportPost(postId, userId);
+      setPosts((prev) => prev.map((p) =>
+        p._id === postId ? { ...p, reports: (p.reports || []).filter((id) => id !== userId) } : p
+      ));
+    } catch { /* silent */ }
+  }
+
+  async function toggleComments(postId: string) {
+    const next = new Set(expandedComments);
+    if (next.has(postId)) {
+      next.delete(postId);
+    } else {
+      next.add(postId);
+      if (!comments[postId]) {
+        setCommentLoading((prev) => ({ ...prev, [postId]: true }));
+        try {
+          const data = await BinderApi.getComments(postId);
+          setComments((prev) => ({ ...prev, [postId]: Array.isArray(data) ? data : [] }));
+        } catch { /* silent */ } finally {
+          setCommentLoading((prev) => ({ ...prev, [postId]: false }));
+        }
+      }
+    }
+    setExpandedComments(next);
+  }
+
+  async function submitComment(postId: string) {
+    const text = (commentInput[postId] || '').trim();
+    if (!text) return;
+    try {
+      const newComment = await BinderApi.addComment(postId, userId, text);
+      setComments((prev) => ({ ...prev, [postId]: [...(prev[postId] || []), newComment] }));
+      setCommentInput((prev) => ({ ...prev, [postId]: '' }));
+    } catch { /* silent */ }
+  }
+
+  async function deleteComment(postId: string, commentId: string) {
+    try {
+      await BinderApi.deleteComment(postId, commentId, userId);
+      setComments((prev) => ({
+        ...prev,
+        [postId]: (prev[postId] || []).map((c) => c._id === commentId ? { ...c, deleted: true, text: '[deleted]' } : c),
+      }));
+    } catch { /* silent */ }
+  }
+
+  async function openUserProfile(targetUserId: string, nickname: string) {
+    if (targetUserId === userId) return;
+    try {
+      const data = await BinderApi.getUserPosts(targetUserId, userId);
+      setProfileModal({ visible: true, targetUserId, nickname, posts: Array.isArray(data) ? data : [] });
+    } catch {
+      setProfileModal({ visible: true, targetUserId, nickname, posts: [] });
+    }
   }
 
   return (
@@ -122,27 +255,15 @@ function FeedTab({ userId, theme, styles }: { userId: string; theme: Theme; styl
       <View style={styles.controlRow}>
         <View style={styles.chipRow}>
           {(['global', 'friends'] as const).map((s) => (
-            <Pressable
-              key={s}
-              style={[styles.chip, scope === s && styles.chipActive]}
-              onPress={() => setScope(s)}
-            >
-              <Text style={[styles.chipText, scope === s && styles.chipTextActive]}>
-                {s === 'global' ? 'Everyone' : 'Friends'}
-              </Text>
+            <Pressable key={s} style={[styles.chip, scope === s && styles.chipActive]} onPress={() => setScope(s)}>
+              <Text style={[styles.chipText, scope === s && styles.chipTextActive]}>{s === 'global' ? 'Everyone' : 'Friends'}</Text>
             </Pressable>
           ))}
         </View>
         <View style={styles.chipRow}>
           {(['recent', 'top'] as const).map((s) => (
-            <Pressable
-              key={s}
-              style={[styles.chip, sort === s && styles.chipActive]}
-              onPress={() => setSort(s)}
-            >
-              <Text style={[styles.chipText, sort === s && styles.chipTextActive]}>
-                {s === 'recent' ? 'Recent' : 'Top'}
-              </Text>
+            <Pressable key={s} style={[styles.chip, sort === s && styles.chipActive]} onPress={() => setSort(s)}>
+              <Text style={[styles.chipText, sort === s && styles.chipTextActive]}>{s === 'recent' ? 'Recent' : 'Top'}</Text>
             </Pressable>
           ))}
         </View>
@@ -156,10 +277,8 @@ function FeedTab({ userId, theme, styles }: { userId: string; theme: Theme; styl
         <FlatList
           data={posts}
           keyExtractor={(p) => p._id}
-          contentContainerStyle={{ paddingBottom: 20 }}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={() => loadPosts(true)} tintColor={theme.gold} />
-          }
+          contentContainerStyle={{ paddingBottom: 80 }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadPosts(true)} tintColor={theme.gold} />}
           ListEmptyComponent={
             <View style={styles.emptyWrap}>
               <Text style={styles.emptyText}>No posts yet.{scope === 'friends' ? ' Follow some friends to see their posts.' : ''}</Text>
@@ -167,7 +286,10 @@ function FeedTab({ userId, theme, styles }: { userId: string; theme: Theme; styl
           }
           renderItem={({ item: post }) => {
             const liked = (post.likes || []).includes(userId);
+            const reported = (post.reports || []).includes(userId);
             const isOwn = post.userId === userId;
+            const commentsOpen = expandedComments.has(post._id);
+            const postComments = comments[post._id] || [];
             return (
               <View style={styles.postCard}>
                 <View style={styles.postHeader}>
@@ -179,31 +301,147 @@ function FeedTab({ userId, theme, styles }: { userId: string; theme: Theme; styl
                     </View>
                   )}
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.postNick}>{post.nickname || 'Unknown'}</Text>
+                    <Pressable onPress={() => openUserProfile(post.userId, post.nickname || post.userId)}>
+                      <Text style={[styles.postNick, !isOwn && { textDecorationLine: 'underline' }]}>{post.nickname || 'Unknown'}</Text>
+                    </Pressable>
                     <Text style={styles.postTime}>{timeAgo(post.createdAt)}</Text>
                   </View>
-                  {isOwn && (
-                    <Pressable onPress={() => handleDelete(post._id)} style={styles.deleteBtn}>
+                  {isOwn ? (
+                    <Pressable onPress={() => startDeleteUndo(post._id)} style={styles.deleteBtn}>
                       <Text style={styles.deleteBtnText}>✕</Text>
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      onPress={() => reported ? handleUnreport(post._id) : setReportModal({ visible: true, postId: post._id })}
+                      style={styles.deleteBtn}
+                    >
+                      <Text style={[styles.deleteBtnText, reported && { color: theme.red }]}>{reported ? '⚑' : '⚐'}</Text>
                     </Pressable>
                   )}
                 </View>
                 {post.text ? <Text style={styles.postText}>{post.text}</Text> : null}
-                {post.imageUrl ? (
-                  <Image source={{ uri: post.imageUrl }} style={styles.postImage} resizeMode="cover" />
-                ) : null}
+                {post.imageUrl ? <Image source={{ uri: post.imageUrl }} style={styles.postImage} resizeMode="cover" /> : null}
                 <View style={styles.postActions}>
                   <Pressable style={styles.likeBtn} onPress={() => handleLike(post._id)}>
-                    <Text style={[styles.likeBtnText, liked && styles.likeBtnActive]}>
-                      {liked ? '♥' : '♡'} {(post.likes || []).length}
-                    </Text>
+                    <Text style={[styles.likeBtnText, liked && styles.likeBtnActive]}>{liked ? '♥' : '♡'} {(post.likes || []).length}</Text>
+                  </Pressable>
+                  <Pressable style={styles.likeBtn} onPress={() => toggleComments(post._id)}>
+                    <Text style={styles.likeBtnText}>💬 {commentsOpen ? 'Hide' : `Comments`}</Text>
                   </Pressable>
                 </View>
+                {/* Comments section */}
+                {commentsOpen && (
+                  <View style={styles.commentsSection}>
+                    {commentLoading[post._id] && <ActivityIndicator size="small" color={theme.gold} />}
+                    {postComments.map((c) => (
+                      <View key={c._id} style={styles.commentRow}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.commentNick}>{c.nickname || c.userId}</Text>
+                          <Text style={[styles.commentText, c.deleted && { color: theme.text3, fontStyle: 'italic' }]}>{c.text}</Text>
+                        </View>
+                        {(c.userId === userId && !c.deleted) && (
+                          <Pressable onPress={() => deleteComment(post._id, c._id)}>
+                            <Text style={[styles.deleteBtnText, { fontSize: 12 }]}>✕</Text>
+                          </Pressable>
+                        )}
+                      </View>
+                    ))}
+                    <View style={styles.commentInputRow}>
+                      <TextInput
+                        style={styles.commentInput}
+                        value={commentInput[post._id] || ''}
+                        onChangeText={(t) => setCommentInput((prev) => ({ ...prev, [post._id]: t }))}
+                        placeholder="Add a comment…"
+                        placeholderTextColor={theme.text3}
+                        returnKeyType="send"
+                        onSubmitEditing={() => submitComment(post._id)}
+                        maxLength={500}
+                      />
+                      <Pressable style={styles.commentSendBtn} onPress={() => submitComment(post._id)}>
+                        <Text style={styles.commentSendText}>Send</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                )}
               </View>
             );
           }}
         />
       )}
+
+      {/* Undo delete toast */}
+      {pendingDelete && (
+        <Animated.View style={[styles.undoToast, { opacity: undoAnim }]}>
+          <Text style={styles.undoToastText}>Post deleted</Text>
+          <Pressable style={styles.undoBtn} onPress={() => cancelDeleteUndo(pendingDelete)}>
+            <Text style={styles.undoBtnText}>Undo</Text>
+          </Pressable>
+        </Animated.View>
+      )}
+
+      {/* Report modal */}
+      <Modal visible={reportModal.visible} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modal}>
+            <Text style={styles.modalTitle}>Report Post</Text>
+            <Text style={styles.modalSubtitle}>Why are you reporting this post?</Text>
+            {REPORT_REASONS.map((r) => (
+              <Pressable
+                key={r}
+                style={[styles.reportOption, reportReason === r && styles.reportOptionActive]}
+                onPress={() => setReportReason(r)}
+              >
+                <Text style={[styles.reportOptionText, reportReason === r && styles.reportOptionTextActive]}>{r}</Text>
+              </Pressable>
+            ))}
+            <TextInput
+              style={[styles.searchInput, { marginTop: 10 }]}
+              value={reportNotes}
+              onChangeText={setReportNotes}
+              placeholder="Additional notes (optional)…"
+              placeholderTextColor={theme.text3}
+              multiline
+              maxLength={300}
+            />
+            <View style={styles.modalActions}>
+              <Pressable style={styles.closeBtn} onPress={() => { setReportModal({ visible: false, postId: '' }); setReportReason(''); setReportNotes(''); }}>
+                <Text style={styles.closeBtnText}>Cancel</Text>
+              </Pressable>
+              <Pressable style={[styles.actionChip, { flex: 1, alignItems: 'center', paddingVertical: 12, opacity: reportReason ? 1 : 0.4 }]} onPress={submitReport}>
+                <Text style={styles.actionChipText}>Submit Report</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* User profile modal */}
+      <Modal visible={profileModal.visible} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modal, { maxHeight: '80%' }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>{profileModal.nickname || profileModal.targetUserId}</Text>
+              <Pressable onPress={() => setProfileModal((p) => ({ ...p, visible: false }))}>
+                <Text style={[styles.deleteBtnText, { fontSize: 18 }]}>✕</Text>
+              </Pressable>
+            </View>
+            <Text style={styles.modalSubtitle}>{profileModal.posts.length} post{profileModal.posts.length !== 1 ? 's' : ''}</Text>
+            <FlatList
+              data={profileModal.posts}
+              keyExtractor={(p) => p._id}
+              contentContainerStyle={{ paddingBottom: 16 }}
+              ListEmptyComponent={<Text style={styles.emptyText}>No posts yet.</Text>}
+              renderItem={({ item: post }) => (
+                <View style={[styles.postCard, { marginHorizontal: 0 }]}>
+                  {post.text ? <Text style={styles.postText}>{post.text}</Text> : null}
+                  {post.imageUrl ? <Image source={{ uri: post.imageUrl }} style={styles.postImage} resizeMode="cover" /> : null}
+                  <Text style={styles.postTime}>{timeAgo(post.createdAt)}</Text>
+                </View>
+              )}
+            />
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -372,6 +610,144 @@ function RequestsTab({ userId, theme, styles }: { userId: string; theme: Theme; 
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Conventions sub-tab
+// ─────────────────────────────────────────────────────────────────────────────
+
+function ConventionsTab({ userId, theme, styles }: { userId: string; theme: Theme; styles: ReturnType<typeof createStyles> }) {
+  const [conventions, setConventions] = useState<Convention[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [regions, setRegions] = useState<string[]>([]);
+  const [activeRegion, setActiveRegion] = useState('');
+  const [showCreate, setShowCreate] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState({ name: '', location: '', startDate: '', endDate: '' });
+
+  async function load() {
+    setLoading(true);
+    try {
+      const [convs, regs] = await Promise.all([
+        BinderApi.getConventions(activeRegion),
+        regions.length ? Promise.resolve(regions) : BinderApi.getConventionRegions(),
+      ]);
+      setConventions(Array.isArray(convs) ? convs : []);
+      if (!regions.length && Array.isArray(regs)) setRegions(regs);
+    } catch { /* silent */ } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { if (userId) load(); }, [userId, activeRegion]);
+
+  async function attend(id: string) {
+    try {
+      await BinderApi.attendConvention(id, userId);
+      setConventions((prev) =>
+        prev.map((c) => c._id === id
+          ? { ...c, attendees: (c.attendees || []).includes(userId) ? (c.attendees || []).filter((u) => u !== userId) : [...(c.attendees || []), userId] }
+          : c
+        )
+      );
+    } catch { /* silent */ }
+  }
+
+  async function createConvention() {
+    if (!form.name.trim()) return;
+    setCreating(true);
+    try {
+      await BinderApi.createConvention({ ...form, createdBy: userId });
+      setForm({ name: '', location: '', startDate: '', endDate: '' });
+      setShowCreate(false);
+      load();
+    } catch { /* silent */ } finally {
+      setCreating(false);
+    }
+  }
+
+  async function deleteConvention(id: string) {
+    try {
+      await BinderApi.deleteConvention(id, userId);
+      setConventions((prev) => prev.filter((c) => c._id !== id));
+    } catch { /* silent */ }
+  }
+
+  return (
+    <ScrollView contentContainerStyle={{ paddingBottom: 30 }}>
+      {/* Region filter */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 8 }} contentContainerStyle={{ gap: 6, paddingHorizontal: 2 }}>
+        <Pressable style={[styles.chip, !activeRegion && styles.chipActive]} onPress={() => setActiveRegion('')}>
+          <Text style={[styles.chipText, !activeRegion && styles.chipTextActive]}>All</Text>
+        </Pressable>
+        {regions.map((r) => (
+          <Pressable key={r} style={[styles.chip, activeRegion === r && styles.chipActive]} onPress={() => setActiveRegion(r)}>
+            <Text style={[styles.chipText, activeRegion === r && styles.chipTextActive]}>{r}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+
+      {/* Create button */}
+      <Pressable style={[styles.actionChip, { marginBottom: 12, alignSelf: 'flex-start' }]} onPress={() => setShowCreate((v) => !v)}>
+        <Text style={styles.actionChipText}>+ Add Convention</Text>
+      </Pressable>
+
+      {showCreate && (
+        <View style={[styles.postCard, { marginBottom: 16 }]}>
+          <Text style={styles.sectionLabel}>New Convention</Text>
+          {(['name', 'location', 'startDate', 'endDate'] as const).map((field) => (
+            <TextInput
+              key={field}
+              style={[styles.searchInput, { marginBottom: 8 }]}
+              value={form[field]}
+              onChangeText={(t) => setForm((prev) => ({ ...prev, [field]: t }))}
+              placeholder={{ name: 'Name *', location: 'Location', startDate: 'Start date (YYYY-MM-DD)', endDate: 'End date (YYYY-MM-DD)' }[field]}
+              placeholderTextColor={theme.text3}
+              autoCorrect={false}
+            />
+          ))}
+          <Pressable style={[styles.actionChip, { opacity: creating ? 0.4 : 1 }]} onPress={createConvention} disabled={creating}>
+            <Text style={styles.actionChipText}>{creating ? 'Creating…' : 'Create'}</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {loading ? <ActivityIndicator color={theme.gold} /> : null}
+      {conventions.length === 0 && !loading && <Text style={styles.emptyText}>No conventions found.</Text>}
+      {conventions.map((conv) => {
+        const attending = (conv.attendees || []).includes(userId);
+        const isOwn = conv.createdBy === userId;
+        return (
+          <View key={conv._id} style={styles.postCard}>
+            <View style={styles.postHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.postNick}>{conv.name}</Text>
+                {conv.location ? <Text style={styles.postTime}>{conv.location}</Text> : null}
+                {conv.region ? <Text style={styles.postTime}>{conv.region}</Text> : null}
+              </View>
+              {isOwn && (
+                <Pressable onPress={() => deleteConvention(conv._id)} style={styles.deleteBtn}>
+                  <Text style={styles.deleteBtnText}>✕</Text>
+                </Pressable>
+              )}
+            </View>
+            {(conv.startDate || conv.endDate) ? (
+              <Text style={styles.postTime}>
+                {[conv.startDate, conv.endDate].filter(Boolean).join(' → ')}
+              </Text>
+            ) : null}
+            <View style={styles.postActions}>
+              <Pressable style={[styles.actionChip, attending && { borderColor: theme.green }]} onPress={() => attend(conv._id)}>
+                <Text style={[styles.actionChipText, attending && { color: theme.green }]}>
+                  {attending ? '✓ Attending' : 'Attend'} ({(conv.attendees || []).length})
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Main Socials screen
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -398,6 +774,7 @@ export default function SocialsScreen() {
     { id: 'feed', label: 'Feed' },
     { id: 'friends', label: 'Friends' },
     { id: 'requests', label: pendingCount > 0 ? `Requests (${pendingCount})` : 'Requests' },
+    { id: 'conventions', label: 'Events' },
   ];
 
   return (
@@ -419,6 +796,7 @@ export default function SocialsScreen() {
         {subTab === 'feed' && <FeedTab userId={userId} theme={theme} styles={styles} />}
         {subTab === 'friends' && <FriendsTab userId={userId} theme={theme} styles={styles} />}
         {subTab === 'requests' && <RequestsTab userId={userId} theme={theme} styles={styles} />}
+        {subTab === 'conventions' && <ConventionsTab userId={userId} theme={theme} styles={styles} />}
       </View>
     </View>
   );
@@ -537,5 +915,87 @@ function createStyles(theme: Theme) {
       borderColor: theme.gold,
     },
     actionChipText: { color: theme.gold, fontSize: 12, fontWeight: '700' },
+    // ── Comments ──────────────────────────────────────────────────────────────
+    commentsSection: {
+      marginTop: 10,
+      borderTopWidth: 1,
+      borderTopColor: theme.border,
+      paddingTop: 8,
+    },
+    commentRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 8,
+      marginBottom: 8,
+    },
+    commentNick: { color: theme.gold2, fontSize: 12, fontWeight: '700', marginBottom: 2 },
+    commentText: { color: theme.text, fontSize: 13, lineHeight: 18 },
+    commentInputRow: { flexDirection: 'row', gap: 6, marginTop: 6 },
+    commentInput: {
+      flex: 1,
+      backgroundColor: theme.bg3,
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      color: theme.text,
+      fontSize: 13,
+    },
+    commentSendBtn: {
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: theme.gold,
+      paddingHorizontal: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    commentSendText: { color: theme.gold, fontWeight: '700', fontSize: 12 },
+    // ── Undo toast ─────────────────────────────────────────────────────────────
+    undoToast: {
+      position: 'absolute',
+      bottom: 12,
+      left: 0,
+      right: 0,
+      marginHorizontal: 12,
+      backgroundColor: theme.bg3,
+      borderWidth: 1,
+      borderColor: theme.border2,
+      borderRadius: 12,
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      gap: 10,
+      zIndex: 100,
+      shadowColor: '#000',
+      shadowOpacity: 0.15,
+      shadowRadius: 6,
+      elevation: 5,
+    },
+    undoToastText: { flex: 1, color: theme.text2, fontSize: 13, fontWeight: '600' },
+    undoBtn: { borderRadius: 6, borderWidth: 1, borderColor: theme.gold, paddingHorizontal: 10, paddingVertical: 5 },
+    undoBtnText: { color: theme.gold2, fontWeight: '800', fontSize: 12 },
+    // ── Report modal ───────────────────────────────────────────────────────────
+    modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: 20 },
+    modal: { backgroundColor: theme.bg2, borderRadius: 16, padding: 16, width: '100%' },
+    modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+    modalTitle: { color: theme.gold2, fontSize: 17, fontWeight: '800' },
+    modalSubtitle: { color: theme.text3, fontSize: 12, marginBottom: 12 },
+    modalActions: { flexDirection: 'row', gap: 8, marginTop: 12 },
+    closeBtn: { flex: 1, borderRadius: 8, borderWidth: 1, borderColor: theme.border2, backgroundColor: theme.bg3, paddingVertical: 10, alignItems: 'center' },
+    closeBtnText: { color: theme.text, fontWeight: '700', fontSize: 13 },
+    reportOption: {
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: theme.border,
+      backgroundColor: theme.bg3,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      marginBottom: 6,
+    },
+    reportOptionActive: { borderColor: theme.gold, backgroundColor: theme.bg4 },
+    reportOptionText: { color: theme.text2, fontSize: 13, fontWeight: '600' },
+    reportOptionTextActive: { color: theme.gold2 },
   });
 }
