@@ -241,7 +241,11 @@ export const BinderApi = {
   getFriendRequests: (userId: string) =>
     requestJson<{ incoming: any[]; outgoing: any[] }>(appendQuery('/api/friend-requests', { userId })),
   sendFriendRequest: (fromUserId: string, toUserId: string) =>
-    requestJson<{ ok: boolean }>('/api/friend-requests', {\n      method: 'POST',\n      headers: { 'Content-Type': 'application/json' },\n      body: JSON.stringify({ fromUserId, toUserId }),\n    }),
+    requestJson<{ ok: boolean }>('/api/friend-requests', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fromUserId, toUserId }),
+    }),
   respondFriendRequest: (requestId: string, action: 'accept' | 'decline', userId: string) =>
     requestJson<{ ok: boolean }>(`/api/friend-requests/${requestId}`, {
       method: 'PUT',
