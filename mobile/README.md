@@ -1,6 +1,6 @@
-# Binder Mobile (Expo)
+# Babel Mobile (Expo)
 
-This is the cross-platform mobile client starter for Binder.
+This is the cross-platform mobile client starter for Babel.
 
 Behavior parity expectations with the web app are tracked in [../MOBILE_WEB_PARITY.md](../MOBILE_WEB_PARITY.md).
 
@@ -17,7 +17,7 @@ Behavior parity expectations with the web app are tracked in [../MOBILE_WEB_PARI
 
 ## Backend Connection
 
-The app calls the existing Binder API server.
+The app calls the existing Babel API server.
 
 Base URL resolution in `lib/api.ts`:
 - Android emulator default: `http://10.0.2.2:3000`

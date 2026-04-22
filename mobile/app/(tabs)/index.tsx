@@ -80,7 +80,7 @@ export default function ListsScreen() {
       setCards(cachedCards || []);
       setLists(await getAllLists(cachedCards || []));
       setStats(cachedStats || EMPTY_STATS);
-      setError(err instanceof Error ? `${err.message} (showing cached data)` : 'Could not load Binder data.');
+      setError(err instanceof Error ? `${err.message} (showing cached data)` : 'Could not load Babel data.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -175,7 +175,7 @@ export default function ListsScreen() {
           <View style={styles.heroTopRow}>
             <View style={{ flex: 1 }}>
               <Text style={styles.eyebrow}>Lists</Text>
-              <Text style={styles.title}>Binder Mobile</Text>
+              <Text style={styles.title}>Babel Mobile</Text>
               <Text style={styles.subtitle}>{nickname || 'Your collection'}</Text>
             </View>
             <Pressable style={styles.heroShareBtn} onPress={() => setShowShareModal(true)}>
