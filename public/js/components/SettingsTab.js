@@ -127,7 +127,7 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
         </h2>
         <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, padding: '18px 20px' }}>
           <label style={{ display: 'block', fontSize: 13, color: 'var(--text2)', marginBottom: 8 }}>
-            Nickname <span style={{ color: 'var(--text3)', fontWeight: 400 }}>(shown in your Binder header)</span>
+            Nickname <span style={{ color: 'var(--text3)', fontWeight: 400 }}>(shown in your Babel header)</span>
           </label>
           <form onSubmit={handleSave} style={{ display: 'flex', gap: 8 }}>
             <input

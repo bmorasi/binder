@@ -893,6 +893,7 @@ function App() {
           removeCardFromList={removeCardFromList}
           onBackToSets={backToSetsFromCards}
           onPreviewCard={openPreview}
+          onVariantsReady={setPreviewVariants}
           onOpenCreateList={() => setCreateListOpen(true)}
           initialQuery={pendingSearchQuery}
           onInitialQueryConsumed={() => setPendingSearchQuery(null)}
@@ -940,7 +941,7 @@ function App() {
           setModal={setModal}
           newIds={newIds}
           removeCardFromList={removeCardFromList}
-          onPreviewCard={setPreviewCard}
+          onPreviewCard={openPreview}
           onOpenCreateList={() => setCreateListOpen(true)}
           onEditListLogo={(list) => setLogoModalList(list)}
           onOpenShare={() => setShareOpen(true)}
