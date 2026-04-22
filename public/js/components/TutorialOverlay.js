@@ -1,8 +1,8 @@
 const TUTORIAL_STEPS = [
   {
     icon: '🃏',
-    title: 'Welcome to Binder',
-    body: 'Binder is your all-in-one TCG collection manager — search cards, scan them with your camera, organise them into lists, and connect with friends. This quick tour covers the main features.',
+    title: 'Welcome to Babel',
+    body: 'Babel is your all-in-one TCG collection manager — search cards, scan them with your camera, organise them into lists, and connect with friends. This quick tour covers the main features.',
   },
   {
     icon: '📦',
@@ -19,7 +19,7 @@ const TUTORIAL_STEPS = [
   {
     icon: '📷',
     title: 'Scanner',
-    body: 'Point your camera at a physical card and Binder will identify it automatically. After scanning, you can confirm the match and add it straight to a list.',
+    body: 'Point your camera at a physical card and Babel will identify it automatically. After scanning, you can confirm the match and add it straight to a list.',
     tab: 'scanner',
   },
   {

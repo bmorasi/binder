@@ -1,6 +1,6 @@
 # Mobile/Web Parity Contract
 
-This document defines how Binder web and Binder mobile should behave when a feature exists in both clients.
+This document defines how Babel web and Babel mobile should behave when a feature exists in both clients.
 
 ## Shared Behavior Rules
 
