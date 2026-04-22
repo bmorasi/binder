@@ -5,9 +5,13 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "nodemon server.js",
+    "dev": "cross-env NODE_ENV=development nodemon server.js",
+    "dev:win": "set NODE_ENV=development && nodemon server.js",
     "dataset:export:scanner": "node scripts/export-scan-dataset.js",
-    "dataset:build:public": "node scripts/build-public-tcg-dataset.js"
+    "dataset:build:public": "node scripts/build-public-tcg-dataset.js",
+    "enrich:phash": "node scripts/enrich-phash.js",
+    "validate:set-pairs": "node scripts/validate-set-pairs.js",
+    "copy:prod-to-dev": "node scripts/copy-prod-to-dev.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1033.0",
@@ -16,11 +20,13 @@
     "express": "^4.19.2",
     "mongoose": "^8.5.1",
     "multer": "^2.1.1",
+    "sharp": "^0.34.5",
     "socket.io": "^4.7.5",
     "tesseract.js": "^7.0.0",
     "uuid": "^10.0.0"
   },
   "devDependencies": {
+    "cross-env": "^10.1.0",
     "nodemon": "^3.1.4"
   }
 }

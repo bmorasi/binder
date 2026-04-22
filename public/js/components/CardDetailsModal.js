@@ -1,29 +1,88 @@
 function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists = [], defaultListId = '', onAddCard, onRemoveCard }) {
   if (!card) return null;
 
-  // Strip known variant suffixes to find the base card name for grouping
+  // Strip known variant suffixes to find the base card name for grouping.
+  // "parallel art" must come before "parallel" so the longer form matches first.
   const stripVariantSuffix = (name) => String(name || '')
-    .replace(/\s*\((alternate art|parallel art|red super alternate art|wanted|manga|showcase|overnumbered|signature)\)\s*/gi, '')
+    .replace(/\s*\((alternate art|parallel art|parallel|red super alternate art|wanted|manga|showcase|overnumbered|signature)\)\s*/gi, '')
     .trim();
 
-  // Compute sibling variants from the passed list (same base name + same set)
-  const baseCardName = stripVariantSuffix(card.name);
+  // Key used to group sibling variants regardless of language.
+  //   printKey → server-assigned stable print key (most reliable; set on all
+  //              Pokémon cards once the anchor fires, also on MTG/YGO).
+  //   MTG      → oracleId (same across all language prints of the same card)
+  //   One Piece → apiId with @LANG suffix AND |variant-slug stripped, so
+  //              "OP01-024", "OP01-024|parallel", "OP01-024|alternate-art"
+  //              all resolve to the same group key "id:OP01-024".
+  //   Fallback → English name + set
+  const groupKeyFor = (c) => {
+    if (!c) return '';
+    if (c.printKey) return c.printKey;
+    if (c.oracleId) return `oracle:${c.oracleId}`;
+    const apiId = String(c.apiId || '');
+    if (apiId) return `id:${apiId.split('@')[0].split('|')[0]}`;
+    const nameAnchor = stripVariantSuffix(c.englishName || c.name || '');
+    return `name:${nameAnchor}|${c.setCode || c.set || ''}`;
+  };
+
+  // Consistent per-card identity key: base apiId (no @LANG suffix) + normalized
+  // language. This collapses collection cards ("sv3pt5-245") and search results
+  // ("sv3pt5-245@EN") for the same language into one entry, while keeping EN and
+  // FR copies of the same print distinct.
+  const cardPoolKey = (c) => {
+    const raw = String(c?.apiId || '');
+    const base = raw.split('@')[0];
+    if (!base) return `${c?.name || ''}-${c?.setCode || c?.set || ''}`;
+    const lang = String(c?.language || 'EN').toUpperCase();
+    return `${base}@${lang}`;
+  };
+
+  // Compute sibling variants from the passed list (match by language-agnostic key,
+  // or by identical English base-name+set for the legacy same-language case).
+  const baseCardName = stripVariantSuffix(card.englishName || card.name);
   const cardSetCode = card.setCode || card.set || '';
-  const siblings = variants.filter(v =>
-    stripVariantSuffix(v.name) === baseCardName &&
-    (v.setCode || v.set || '') === cardSetCode
-  );
+  const cardGroupKey = groupKeyFor(card);
+  const currentPoolKey = cardPoolKey(card);
+
+  // Build a merged pool: collection entries first (they have _id/quantity), then
+  // any search-result variants not already represented. This ensures collection
+  // siblings are always visible even when infinite-scroll hasn't loaded them yet.
+  // cardPoolKey normalizes @LANG so "sv3pt5-245" and "sv3pt5-245@EN" collapse to one.
+  const seenPoolKeys = new Set();
+  const siblingPool = [];
+  for (const c of (allCards || [])) {
+    const k = cardPoolKey(c);
+    if (!seenPoolKeys.has(k)) { seenPoolKeys.add(k); siblingPool.push(c); }
+  }
+  for (const v of (variants || [])) {
+    const k = cardPoolKey(v);
+    if (!seenPoolKeys.has(k)) { seenPoolKeys.add(k); siblingPool.push(v); }
+  }
+
+  const siblings = siblingPool.filter(v => {
+    if (groupKeyFor(v) === cardGroupKey) return true;
+    return stripVariantSuffix(v.englishName || v.name) === baseCardName &&
+           (v.setCode || v.set || '') === cardSetCode;
+  });
   // Ensure the current card is in the list (it might be from a collection, not search results)
-  const allVariants = siblings.some(v => (v.apiId || `${v.name}-${v.setCode}`) === (card.apiId || `${card.name}-${card.setCode}`))
+  const allVariants = siblings.some(v => cardPoolKey(v) === currentPoolKey)
     ? siblings
     : [card, ...siblings];
-  const variantIndex = allVariants.findIndex(v => (v.apiId || `${v.name}-${v.setCode}`) === (card.apiId || `${card.name}-${card.setCode}`));
+  const variantIndex = allVariants.findIndex(v => cardPoolKey(v) === currentPoolKey);
 
-  // Look up a card's actual collection entry so quantity/condition/_id reflect ownership
+  // Look up a card's actual collection entry so quantity/condition/_id reflect ownership.
+  // Strips @LANG from apiId before comparing so search results ("sv3pt5-245@EN") match
+  // collection cards saved without suffix ("sv3pt5-245"), and checks language too.
   function findCollectionEntry(ac) {
     if (!ac) return null;
+    const acBase = String(ac.apiId || '').split('@')[0];
+    const acLang = String(ac.language || 'EN').toUpperCase();
     return allCards.find(c => {
-      if (ac.apiId && c.apiId) return ac.apiId === c.apiId;
+      if (acBase && c.apiId) {
+        const cBase = String(c.apiId).split('@')[0];
+        const cLang = String(c.language || 'EN').toUpperCase();
+        return cBase === acBase && cLang === acLang;
+      }
       return ac.name === c.name && (ac.set || ac.setCode) && (ac.set === c.set || ac.setCode === c.setCode) && ac.game === c.game;
     }) || null;
   }
@@ -157,15 +216,80 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal card-details-modal">
         <div className="card-details-head">
+          <div className="head-nav">
           <h2>Card Details</h2>
-          {allVariants.length > 1 && (
-            <div className="variant-nav">
-              <button className="variant-nav-btn" onClick={() => navigateToVariant(Math.max(0, activeIdx - 1))} disabled={activeIdx === 0}>‹</button>
-              <span className="variant-nav-label">{activeCard.name}</span>
-              <button className="variant-nav-btn" onClick={() => navigateToVariant(Math.min(allVariants.length - 1, activeIdx + 1))} disabled={activeIdx === allVariants.length - 1}>›</button>
-            </div>
-          )}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {allVariants.length > 1 && (() => {
+            const curLang = String(activeCard.language || 'EN').toUpperCase();
+            const sameLangIdxs = allVariants
+              .map((v, i) => ({ v, i }))
+              .filter(({ v }) => String(v.language || 'EN').toUpperCase() === curLang)
+              .map(({ i }) => i);
+            const pos = sameLangIdxs.indexOf(activeIdx);
+            const prevIdx = pos > 0 ? sameLangIdxs[pos - 1] : -1;
+            const nextIdx = pos >= 0 && pos < sameLangIdxs.length - 1 ? sameLangIdxs[pos + 1] : -1;
+            if (sameLangIdxs.length < 2) return null;
+            return (
+              <div className="variant-nav-arrows">
+                <button className="variant-nav-btn" onClick={() => prevIdx >= 0 && navigateToVariant(prevIdx)} disabled={prevIdx < 0} title="Previous variant (same language)">‹</button>
+                <span className="variant-nav-label">{activeCard.name}{curLang !== 'EN' ? ` · ${curLang}` : ''}</span>
+                <button className="variant-nav-btn" onClick={() => nextIdx >= 0 && navigateToVariant(nextIdx)} disabled={nextIdx < 0} title="Next variant (same language)">›</button>
+              </div>
+            );
+          })()}
+          {allVariants.length > 1 && (() => {
+            const LANG_BUTTONS = [
+              { code: 'EN', label: 'EN' },
+              { code: 'JP', label: 'JP' },
+              { code: 'CN', label: 'CN' },
+              { code: 'KR', label: 'KR' },
+              { code: 'DE', label: 'DE' },
+              { code: 'FR', label: 'FR' },
+              { code: 'IT', label: 'IT' },
+              { code: 'ES', label: 'ES' },
+              { code: 'PT', label: 'PT' },
+            ];
+            const normLang = (v) => String(v.language || 'EN').toUpperCase();
+            const langIndices = {};
+            allVariants.forEach((v, i) => {
+              const l = normLang(v);
+              if (!langIndices[l]) langIndices[l] = [];
+              langIndices[l].push(i);
+            });
+            const activeLang = normLang(activeCard);
+            const handleLangClick = (code) => {
+              const idxs = langIndices[code];
+              if (!idxs || !idxs.length) return;
+              if (code === activeLang && idxs.length > 1) {
+                const pos = idxs.indexOf(activeIdx);
+                navigateToVariant(idxs[(pos + 1) % idxs.length]);
+              } else {
+                navigateToVariant(idxs[0]);
+              }
+            };
+            // Include any unexpected language codes present in data as extra buttons
+            const extraLangs = Object.keys(langIndices).filter(l => !LANG_BUTTONS.some(b => b.code === l));
+            const buttons = [...LANG_BUTTONS, ...extraLangs.map(l => ({ code: l, label: l }))];
+            return (
+              <div className="variant-nav">
+                {buttons.map(b => {
+                  const available = !!(langIndices[b.code] && langIndices[b.code].length);
+                  const isActive = b.code === activeLang;
+                  const count = available ? langIndices[b.code].length : 0;
+                  return (
+                    <button
+                      key={b.code}
+                      className={`variant-lang-btn${isActive ? ' active' : ''}`}
+                      onClick={() => handleLangClick(b.code)}
+                      disabled={!available}
+                      title={available ? (count > 1 ? `${b.label} (${count} prints — click to cycle)` : b.label) : `${b.label} (not available)`}
+                    >{b.label}{count > 1 ? <sup>{count}</sup> : null}</button>
+                  );
+                })}
+              </div>
+            );
+          })()}
+          </div>
+          <div className="head-sub">
             <a className="market-link" href={cardmarketUrl} target="_blank" rel="noopener noreferrer">↗ Cardmarket</a>
             <button
               className="btn-link-report"
@@ -173,7 +297,7 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
               disabled={linkReported || linkReporting}
               title="Report this Cardmarket link as broken"
             >{linkReported ? '✓ Reported' : linkReporting ? '…' : '⚑ Broken link?'}</button>
-            <button className="btn-cancel" onClick={onClose}>Close</button>
+            <button className="btn-close-sticky" onClick={onClose} title="Close">✕</button>
           </div>
         </div>
 

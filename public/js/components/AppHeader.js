@@ -27,7 +27,7 @@ function AppHeader({
           )}
         </div>
         <div>
-          <h1>Binder</h1>
+          <h1>Babel</h1>
           <span>{nickname || 'Your Digital Card Binder'}</span>
         </div>
       </div>
