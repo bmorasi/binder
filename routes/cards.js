@@ -1,0 +1,175 @@
+// ─── Routes: Card CRUD, Stats, pHash ─────────────────────────────────────────
+
+const { Router } = require("express");
+const { Card, ListModel, CardImageHash } = require("../lib/db");
+const { dhash: computeDhash, hammingDistance, THRESHOLD } = require("../lib/phash");
+
+const router = Router();
+
+// ── Card CRUD ─────────────────────────────────────────────────────────────────
+
+router.get("/api/cards", async (req, res) => {
+  try {
+    const userId = String(req.query.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const filter = { userId };
+    if (req.query.listId) filter.listId = req.query.listId;
+    else if (req.query.list) filter.list = req.query.list;
+    const cards = await Card.find(filter).sort({ createdAt: -1 });
+    res.json(cards);
+  } catch (err) {
+    console.error("[cards] GET error:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/api/cards", async (req, res) => {
+  try {
+    if (!req.body.userId) return res.status(400).json({ error: "Missing userId" });
+    const card = await Card.create(req.body);
+    console.log(`[cards] POST userId=${req.body.userId} name="${req.body.name}" game=${req.body.game} id=${card._id}`);
+    res.status(201).json(card);
+  } catch (err) {
+    console.error(`[cards] POST error userId=${req.body?.userId}:`, err.message);
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.put("/api/cards/:id", async (req, res) => {
+  try {
+    if (!req.body.userId) return res.status(400).json({ error: "Missing userId" });
+    const card = await Card.findOneAndUpdate(
+      { _id: req.params.id, userId: req.body.userId },
+      req.body,
+      { new: true, runValidators: true }
+    );
+    if (!card) return res.status(404).json({ error: "Card not found" });
+    console.log(`[cards] PUT id=${req.params.id} userId=${req.body.userId} name="${card.name}"`);
+    res.json(card);
+  } catch (err) {
+    console.error(`[cards] PUT error id=${req.params.id}:`, err.message);
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.delete("/api/cards/:id", async (req, res) => {
+  try {
+    const userId = String(req.query.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const card = await Card.findOneAndDelete({ _id: req.params.id, userId });
+    if (!card) return res.status(404).json({ error: "Card not found" });
+    console.log(`[cards] DELETE id=${req.params.id} userId=${userId} name="${card.name}"`);
+    res.json({ success: true });
+  } catch (err) {
+    console.error(`[cards] DELETE error id=${req.params.id}:`, err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── Stats ─────────────────────────────────────────────────────────────────────
+
+router.get("/api/stats", async (req, res) => {
+  try {
+    const userId = req.query.userId;
+    const filter = { userId };
+    const [totalCards, totalCopiesResult, foilCount, collectionCount, wishlistCount, listCountsAgg] = await Promise.all([
+      Card.countDocuments(filter),
+      Card.aggregate([{ $match: filter }, { $group: { _id: null, total: { $sum: "$quantity" } } }]),
+      Card.countDocuments({ ...filter, foil: true }),
+      Card.countDocuments({ ...filter, list: "collection" }),
+      Card.countDocuments({ ...filter, list: "wishlist" }),
+      Card.aggregate([{ $match: filter }, { $group: { _id: "$list", count: { $sum: 1 } } }]),
+    ]);
+    const listCounts = (listCountsAgg || []).reduce((acc, item) => {
+      if (item._id) acc[item._id] = item.count;
+      return acc;
+    }, {});
+    res.json({
+      totalCards,
+      totalCopies: totalCopiesResult[0]?.total || 0,
+      foilCount,
+      collectionCount,
+      wishlistCount,
+      listCounts,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── pHash endpoints ───────────────────────────────────────────────────────────
+
+router.get("/api/card-phash/similar", async (req, res) => {
+  try {
+    const game    = String(req.query.game    || "").trim();
+    const apiId   = String(req.query.apiId   || "").trim().split("@")[0];
+    const maxDist = Math.min(20, Math.max(0, parseInt(String(req.query.maxDist || "6"), 10)));
+    if (!game || !apiId) return res.status(400).json({ error: "Missing game or apiId" });
+
+    const anchor = await CardImageHash.findOne({ game, apiId }).lean();
+    if (!anchor?.dhash) return res.status(404).json({ error: "No hash for this card" });
+
+    const candidates = await CardImageHash.find({ game, dhash: { $ne: null } }).lean();
+    const similar = candidates
+      .map(c => ({ apiId: c.apiId, dhash: c.dhash, dist: hammingDistance(anchor.dhash, c.dhash) }))
+      .filter(c => c.dist <= maxDist && c.apiId !== apiId)
+      .sort((a, b) => a.dist - b.dist)
+      .slice(0, 20);
+
+    res.json({ anchor: { apiId, dhash: anchor.dhash }, similar, thresholds: THRESHOLD });
+  } catch (err) {
+    console.error("[/api/card-phash/similar]", err.message);
+    res.status(500).json({ error: "Internal error" });
+  }
+});
+
+router.get("/api/card-phash", async (req, res) => {
+  try {
+    const game  = String(req.query.game  || "").trim();
+    const apiId = String(req.query.apiId || "").trim().split("@")[0];
+    if (!game || !apiId) return res.status(400).json({ error: "Missing game or apiId" });
+
+    const record = await CardImageHash.findOne({ game, apiId }).lean();
+    if (!record) return res.status(404).json({ error: "Not found" });
+    res.json({ apiId: record.apiId, dhash: record.dhash, computedAt: record.computedAt });
+  } catch (err) {
+    console.error("[/api/card-phash]", err.message);
+    res.status(500).json({ error: "Internal error" });
+  }
+});
+
+router.post("/api/card-phash", async (req, res) => {
+  try {
+    const game     = String(req.body.game     || "").trim();
+    const apiId    = String(req.body.apiId    || "").trim().split("@")[0];
+    const imageUrl = String(req.body.imageUrl || "").trim() || null;
+    if (!game || !apiId) return res.status(400).json({ error: "Missing game or apiId" });
+
+    let url = imageUrl;
+    if (!url && game === "Pokémon") {
+      try {
+        const card = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(apiId)}`);
+        if (card.ok) {
+          const data = await card.json();
+          url = data.image ? `${data.image}/high.webp` : null;
+        }
+      } catch {}
+    }
+    if (!url) return res.status(422).json({ error: "Could not resolve image URL" });
+
+    const hash = await computeDhash(url);
+    if (!hash) return res.status(422).json({ error: "Hash computation failed" });
+
+    await CardImageHash.updateOne(
+      { game, apiId },
+      { $set: { game, apiId, imageUrl: url, dhash: hash, computedAt: new Date() } },
+      { upsert: true }
+    );
+    res.json({ apiId, dhash: hash });
+  } catch (err) {
+    console.error("[POST /api/card-phash]", err.message);
+    res.status(500).json({ error: "Internal error" });
+  }
+});
+
+module.exports = router;

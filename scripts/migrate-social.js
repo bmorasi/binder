@@ -38,7 +38,7 @@ const COLLECTIONS = [
 ];
 
 async function migrate() {
-  console.log('\n── TCG Vault Social Migration ───────────────────────────────');
+  console.log('\n── Babel Social Migration ───────────────────────────────');
   console.log('  Source :', CORE_URI.replace(/:\/\/.*@/, '://***@'));
   console.log('  Target :', SOCIAL_URI.replace(/:\/\/.*@/, '://***@'));
   console.log('─────────────────────────────────────────────────────────────\n');

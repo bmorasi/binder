@@ -88,12 +88,32 @@ const API = {
   getLiveShareCards:      (code) => requestJson(`/api/share/${code}/cards`),
   addCardToLiveShare:     (code, card) => requestJson(`/api/share/${code}/cards`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(card) }),
   deleteCardFromLiveShare:(code, cardId) => requestJson(`/api/share/${code}/cards/${cardId}`, { method:'DELETE' }),
-  searchCards:  (q, game='MTG', allGames=false, options={}, limit='') => requestJson(appendQuery('/api/search-card', {
+  searchCards:  (q, game='MTG', allGames=false, options={}, limit='', offset='') => requestJson(appendQuery('/api/search-card', {
     q,
     game,
     allGames: allGames ? 'true' : '',
     limit: limit ? String(limit) : '',
-  }), options),
+    offset: offset ? String(offset) : '',
+  }), options).then((payload) => {
+    // Server may respond with either a plain array (legacy / unpaginated) or
+    // a pagination envelope {results,total,offset,limit,hasMore}. Callers of
+    // `searchCards` always expect a plain array — unwrap here.
+    if (Array.isArray(payload)) return payload;
+    if (payload && Array.isArray(payload.results)) return payload.results;
+    return [];
+  }),
+  searchCardsPaged: (q, game='MTG', allGames=false, options={}, limit=120, offset=0) => requestJson(appendQuery('/api/search-card', {
+    q,
+    game,
+    allGames: allGames ? 'true' : '',
+    limit: String(Math.max(1, Number(limit) || 120)),
+    offset: String(Math.max(0, Number(offset) || 0)),
+  }), options).then((payload) => {
+    if (payload && Array.isArray(payload.results)) return payload;
+    // Legacy array response → synthesize an envelope.
+    const arr = Array.isArray(payload) ? payload : [];
+    return { results: arr, total: arr.length, offset: 0, limit: arr.length, hasMore: false };
+  }),
   scanCard: async (file, game='', lang='EN') => {
     const form = new FormData();
     form.append('image', file);

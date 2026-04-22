@@ -1,4 +1,4 @@
-# 🃏 Binder
+# 🃏 Babel
 
 A real-time TCG card collection tracker. Track your collection and wishlist, share wishlists via a code, and see changes sync instantly across all open tabs/browsers.
 
