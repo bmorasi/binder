@@ -102,6 +102,7 @@ function App() {
     },
   };
   const THEME_VAR_KEYS = Object.keys(THEME_PRESETS.obsidian);
+  const PREVIEW_VARIANT_LANGUAGES = ['EN', 'JP', 'KO', 'ZH', 'FR', 'DE'];
 
   function normalizeHex(value, fallback) {
     const raw = String(value || '').trim();
@@ -185,7 +186,7 @@ function App() {
   const [shareOpen, setShareOpen] = useState(false);
   const [profileShareOpen, setProfileShareOpen] = useState(false);
   const [createListOpen, setCreateListOpen] = useState(false);
-  const [previewCard, setPreviewCard] = useState(null);
+  const [previewState, setPreviewState] = useState(null);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
   const [filterGame, setFilterGame] = useState('');
@@ -221,6 +222,8 @@ function App() {
   const [newIds, setNewIds] = useState(new Set());
   const [toast, setToast] = useState({ msg:'', err:false });
   const toastRef = useRef();
+  const previewVariantsCacheRef = useRef(new Map());
+  const previewVariantsRequestRef = useRef(0);
   const [pendingAddCard, setPendingAddCard] = useState(null); // { card, defaultListId }
   const [logoModalList, setLogoModalList] = useState(null);
   const [friendRequestCount, setFriendRequestCount] = useState(0);
@@ -427,6 +430,131 @@ function App() {
     if (!a || !b) return false;
     if (a.apiId && b.apiId) return a.apiId === b.apiId;
     return a.name === b.name && a.set === b.set && a.game === b.game;
+  }
+
+  function normalizeCardText(value) {
+    return String(value || '')
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '');
+  }
+
+  function normalizeCardNumber(value) {
+    return String(value || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  }
+
+  function buildPreviewVariantCacheKey(card) {
+    return [
+      String(card?.game || ''),
+      String(card?.setCode || card?.set || ''),
+      String(card?.apiId || '-'),
+      normalizeCardText(card?.name) || '-',
+      normalizeCardNumber(card?.number) || '-',
+      PREVIEW_VARIANT_LANGUAGES.join(','),
+    ].join('|');
+  }
+
+  function closeCardDetails() {
+    previewVariantsRequestRef.current += 1;
+    setPreviewState(null);
+  }
+
+  function selectPreviewLanguage(language) {
+    setPreviewState((prev) => {
+      if (!prev) return prev;
+      if (!language) return prev;
+      return { ...prev, activeLanguage: language };
+    });
+  }
+
+  async function openCardDetails(card) {
+    if (!card) return;
+    const cacheKey = buildPreviewVariantCacheKey(card);
+    const requestId = ++previewVariantsRequestRef.current;
+    const cached = previewVariantsCacheRef.current.get(cacheKey) || null;
+
+    if (cached) {
+      const active = cached.availableLanguages?.includes('EN') ? 'EN' : (cached.defaultLanguage || card.language || 'EN');
+      setPreviewState({
+        ...cached,
+        baseCard: card,
+        activeLanguage: active,
+        loading: false,
+        error: '',
+      });
+      return;
+    }
+
+    setPreviewState({
+      baseCard: card,
+      activeLanguage: 'EN',
+      requestedLanguages: [...PREVIEW_VARIANT_LANGUAGES],
+      availableLanguages: card?.language ? [String(card.language).toUpperCase()] : [],
+      unavailableLanguages: [],
+      variantsByLanguage: {
+        [String(card?.language || 'EN').toUpperCase()]: card,
+      },
+      defaultLanguage: 'EN',
+      loading: true,
+      error: '',
+    });
+
+    try {
+      const response = await API.getSetCardVariants({
+        game: card.game,
+        setCode: card.setCode || '',
+        setName: card.set || '',
+        cardId: card.apiId || '',
+        name: card.name || '',
+        number: card.number || '',
+        languages: PREVIEW_VARIANT_LANGUAGES,
+      });
+      if (requestId !== previewVariantsRequestRef.current) return;
+
+      const mergedVariants = {
+        ...(response?.variantsByLanguage || {}),
+      };
+      const seedLanguage = String(card?.language || 'EN').toUpperCase();
+      if (!mergedVariants[seedLanguage]) mergedVariants[seedLanguage] = card;
+      if (!mergedVariants.EN && seedLanguage === 'EN') mergedVariants.EN = card;
+
+      const availableLanguages = Array.from(new Set([
+        ...(Array.isArray(response?.availableLanguages) ? response.availableLanguages : []),
+        ...Object.entries(mergedVariants)
+          .filter(([, value]) => !!value)
+          .map(([lang]) => lang),
+      ]));
+
+      const requestedLanguages = Array.isArray(response?.requestedLanguages)
+        ? response.requestedLanguages
+        : [...PREVIEW_VARIANT_LANGUAGES];
+      const unavailableLanguages = requestedLanguages.filter((lang) => !mergedVariants[lang]);
+      const defaultLanguage = availableLanguages.includes('EN') ? 'EN' : (response?.defaultLanguage || availableLanguages[0] || 'EN');
+
+      const payload = {
+        baseCard: card,
+        requestedLanguages,
+        availableLanguages,
+        unavailableLanguages,
+        variantsByLanguage: mergedVariants,
+        defaultLanguage,
+        languageErrors: response?.languageErrors || {},
+      };
+      previewVariantsCacheRef.current.set(cacheKey, payload);
+      setPreviewState({ ...payload, activeLanguage: defaultLanguage, loading: false, error: '' });
+    } catch (err) {
+      if (requestId !== previewVariantsRequestRef.current) return;
+      setPreviewState((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          loading: false,
+          error: String(err?.message || 'Unable to load language variants.'),
+        };
+      });
+    }
   }
 
   function findExistingCard(card, listId) {
@@ -733,7 +861,7 @@ function App() {
           addCardToList={openAddCardConfirm}
           removeCardFromList={removeCardFromList}
           onBackToSets={backToSetsFromCards}
-          onPreviewCard={setPreviewCard}
+          onPreviewCard={openCardDetails}
           onOpenCreateList={() => setCreateListOpen(true)}
         />
       )}
@@ -757,7 +885,7 @@ function App() {
           isInList={isInList}
           addCardToList={openAddCardConfirm}
           removeCardFromList={removeCardFromList}
-          onPreviewCard={setPreviewCard}
+          onPreviewCard={openCardDetails}
         />
       )}
 
@@ -788,7 +916,7 @@ function App() {
           setModal={setModal}
           newIds={newIds}
           removeCardFromList={removeCardFromList}
-          onPreviewCard={setPreviewCard}
+          onPreviewCard={openCardDetails}
           onOpenCreateList={() => setCreateListOpen(true)}
           onEditListLogo={(list) => setLogoModalList(list)}
           onOpenShare={() => setShareOpen(true)}
@@ -799,7 +927,7 @@ function App() {
         <SocialsTab
           nickname={nickname}
           showToast={showToast}
-          onPreviewCard={setPreviewCard}
+          onPreviewCard={openCardDetails}
           newPostsCount={newPostsCount}
           onFeedViewed={() => {
             localStorage.setItem('tcgvault.lastSeenPosts', new Date().toISOString());
@@ -835,7 +963,23 @@ function App() {
         <CardModal mode={activeList} lists={lists}
           initial={modal.initial} onSave={saveCard} onClose={() => setModal(null)} saving={saving} />
       )}
-      {previewCard && <CardDetailsModal card={previewCard} onClose={() => setPreviewCard(null)} lists={lists} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} />}
+      {previewState && (
+        <CardDetailsModal
+          card={(previewState.variantsByLanguage?.[previewState.activeLanguage]) || previewState.baseCard}
+          onClose={closeCardDetails}
+          lists={lists}
+          defaultListId={targetList || getCardListId((previewState.variantsByLanguage?.[previewState.activeLanguage]) || previewState.baseCard) || lists[0]?.id || ''}
+          onAddCard={addCardToList}
+          activeLanguage={previewState.activeLanguage}
+          requestedLanguages={previewState.requestedLanguages || PREVIEW_VARIANT_LANGUAGES}
+          availableLanguages={previewState.availableLanguages || []}
+          unavailableLanguages={previewState.unavailableLanguages || []}
+          languageErrors={previewState.languageErrors || {}}
+          languageLoading={!!previewState.loading}
+          languageError={previewState.error || ''}
+          onSelectLanguage={selectPreviewLanguage}
+        />
+      )}
       {shareOpen && <ShareModal listName={lists.find(l => l.id === activeList)?.name || ''} listId={activeList} itemCount={activeCards.length} onClose={() => setShareOpen(false)} manualLists={manualLists} />}
       {profileShareOpen && <ShareModal profile onClose={() => setProfileShareOpen(false)} manualLists={manualLists} nickname={nickname} />}
       {createListOpen && (

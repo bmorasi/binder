@@ -85,6 +85,9 @@ const SCAN_FEEDBACK_FILE = path.join(__dirname, "scan-feedback.jsonl");
 const SEARCH_CACHE_TTL_MS = 30 * 1000;
 const SEARCH_CACHE_MAX_ENTRIES = 400;
 const searchCardCache = new Map();
+const SET_CARD_VARIANTS_TTL_MS = 2 * 60 * 1000;
+const setCardVariantsCache = new Map();
+const setCardVariantsInFlight = new Map();
 const TCGPLAYER_API_BASE = "https://api.tcgplayer.com";
 const TCGPLAYER_CATEGORY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const TCGPLAYER_PRICE_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -111,6 +114,27 @@ function setSearchCache(key, value) {
   if (searchCardCache.size > SEARCH_CACHE_MAX_ENTRIES) {
     const firstKey = searchCardCache.keys().next().value;
     if (firstKey) searchCardCache.delete(firstKey);
+  }
+}
+
+function getSetCardVariantsCache(key) {
+  const entry = setCardVariantsCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    setCardVariantsCache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function setSetCardVariantsCache(key, value) {
+  setCardVariantsCache.set(key, {
+    value,
+    expiresAt: Date.now() + SET_CARD_VARIANTS_TTL_MS,
+  });
+  if (setCardVariantsCache.size > 300) {
+    const firstKey = setCardVariantsCache.keys().next().value;
+    if (firstKey) setCardVariantsCache.delete(firstKey);
   }
 }
 
@@ -1450,6 +1474,240 @@ const normalizeYgoPrinting = (card, requestedSetRef = "") => {
   return exact || printings[0];
 };
 
+const SET_CARD_VARIANT_LANGUAGES = ["EN", "JP", "KO", "ZH", "FR", "DE"];
+
+const normalizeComparableText = (value) => String(value || "")
+  .trim()
+  .toLowerCase()
+  .normalize("NFD")
+  .replace(/[\u0300-\u036f]/g, "")
+  .replace(/[^a-z0-9]+/g, "");
+
+const normalizeComparableNumber = (value) => String(value || "")
+  .trim()
+  .toLowerCase()
+  .replace(/[^a-z0-9]/g, "");
+
+const parseLanguageList = (value) => {
+  const raw = String(value || "").trim();
+  if (!raw) return [...SET_CARD_VARIANT_LANGUAGES];
+  const seen = new Set();
+  const next = [];
+  raw.split(",")
+    .map((item) => String(item || "").trim().toUpperCase())
+    .forEach((lang) => {
+      if (!lang || seen.has(lang)) return;
+      seen.add(lang);
+      next.push(lang);
+    });
+  return next.length ? next : [...SET_CARD_VARIANT_LANGUAGES];
+};
+
+const gameHasLocalizedSetCards = (game = "") => {
+  const g = String(game || "").trim();
+  return g === "MTG" || g === "Pokémon";
+};
+
+function pickBestLanguageVariant(cards = [], identity = {}) {
+  if (!Array.isArray(cards) || cards.length === 0) return null;
+  const apiId = String(identity.apiId || "").trim();
+  const name = normalizeComparableText(identity.name);
+  const number = normalizeComparableNumber(identity.number);
+
+  if (apiId) {
+    const exactId = cards.find((card) => String(card?.apiId || "").trim() === apiId);
+    if (exactId) return exactId;
+  }
+
+  if (number) {
+    const exactNumber = cards.filter((card) => normalizeComparableNumber(card?.number) === number);
+    if (exactNumber.length === 1) return exactNumber[0];
+    if (exactNumber.length > 1) {
+      if (name) {
+        const nameAndNumber = exactNumber.find((card) => normalizeComparableText(card?.name) === name);
+        if (nameAndNumber) return nameAndNumber;
+      }
+      return exactNumber[0];
+    }
+  }
+
+  if (name) {
+    const exactName = cards.find((card) => normalizeComparableText(card?.name) === name);
+    if (exactName) return exactName;
+    const containsName = cards.find((card) => normalizeComparableText(card?.name).includes(name));
+    if (containsName) return containsName;
+  }
+
+  return cards[0] || null;
+}
+
+async function fetchSetCardsByLanguage({ game = "MTG", setCode = "", setName = "", lang = "EN" }) {
+  const langUpper = String(lang || "EN").toUpperCase();
+  const setRef = firstNonEmpty(setCode, setName);
+  if (!setRef) throw new Error("Missing setCode");
+
+  if (game === "MTG") {
+    const scryfallLang = getScryfallLang(langUpper);
+    const query = scryfallLang === "en"
+      ? `set:${setRef}`
+      : `set:${setRef} lang:${scryfallLang}`;
+    let r = await fetch(
+      `https://api.scryfall.com/cards/search?order=name&q=${encodeURIComponent(query)}&unique=cards`
+    );
+    if (!r.ok && scryfallLang !== "en") {
+      r = await fetch(
+        `https://api.scryfall.com/cards/search?order=name&q=${encodeURIComponent(`set:${setRef}`)}&unique=cards`
+      );
+    }
+    if (!r.ok) return [];
+    const data = await r.json();
+    return (data.data || []).map((c) => normalizeCardItem({
+      apiId: c.id,
+      name: c.name,
+      set: c.set_name,
+      setCode: String(c.set || "").toUpperCase(),
+      language: c.lang,
+      prices: c.prices,
+      image_uris: c.image_uris,
+      card_faces: c.card_faces,
+      type_line: c.type_line,
+      rarity: c.rarity,
+      collector_number: c.collector_number,
+      oracle_text: c.oracle_text,
+    }, game, c.lang || langUpper, {
+      setCode: setRef,
+      setName,
+      requestedLanguage: langUpper,
+      imageLanguage: c.lang || langUpper,
+    }));
+  }
+
+  if (game === "Pokémon") {
+    const locale = getTcgdexLocale(langUpper);
+    let pokemonImageLanguage = locale === "en" ? "EN" : langUpper;
+    let r = await fetch(`https://api.tcgdex.net/v2/${locale}/sets/${encodeURIComponent(setRef)}`);
+    if (!r.ok && locale !== "en") {
+      r = await fetch(`https://api.tcgdex.net/v2/en/sets/${encodeURIComponent(setRef)}`);
+      if (r.ok) pokemonImageLanguage = "EN";
+    }
+    if (!r.ok) return [];
+    const data = await r.json();
+    return (data.cards || []).map((c) => normalizeCardItem({
+      id: c.id,
+      name: c.name,
+      set: c.set?.name,
+      setCode: c.set?.id,
+      tcgplayer: c.tcgplayer,
+      cardmarket: c.cardmarket,
+      imageUrl: c.image ? `${c.image}/high.webp` : "",
+      types: c.types,
+      rarity: c.rarity,
+      localId: c.localId,
+      flavorText: c.flavorText,
+      attacks: c.attacks,
+    }, game, pokemonImageLanguage, {
+      setCode: setRef,
+      setName,
+      requestedLanguage: langUpper,
+      imageLanguage: pokemonImageLanguage,
+    }));
+  }
+
+  if (game === "Yu-Gi-Oh!") {
+    let r = await fetch(`https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(setName || setRef)}`);
+    if (!r.ok && setCode && setName && setCode !== setName) {
+      r = await fetch(`https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(setCode)}`);
+    }
+    if (!r.ok) return [];
+    const data = await r.json();
+    return (data.data || []).map((c) => {
+      const printing = normalizeYgoPrinting(c, setName || setRef) || {};
+      return normalizeCardItem({
+        id: String(c.id),
+        name: c.name,
+        set: printing.set_name,
+        setCode: printing.set_code,
+        card_prices: c.card_prices,
+        imageUrl: c.card_images?.[0]?.image_url_small || c.card_images?.[0]?.image_url || "",
+        type: c.type,
+        rarity: printing.set_rarity,
+        number: printing.set_code,
+        desc: c.desc,
+      }, game, "EN", {
+        setCode: setRef,
+        setName: setName || setRef,
+        requestedLanguage: langUpper,
+        imageLanguage: "EN",
+      });
+    });
+  }
+
+  if (game === "Riftbound") {
+    const r = await fetch(`https://api.riftcodex.com/cards?set_id=${encodeURIComponent(setRef)}`);
+    if (!r.ok) return [];
+    const data = await r.json();
+    return (data.items || []).map((c) => normalizeCardItem({
+      id: c.id,
+      name: c.name,
+      set: c.set?.label,
+      setCode: c.set?.set_id,
+      market_price: c.market_price,
+      price: c.price,
+      imageUrl: c.media?.image_url,
+      typeLine: c.classification?.type,
+      rarity: c.classification?.rarity,
+      collector_number: c.collector_number,
+      description: c.text || c.rules_text || c.description,
+    }, game, "EN", {
+      setCode: setRef,
+      setName,
+      requestedLanguage: langUpper,
+      imageLanguage: "EN",
+    }));
+  }
+
+  if (game === "One Piece") {
+    const r = await fetch(`https://www.optcgapi.com/api/sets/filtered/?set_id=${encodeURIComponent(setRef)}`);
+    if (!r.ok) return [];
+    const data = await r.json();
+    const cardList = Array.isArray(data) ? data : (data.data || []);
+    return cardList.map((c) => normalizeCardItem({
+      id: c.id,
+      card_id: c.card_id,
+      card_set_id: c.card_set_id,
+      name: c.name,
+      card_name: c.card_name,
+      set: c.set,
+      setName: c.setName,
+      set_name: c.set_name,
+      set_id: c.set_id,
+      setId: c.setId,
+      image_url: c.image_url,
+      imageUrl: c.imageUrl,
+      card_image: c.card_image,
+      price: c.price,
+      prices: c.prices,
+      tcgplayer: c.tcgplayer,
+      cardmarket: c.cardmarket,
+      card_type: c.card_type,
+      type: c.type,
+      rarity: c.rarity,
+      number: c.card_set_id ? parseInt(String(c.card_set_id).split("-")[1], 10) || "" : "",
+      description: c.description,
+      effect: c.effect,
+      text: c.text,
+      card_effect: c.card_effect,
+    }, game, "EN", {
+      setCode: setRef,
+      setName,
+      requestedLanguage: langUpper,
+      imageLanguage: "EN",
+    }));
+  }
+
+  return [];
+}
+
 app.get("/api/sets", async (req, res) => {
   const { game = "MTG", lang = "EN" } = req.query;
   const langUpper = String(lang || "EN").toUpperCase();
@@ -1550,170 +1808,135 @@ app.get("/api/sets", async (req, res) => {
 
 app.get("/api/set-cards", async (req, res) => {
   const { game = "MTG", setCode = "", setName = "", lang = "EN" } = req.query;
-  const langUpper = String(lang || "EN").toUpperCase();
-  const setRef = firstNonEmpty(setCode, setName);
-  if (!setRef) return res.status(400).json({ error: "Missing setCode" });
   try {
-    let cards = [];
-    if (game === "MTG") {
-      const scryfallLang = getScryfallLang(langUpper);
-      const query = scryfallLang === "en"
-        ? `set:${setRef}`
-        : `set:${setRef} lang:${scryfallLang}`;
-      let r = await fetch(
-        `https://api.scryfall.com/cards/search?order=name&q=${encodeURIComponent(query)}&unique=cards`
-      );
-      if (!r.ok && scryfallLang !== "en") {
-        r = await fetch(
-          `https://api.scryfall.com/cards/search?order=name&q=${encodeURIComponent(`set:${setRef}`)}&unique=cards`
-        );
-      }
-      if (r.ok) {
-        const data = await r.json();
-        cards = (data.data || []).map((c) => normalizeCardItem({
-          apiId: c.id,
-          name: c.name,
-          set: c.set_name,
-          setCode: String(c.set || "").toUpperCase(),
-          language: c.lang,
-          prices: c.prices,
-          image_uris: c.image_uris,
-          card_faces: c.card_faces,
-          type_line: c.type_line,
-          rarity: c.rarity,
-          collector_number: c.collector_number,
-          oracle_text: c.oracle_text,
-        }, game, c.lang || langUpper, {
-          setCode: setRef,
-          setName,
-          requestedLanguage: langUpper,
-          imageLanguage: c.lang || langUpper,
-        }));
-      }
-    } else if (game === "Pokémon") {
-      const locale = getTcgdexLocale(langUpper);
-      let pokemonImageLanguage = locale === "en" ? "EN" : langUpper;
-      let r = await fetch(`https://api.tcgdex.net/v2/${locale}/sets/${encodeURIComponent(setRef)}`);
-      if (!r.ok && locale !== "en") {
-        r = await fetch(`https://api.tcgdex.net/v2/en/sets/${encodeURIComponent(setRef)}`);
-        if (r.ok) pokemonImageLanguage = "EN";
-      }
-      if (r.ok) {
-        const data = await r.json();
-        cards = (data.cards || []).map((c) => normalizeCardItem({
-          id: c.id,
-          name: c.name,
-          set: c.set?.name,
-          setCode: c.set?.id,
-          tcgplayer: c.tcgplayer,
-          cardmarket: c.cardmarket,
-          imageUrl: c.image ? `${c.image}/high.webp` : "",
-          types: c.types,
-          rarity: c.rarity,
-          localId: c.localId,
-          flavorText: c.flavorText,
-          attacks: c.attacks,
-        }, game, pokemonImageLanguage, {
-          setCode: setRef,
-          setName,
-          requestedLanguage: langUpper,
-          imageLanguage: pokemonImageLanguage,
-        }));
-      }
-    } else if (game === "Yu-Gi-Oh!") {
-      let r = await fetch(`https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(setName || setRef)}`);
-      if (!r.ok && setCode && setName && setCode !== setName) {
-        r = await fetch(`https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(setCode)}`);
-      }
-      if (r.ok) {
-        const data = await r.json();
-        cards = (data.data || []).map((c) => {
-          const printing = normalizeYgoPrinting(c, setName || setRef) || {};
-          return normalizeCardItem({
-            id: String(c.id),
-            name: c.name,
-            set: printing.set_name,
-            setCode: printing.set_code,
-            card_prices: c.card_prices,
-            imageUrl: c.card_images?.[0]?.image_url_small || c.card_images?.[0]?.image_url || "",
-            type: c.type,
-            rarity: printing.set_rarity,
-            number: printing.set_code,
-            desc: c.desc,
-          }, game, "EN", {
-            setCode: setRef,
-            setName: setName || setRef,
-            requestedLanguage: langUpper,
-            imageLanguage: "EN",
-          });
-        });
-      }
-    } else if (game === "Riftbound") {
-      const r = await fetch(`https://api.riftcodex.com/cards?set_id=${encodeURIComponent(setRef)}`);
-      if (r.ok) {
-        const data = await r.json();
-        cards = (data.items || []).map((c) => normalizeCardItem({
-          id: c.id,
-          name: c.name,
-          set: c.set?.label,
-          setCode: c.set?.set_id,
-          market_price: c.market_price,
-          price: c.price,
-          imageUrl: c.media?.image_url,
-          typeLine: c.classification?.type,
-          rarity: c.classification?.rarity,
-          collector_number: c.collector_number,
-          description: c.text || c.rules_text || c.description,
-        }, game, "EN", {
-          setCode: setRef,
-          setName,
-          requestedLanguage: langUpper,
-          imageLanguage: "EN",
-        }));
-      }
-    } else if (game === "One Piece") {
-      const r = await fetch(`https://www.optcgapi.com/api/sets/filtered/?set_id=${encodeURIComponent(setRef)}`);
-      if (r.ok) {
-        const data = await r.json();
-        const cardList = Array.isArray(data) ? data : (data.data || []);
-        cards = cardList.map((c) => normalizeCardItem({
-          id: c.id,
-          card_id: c.card_id,
-          card_set_id: c.card_set_id,
-          name: c.name,
-          card_name: c.card_name,
-          set: c.set,
-          setName: c.setName,
-          set_name: c.set_name,
-          set_id: c.set_id,
-          setId: c.setId,
-          image_url: c.image_url,
-          imageUrl: c.imageUrl,
-          card_image: c.card_image,
-          price: c.price,
-          prices: c.prices,
-          tcgplayer: c.tcgplayer,
-          cardmarket: c.cardmarket,
-          card_type: c.card_type,
-          type: c.type,
-          rarity: c.rarity,
-          number: c.card_set_id ? parseInt(String(c.card_set_id).split("-")[1], 10) || "" : "",
-          description: c.description,
-          effect: c.effect,
-          text: c.text,
-          card_effect: c.card_effect,
-        }, game, "EN", {
-          setCode: setRef,
-          setName,
-          requestedLanguage: langUpper,
-          imageLanguage: "EN",
-        }));
-      }
-    }
+    const cards = await fetchSetCardsByLanguage({ game, setCode, setName, lang });
     res.json(cards);
   } catch (err) {
     console.error("Card set cards failed:", err.message);
     res.status(502).json({ error: "Failed to load set cards", detail: err.message });
+  }
+});
+
+app.get("/api/set-card-variants", async (req, res) => {
+  const {
+    game = "MTG",
+    setCode = "",
+    setName = "",
+    cardId = "",
+    name = "",
+    number = "",
+    languages = "",
+  } = req.query;
+
+  const setRef = firstNonEmpty(setCode, setName);
+  if (!setRef) {
+    return res.status(400).json({ error: "Missing setCode" });
+  }
+
+  const requestedLanguages = parseLanguageList(languages);
+  const identity = {
+    apiId: String(cardId || "").trim(),
+    name: String(name || "").trim(),
+    number: String(number || "").trim(),
+  };
+  const cacheKey = [
+    String(game || "MTG").trim(),
+    setRef,
+    identity.apiId || "-",
+    normalizeComparableText(identity.name) || "-",
+    normalizeComparableNumber(identity.number) || "-",
+    requestedLanguages.join(","),
+  ].join("|");
+
+  const cached = getSetCardVariantsCache(cacheKey);
+  if (cached) {
+    return res.json({ ...cached, cache: "hit" });
+  }
+
+  const inFlight = setCardVariantsInFlight.get(cacheKey);
+  if (inFlight) {
+    try {
+      const shared = await inFlight;
+      return res.json({ ...shared, cache: "shared" });
+    } catch (err) {
+      return res.status(502).json({ error: "Failed to load card variants", detail: err.message });
+    }
+  }
+
+  const task = (async () => {
+    const variantsByLanguage = {};
+    const availableLanguages = [];
+    const unavailableLanguages = [];
+    const languageErrors = {};
+
+    if (!gameHasLocalizedSetCards(game)) {
+      const baseline = await fetchSetCardsByLanguage({ game, setCode, setName, lang: "EN" });
+      const best = pickBestLanguageVariant(baseline, identity);
+      requestedLanguages.forEach((lang) => {
+        variantsByLanguage[lang] = null;
+      });
+      if (best) {
+        variantsByLanguage.EN = best;
+        availableLanguages.push("EN");
+      }
+      requestedLanguages.forEach((lang) => {
+        if (lang === "EN" && best) return;
+        unavailableLanguages.push(lang);
+      });
+    } else {
+      const settled = await Promise.allSettled(
+        requestedLanguages.map(async (lang) => {
+          const cards = await fetchSetCardsByLanguage({ game, setCode, setName, lang });
+          const best = pickBestLanguageVariant(cards, identity);
+          return { lang, card: best };
+        })
+      );
+
+      settled.forEach((result, index) => {
+        const lang = requestedLanguages[index];
+        if (result.status === "fulfilled") {
+          const card = result.value?.card || null;
+          variantsByLanguage[lang] = card;
+          if (card) availableLanguages.push(lang);
+          else unavailableLanguages.push(lang);
+          return;
+        }
+        variantsByLanguage[lang] = null;
+        unavailableLanguages.push(lang);
+        languageErrors[lang] = String(result.reason?.message || "Language fetch failed");
+      });
+    }
+
+    const fallbackCard = variantsByLanguage.EN
+      || requestedLanguages.map((lang) => variantsByLanguage[lang]).find(Boolean)
+      || null;
+
+    return {
+      game,
+      setCode: firstNonEmpty(setCode, fallbackCard?.setCode),
+      setName: firstNonEmpty(setName, fallbackCard?.set),
+      requestedLanguages,
+      availableLanguages,
+      unavailableLanguages,
+      defaultLanguage: availableLanguages.includes("EN") ? "EN" : (availableLanguages[0] || "EN"),
+      identity,
+      variantsByLanguage,
+      languageErrors,
+      fetchedAt: new Date().toISOString(),
+    };
+  })();
+
+  setCardVariantsInFlight.set(cacheKey, task);
+
+  try {
+    const payload = await task;
+    setSetCardVariantsCache(cacheKey, payload);
+    res.json({ ...payload, cache: "miss" });
+  } catch (err) {
+    console.error("Set card variants failed:", err.message);
+    res.status(502).json({ error: "Failed to load card variants", detail: err.message });
+  } finally {
+    setCardVariantsInFlight.delete(cacheKey);
   }
 });
 

@@ -295,6 +295,14 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 .card-details-modal{max-width:760px}
 .card-details-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
 .card-details-head h2{margin:0}
+.card-language-nav-wrap{margin-bottom:12px;background:var(--bg3);border:1px solid var(--border);border-radius:var(--rsm);padding:10px}
+.card-language-nav{display:flex;flex-wrap:wrap;gap:8px}
+.card-language-pill{background:var(--bg2);border:1px solid var(--border);color:var(--text2);padding:6px 10px;border-radius:999px;font-size:11px;font-family:'DM Mono';cursor:pointer;transition:all .15s}
+.card-language-pill:hover{border-color:var(--gold);color:var(--text)}
+.card-language-pill.active{background:var(--gold);border-color:var(--gold);color:#181208;font-weight:600}
+.card-language-pill.disabled{opacity:.45;cursor:not-allowed}
+.card-language-pill.warn{border-color:#7a4d4d;color:#d6a0a0}
+.card-language-status{margin-top:8px;font-size:11px;color:var(--text3);font-family:'DM Mono'}
 .card-details-content{display:grid;grid-template-columns:220px 1fr;gap:14px}
 @media(max-width:720px){.card-details-content{grid-template-columns:1fr}}
 .card-details-image-wrap{background:var(--bg3);border:1px solid var(--border);border-radius:var(--r);overflow:hidden;aspect-ratio:3/4.2}

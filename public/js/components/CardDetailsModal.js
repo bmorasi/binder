@@ -1,4 +1,18 @@
-function CardDetailsModal({ card, onClose, lists = [], defaultListId = '', onAddCard }) {
+function CardDetailsModal({
+  card,
+  onClose,
+  lists = [],
+  defaultListId = '',
+  onAddCard,
+  activeLanguage = 'EN',
+  requestedLanguages = [],
+  availableLanguages = [],
+  unavailableLanguages = [],
+  languageErrors = {},
+  languageLoading = false,
+  languageError = '',
+  onSelectLanguage,
+}) {
   if (!card) return null;
 
   const [selectedListId, setSelectedListId] = useState(defaultListId || lists[0]?.id || '');
@@ -17,6 +31,9 @@ function CardDetailsModal({ card, onClose, lists = [], defaultListId = '', onAdd
 
   const selectedList = lists.find((list) => list.id === selectedListId) || null;
   const isWishlistTarget = !!selectedList?.isWishlist || String(selectedList?.name || '').toLowerCase() === 'wishlist';
+  const languageCodes = (requestedLanguages.length ? requestedLanguages : ['EN']).map((lang) => String(lang || '').toUpperCase());
+  const availableSet = new Set((availableLanguages || []).map((lang) => String(lang || '').toUpperCase()));
+  const unavailableSet = new Set((unavailableLanguages || []).map((lang) => String(lang || '').toUpperCase()));
 
   const cardmarketGamePath = {
     MTG: 'Magic',
@@ -36,7 +53,7 @@ function CardDetailsModal({ card, onClose, lists = [], defaultListId = '', onAdd
     { label: 'Number', value: card.number },
     { label: 'Rarity', value: card.rarity },
     { label: 'Type', value: card.typeLine },
-    { label: 'Language', value: card.language && card.language !== 'EN' ? card.language : '' },
+    { label: 'Language', value: card.language && card.language !== 'EN' ? card.language : 'EN' },
     { label: 'Image', value: card.imageFallbackUsed ? `Fallback (${card.imageFallbackLabel || card.imageLanguage || 'EN'})` : '' },
     { label: 'Foil', value: card.foil ? 'Yes' : '' },
     { label: 'Priority', value: card.priority },
@@ -65,6 +82,37 @@ function CardDetailsModal({ card, onClose, lists = [], defaultListId = '', onAdd
             <a className="market-link" href={cardmarketUrl} target="_blank" rel="noopener noreferrer">↗ Cardmarket</a>
             <button className="btn-cancel" onClick={onClose}>Close</button>
           </div>
+        </div>
+
+        <div className="card-language-nav-wrap">
+          <div className="card-details-label">Language Variants</div>
+          <div className="card-language-nav" role="tablist" aria-label="Card languages">
+            {languageCodes.map((lang) => {
+              const isActive = String(activeLanguage || '').toUpperCase() === lang;
+              const isAvailable = availableSet.has(lang) || isActive;
+              const hasError = !!languageErrors?.[lang];
+              const isUnavailable = unavailableSet.has(lang) || (!isAvailable && !languageLoading);
+              const disabled = languageLoading || isUnavailable;
+              return (
+                <button
+                  key={lang}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  className={`card-language-pill${isActive ? ' active' : ''}${disabled ? ' disabled' : ''}${hasError ? ' warn' : ''}`}
+                  disabled={disabled}
+                  onClick={() => {
+                    if (typeof onSelectLanguage === 'function' && !disabled) onSelectLanguage(lang);
+                  }}
+                  title={hasError ? String(languageErrors[lang]) : (isUnavailable ? `No ${lang} variant found` : `View ${lang} variant`)}
+                >
+                  {lang}
+                </button>
+              );
+            })}
+          </div>
+          {languageLoading ? <div className="card-language-status">Loading language variants…</div> : null}
+          {!languageLoading && languageError ? <div className="error-msg card-language-status">{languageError}</div> : null}
         </div>
 
         <div className="card-details-content">
