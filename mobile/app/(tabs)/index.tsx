@@ -1,9 +1,9 @@
 import { useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Image, Modal, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Animated, FlatList, Image, Modal, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { BinderApi, BinderCard, BinderStats } from '@/lib/api';
-import { getAllLists, MobileList } from '@/lib/lists';
+import { getAllLists, deleteList, MobileList } from '@/lib/lists';
 import { getCachedCards, getCachedStats, setCachedCards, setCachedStats } from '@/lib/offline';
 import { subscribeToBinderRealtime } from '@/lib/realtime';
 import { getSessionState, getNickname } from '@/lib/session';
@@ -37,6 +37,10 @@ export default function ListsScreen() {
   const [shareTargetListId, setShareTargetListId] = useState('wishlist');
   const [shareGenerating, setShareGenerating] = useState(false);
   const [nickname, setNickname] = useState('');
+  // ── List delete undo ──────────────────────────────────────────────────────
+  const [pendingDelete, setPendingDelete] = useState<{ listId: string; listName: string } | null>(null);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const undoAnim = useRef(new Animated.Value(0)).current;
 
   async function loadData(refresh = false) {
     try {
@@ -76,7 +80,7 @@ export default function ListsScreen() {
       setCards(cachedCards || []);
       setLists(await getAllLists(cachedCards || []));
       setStats(cachedStats || EMPTY_STATS);
-      setError(err instanceof Error ? `${err.message} (showing cached data)` : 'Could not load Binder data.');
+      setError(err instanceof Error ? `${err.message} (showing cached data)` : 'Could not load Babel data.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -103,6 +107,38 @@ export default function ListsScreen() {
     init();
     return () => unsubscribe();
   }, []);
+
+  function startDeleteUndo(listId: string, listName: string) {
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    setPendingDelete({ listId, listName });
+    Animated.sequence([
+      Animated.timing(undoAnim, { toValue: 1, duration: 200, useNativeDriver: true }),
+    ]).start();
+    undoTimerRef.current = setTimeout(async () => {
+      setPendingDelete(null);
+      try {
+        const nextLists = await deleteList(listId);
+        setLists(nextLists);
+      } catch { /* built-in list or already gone */ }
+    }, 5000);
+  }
+
+  function cancelDeleteUndo() {
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    Animated.timing(undoAnim, { toValue: 0, duration: 150, useNativeDriver: true }).start();
+    setPendingDelete(null);
+  }
+
+  function promptDeleteList(listId: string, listName: string) {
+    Alert.alert(
+      'Delete List',
+      `Delete "${listName}"? This will not remove the cards inside it.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => startDeleteUndo(listId, listName) },
+      ],
+    );
+  }
 
   async function generateShareCode() {
     const target = listSummaries.find((l) => l.id === shareTargetListId);
@@ -133,13 +169,13 @@ export default function ListsScreen() {
   })), [lists, cards]);
 
   return (
-    <>
+    <View style={{ flex: 1, position: 'relative' }}>
       <View style={styles.screen}>
         <View style={styles.heroCard}>
           <View style={styles.heroTopRow}>
             <View style={{ flex: 1 }}>
               <Text style={styles.eyebrow}>Lists</Text>
-              <Text style={styles.title}>Binder Mobile</Text>
+              <Text style={styles.title}>Babel Mobile</Text>
               <Text style={styles.subtitle}>{nickname || 'Your collection'}</Text>
             </View>
             <Pressable style={styles.heroShareBtn} onPress={() => setShowShareModal(true)}>
@@ -171,6 +207,11 @@ export default function ListsScreen() {
             <Pressable
               style={styles.listCard}
               onPress={() => router.push({ pathname: '/list-cards', params: { listId: item.id, listName: item.name } })}
+              onLongPress={() => {
+                if (item.id !== 'collection' && item.id !== 'wishlist') {
+                  promptDeleteList(item.id, item.name);
+                }
+              }}
             >
               <View style={styles.listCardTopRow}>
                 <Text style={styles.listName} numberOfLines={1}>{item.name}</Text>
@@ -179,7 +220,7 @@ export default function ListsScreen() {
                 </View>
               </View>
               <Text style={styles.listMeta}>{item.isWishlist ? 'Wishlist' : 'Collection'}</Text>
-              <Text style={styles.listCountLabel}>cards tracked</Text>
+              <Text style={styles.listCountLabel}>cards tracked{item.id !== 'collection' && item.id !== 'wishlist' ? '  · hold to delete' : ''}</Text>
             </Pressable>
           )}
         />
@@ -250,6 +291,18 @@ export default function ListsScreen() {
           )}
         />
       </View>
+
+      {/* Undo delete toast */}
+      {pendingDelete && (
+        <Animated.View style={[styles.undoToast, { opacity: undoAnim }]}>
+          <Text style={styles.undoToastText} numberOfLines={1}>
+            Deleting "{pendingDelete.listName}"…
+          </Text>
+          <Pressable style={styles.undoBtn} onPress={cancelDeleteUndo}>
+            <Text style={styles.undoBtnText}>Undo</Text>
+          </Pressable>
+        </Animated.View>
+      )}
 
       <Modal visible={showShareModal} transparent animationType="slide">
         <View style={styles.modalOverlay}>
@@ -322,7 +375,7 @@ export default function ListsScreen() {
           </View>
         </View>
       </Modal>
-    </>
+    </View>
   );
 }
 
@@ -412,5 +465,28 @@ function createStyles(theme: Theme) {
     modalActions: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 16, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 12 },
     closeBtn: { flex: 1, borderRadius: 10, borderWidth: 1, borderColor: theme.border2, backgroundColor: theme.bg2, paddingVertical: 12, alignItems: 'center' },
     closeBtnText: { color: theme.text, fontWeight: '700', fontSize: 14 },
+    undoToast: {
+      position: 'absolute',
+      bottom: 16,
+      left: 16,
+      right: 16,
+      backgroundColor: theme.bg3,
+      borderWidth: 1,
+      borderColor: theme.border2,
+      borderRadius: 12,
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      gap: 10,
+      zIndex: 100,
+      shadowColor: '#000',
+      shadowOpacity: 0.18,
+      shadowRadius: 8,
+      elevation: 6,
+    },
+    undoToastText: { flex: 1, color: theme.text2, fontSize: 13, fontWeight: '600' },
+    undoBtn: { borderRadius: 8, borderWidth: 1, borderColor: theme.gold, paddingHorizontal: 12, paddingVertical: 6 },
+    undoBtnText: { color: theme.gold2, fontWeight: '800', fontSize: 13 },
   });
 }

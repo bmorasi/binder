@@ -39,17 +39,24 @@ function SearchTab({
   resetSearchViewForSourceChange,
   getOwnedCountForSet,
   isInList,
+  getExistingCard,
   addCardToList,
   removeCardFromList,
   onBackToSets,
   onPreviewCard,
+  onVariantsReady,
   onOpenCreateList,
+  initialQuery,
+  onInitialQueryConsumed,
 }) {
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
   const [globalSearchGame, setGlobalSearchGame] = useState('All');
   const [globalSearchLoading, setGlobalSearchLoading] = useState(false);
   const [globalSearchError, setGlobalSearchError] = useState('');
   const [globalSearchResults, setGlobalSearchResults] = useState([]);
+  const [globalSearchTotal, setGlobalSearchTotal] = useState(0);
+  const [globalSearchHasMore, setGlobalSearchHasMore] = useState(false);
+  const [globalSearchLoadingMore, setGlobalSearchLoadingMore] = useState(false);
   const [globalSearchViewOpen, setGlobalSearchViewOpen] = useState(false);
   const [advancedSearch, setAdvancedSearch] = useState(false);
   const [cardAutoCompleteQuery, setCardAutoCompleteQuery] = useState('');
@@ -86,6 +93,46 @@ function SearchTab({
     const id = setTimeout(() => setCardAutoCompleteQuery(q), 90);
     return () => clearTimeout(id);
   }, [globalSearchQuery]);
+
+  useEffect(() => {
+    if (!initialQuery) return;
+    setGlobalSearchQuery(initialQuery);
+    // Small delay so the query state has settled before triggering search
+    const id = setTimeout(() => {
+      if (typeof onInitialQueryConsumed === 'function') onInitialQueryConsumed();
+      setGlobalSearchViewOpen(true);
+      setGlobalSearchLoading(true);
+      setGlobalSearchError('');
+      setGlobalSearchResults([]);
+      setGlobalSearchTotal(0);
+      setGlobalSearchHasMore(false);
+      const abortCtrl = new AbortController();
+      globalSearchAbortRef.current = abortCtrl;
+      const reqId = ++globalSearchRequestIdRef.current;
+      globalSearchInFlightRef.current = true;
+      API.searchCardsPaged(initialQuery.trim(), 'MTG', true, { signal: abortCtrl.signal }, 120, 0)
+        .then(({ results, total, hasMore }) => {
+          if (reqId !== globalSearchRequestIdRef.current) return;
+          const next = Array.isArray(results) ? results : [];
+          setGlobalSearchResults(next);
+          setGlobalSearchTotal(Number(total) || next.length);
+          setGlobalSearchHasMore(!!hasMore);
+          if (!next.length) setGlobalSearchError('No matching cards found. Try card name, set name, or a combined query like "Pikachu Base Set".');
+        })
+        .catch(err => {
+          if (err?.name === 'AbortError' || reqId !== globalSearchRequestIdRef.current) return;
+          setGlobalSearchResults([]);
+          setGlobalSearchError('Search failed. Please try again.');
+        })
+        .finally(() => {
+          if (reqId === globalSearchRequestIdRef.current) {
+            setGlobalSearchLoading(false);
+            globalSearchInFlightRef.current = false;
+          }
+        });
+    }, 60);
+    return () => clearTimeout(id);
+  }, [initialQuery]);
 
   function getCachedPrefixSuggestions(cache, gameKey, q, maxItems = 8) {
     const normalizedQ = String(q || '').toLowerCase();
@@ -317,24 +364,31 @@ function SearchTab({
     setGlobalSearchError('');
     setGlobalSearchViewOpen(true);
     setGlobalSearchResults([]);
+    setGlobalSearchTotal(0);
+    setGlobalSearchHasMore(false);
     setCardAutoCompleteOpen(false);
     try {
       const allGames = globalSearchGame === 'All';
       if (allGames) {
-        const merged = await API.searchCards(q, 'MTG', true, { signal: controller.signal });
+        const { results: merged, total, hasMore } = await API.searchCardsPaged(q, 'MTG', true, { signal: controller.signal }, 120, 0);
 
         if (requestId !== globalSearchRequestIdRef.current || controller.signal.aborted) return;
         const nextResults = mergeUniqueCards([], Array.isArray(merged) ? merged : []);
         setGlobalSearchResults(nextResults);
+        setGlobalSearchTotal(Number(total) || nextResults.length);
+        setGlobalSearchHasMore(!!hasMore);
 
         if (!nextResults.length) {
           setGlobalSearchError('No matching cards found. Try card name, set name, or a combined query like "Pikachu Base Set".');
         }
       } else {
-        const results = await API.searchCards(q, globalSearchGame, false, { signal: controller.signal });
+        const { results, total, hasMore } = await API.searchCardsPaged(q, globalSearchGame, false, { signal: controller.signal }, 120, 0);
         if (requestId !== globalSearchRequestIdRef.current) return;
-        setGlobalSearchResults(Array.isArray(results) ? results : []);
-        if (!Array.isArray(results) || results.length === 0) {
+        const nextResults = Array.isArray(results) ? results : [];
+        setGlobalSearchResults(nextResults);
+        setGlobalSearchTotal(Number(total) || nextResults.length);
+        setGlobalSearchHasMore(!!hasMore);
+        if (!nextResults.length) {
           setGlobalSearchError('No matching cards found. Try card name, set name, or a combined query like "Pikachu Base Set".');
         }
       }
@@ -342,6 +396,8 @@ function SearchTab({
       if (err?.name === 'AbortError') return;
       if (requestId !== globalSearchRequestIdRef.current) return;
       setGlobalSearchResults([]);
+      setGlobalSearchTotal(0);
+      setGlobalSearchHasMore(false);
       setGlobalSearchError(err?.message || 'Card name search failed.');
     } finally {
       if (requestId === globalSearchRequestIdRef.current) {
@@ -360,8 +416,50 @@ function SearchTab({
     setGlobalSearchQuery('');
     setGlobalSearchError('');
     setGlobalSearchResults([]);
+    setGlobalSearchTotal(0);
+    setGlobalSearchHasMore(false);
+    setGlobalSearchLoadingMore(false);
     setGlobalSearchViewOpen(false);
     setGlobalSearchLoading(false);
+  }
+
+  // Infinite-scroll loader: fetches the next page of the current query and
+  // appends to the result list. Guarded against concurrent invocations and
+  // request-id races with fresh searches.
+  async function loadMoreGlobalSearchResults() {
+    if (globalSearchLoading || globalSearchLoadingMore || !globalSearchHasMore) return;
+    const q = globalSearchQuery.trim();
+    if (!q) return;
+    const offset = globalSearchResults.length;
+    const reqId = globalSearchRequestIdRef.current;
+    setGlobalSearchLoadingMore(true);
+    try {
+      const allGames = globalSearchGame === 'All';
+      const payload = await API.searchCardsPaged(q, allGames ? 'MTG' : globalSearchGame, allGames, {}, 120, offset);
+      // Drop the result if the user started a new search in the meantime.
+      if (reqId !== globalSearchRequestIdRef.current) return;
+      const next = Array.isArray(payload?.results) ? payload.results : [];
+      if (next.length) {
+        setGlobalSearchResults((prev) => {
+          const seen = new Set(prev.map((c) => c.apiId || `${c.name}-${c.setCode}-${c.game}`));
+          const appended = prev.slice();
+          for (const card of next) {
+            const key = card.apiId || `${card.name}-${card.setCode}-${card.game}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              appended.push(card);
+            }
+          }
+          return appended;
+        });
+      }
+      setGlobalSearchTotal(Number(payload?.total) || 0);
+      setGlobalSearchHasMore(!!payload?.hasMore);
+    } catch {
+      // Silently stop paginating on error; user can retry by scrolling again.
+    } finally {
+      if (reqId === globalSearchRequestIdRef.current) setGlobalSearchLoadingMore(false);
+    }
   }
 
 
@@ -395,6 +493,40 @@ function SearchTab({
     setSelectedSearchSet(set.id);
   }
 
+  // When a card is clicked to preview, eagerly fetch any remaining search pages
+  // so the variant list in the modal is complete even if the user hasn't scrolled.
+  // Updates globalSearchResults in-place (keeps the scroll view in sync too) and
+  // calls onVariantsReady with the final merged list once all pages are done.
+  async function fetchRemainingAndUpdateVariants(startingResults) {
+    if (!globalSearchHasMore || globalSearchLoading || !globalSearchQuery.trim()) return;
+    const q = globalSearchQuery.trim();
+    const allGames = globalSearchGame === 'All';
+    const reqId = globalSearchRequestIdRef.current;
+    let accumulated = startingResults.slice();
+    let offset = accumulated.length;
+    let hasMore = true;
+    while (hasMore) {
+      try {
+        const payload = await API.searchCardsPaged(q, allGames ? 'MTG' : globalSearchGame, allGames, {}, 120, offset);
+        if (reqId !== globalSearchRequestIdRef.current) return; // new search started
+        const next = Array.isArray(payload?.results) ? payload.results : [];
+        if (next.length) {
+          const seen = new Set(accumulated.map(c => c.apiId || `${c.name}-${c.setCode}-${c.game}`));
+          for (const card of next) {
+            const key = card.apiId || `${card.name}-${card.setCode}-${card.game}`;
+            if (!seen.has(key)) { seen.add(key); accumulated.push(card); }
+          }
+          setGlobalSearchResults(accumulated.slice());
+          if (typeof onVariantsReady === 'function') onVariantsReady(accumulated.slice());
+        }
+        hasMore = !!payload?.hasMore;
+        offset = accumulated.length;
+      } catch {
+        break;
+      }
+    }
+  }
+
   function handleCardSuggestionSelect(card, querySetter, closeSetter) {
     if (!card) return;
     if (typeof querySetter === 'function') querySetter(String(card?.name || ''));
@@ -405,15 +537,6 @@ function SearchTab({
   return (
     <>
       <div className="toolbar">
-        <label className="search-toolbar-control search-toolbar-control-wide">
-          <span>Add Cards To List</span>
-          <select className="list-select" value={targetList} onChange={e => handleTargetListChange(e.target.value)} title="Choose which list receives cards from search/scanner actions">
-            <option value="">Select a list…</option>
-            {lists.map(list => <option key={list.id} value={list.id}>{list.name}</option>)}
-            <option value="__CREATE__">+ Create new list</option>
-          </select>
-        </label>
-
         <label className="search-toggle-inline" title="Enable to browse sets and filter within sets. Disable to use card name search.">
           <span className="search-toggle-label">Advanced Search</span>
           <span className="toggle">
@@ -508,22 +631,6 @@ function SearchTab({
               />
               {cardAutoCompleteOpen && (cardSuggestionsLoading || cardSuggestions.length || globalSearchQuery.trim()) ? (
                 <div className="search-results">
-                  {globalSearchQuery.trim() ? (
-                    <div
-                      className="search-result-item search-result-action"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        setCardAutoCompleteOpen(false);
-                        runGlobalCardSearch();
-                      }}
-                    >
-                      <div className="sri-thumb-ph" aria-hidden="true">⌕</div>
-                      <div className="sri-info">
-                        <div className="sri-name">Search for “{globalSearchQuery.trim()}”</div>
-                        <div className="sri-sub">See all matching cards</div>
-                      </div>
-                    </div>
-                  ) : null}
                   {cardSuggestionsLoading ? (
                     <div className="search-loading-row">
                       <span className="search-loading-dot" />
@@ -547,7 +654,7 @@ function SearchTab({
                       </div>
                     </div>
                   ))}
-                  {globalSearchQuery.trim() && cardSuggestions.length > 0 ? (
+                  {globalSearchQuery.trim() ? (
                     <div
                       className="search-result-item search-result-action"
                       onMouseDown={(e) => {
@@ -559,7 +666,6 @@ function SearchTab({
                       <div className="sri-thumb-ph" aria-hidden="true">⌕</div>
                       <div className="sri-info">
                         <div className="sri-name">Find all matches for “{globalSearchQuery.trim()}”</div>
-                        <div className="sri-sub">These {cardSuggestions.length} suggestions aren't the only results — search for the full list.</div>
                       </div>
                     </div>
                   ) : null}
@@ -587,26 +693,33 @@ function SearchTab({
                   ← Back to card search
                 </button>
                 <div style={{ color: 'var(--text2)', fontSize: 12 }}>
-                  Card search results ({globalSearchResults.length})
+                  Card search results ({globalSearchResults.length}{globalSearchTotal > globalSearchResults.length ? ` of ${globalSearchTotal}` : ''})
                 </div>
               </div>
               {globalSearchLoading ? (
               <div className="loading-ring" />
               ) : globalSearchResults.length ? (
+              <>
               <div className="card-grid">
                 {globalSearchResults.map(card => (
                   <SearchResultCard
                     key={`global-${card.apiId || `${card.name}-${card.setCode}-${card.game}`}`}
                     card={card}
                     inList={isInList(card, targetList)}
+                    existingCard={getExistingCard ? getExistingCard(card, targetList) : null}
                     listId={targetList}
                     listName={lists.find(l => l.id === targetList)?.name || ''}
                     onAdd={addCardToList}
                     onRemove={removeCardFromList}
-                    onPreview={onPreviewCard}
+                    onEdit={card => { onPreviewCard(card, globalSearchResults); fetchRemainingAndUpdateVariants(globalSearchResults); }}
+                    onPreview={card => { onPreviewCard(card, globalSearchResults); fetchRemainingAndUpdateVariants(globalSearchResults); }}
                   />
                 ))}
               </div>
+              {globalSearchHasMore ? (
+                <SearchLoadMoreSentinel onVisible={loadMoreGlobalSearchResults} loading={globalSearchLoadingMore} />
+              ) : null}
+              </>
               ) : <div className="empty"><div className="empty-icon">♣</div><h3>No cards found</h3><p>Try card name + set name for a tighter match.</p></div>}
             </div>
           ) : null}
@@ -729,11 +842,13 @@ function SearchTab({
                     <SearchResultCard key={card.apiId || `${card.name}-${card.setCode}`}
                       card={card}
                       inList={isInList(card, targetList)}
+                      existingCard={getExistingCard ? getExistingCard(card, targetList) : null}
                       listId={targetList}
                       listName={lists.find(l => l.id === targetList)?.name || ''}
                       onAdd={addCardToList}
                       onRemove={removeCardFromList}
-                      onPreview={onPreviewCard}
+                      onEdit={card => onPreviewCard(card, filteredSearchCards)}
+                      onPreview={card => onPreviewCard(card, filteredSearchCards)}
                     />
                   ))}
                 </div>
@@ -744,5 +859,27 @@ function SearchTab({
       ) : null)}
 
     </>
+  );
+}
+
+// Sentinel element that triggers `onVisible` when it intersects the viewport.
+// Used for infinite-scroll pagination in the global card search view.
+function SearchLoadMoreSentinel({ onVisible, loading }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!ref.current || typeof IntersectionObserver === 'undefined') return;
+    const node = ref.current;
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting && typeof onVisible === 'function') onVisible();
+      }
+    }, { rootMargin: '400px 0px' });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [onVisible]);
+  return (
+    <div ref={ref} style={{ padding: '16px 0', display: 'flex', justifyContent: 'center' }}>
+      {loading ? <div className="loading-ring" /> : <span style={{ color: 'var(--text2)', fontSize: 12 }}>Scroll for more…</span>}
+    </div>
   );
 }

@@ -104,7 +104,7 @@ export default function ModalScreen() {
 
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
-      <Text style={styles.title}>Binder Mobile Setup</Text>
+      <Text style={styles.title}>Babel Mobile Setup</Text>
       <View style={styles.separator} />
 
       <Text style={[styles.body, { marginTop: 12, marginBottom: 8 }]}>Theme</Text>

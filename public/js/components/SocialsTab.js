@@ -1,5 +1,5 @@
 ﻿function SocialsTab({ nickname, showToast, onPreviewCard, newPostsCount = 0, onFeedViewed, onFriendsViewed }) {
-  const [subTab, setSubTab] = useState('feed');
+  const [subTab, setSubTab] = useState('your-feed');
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -8,9 +8,6 @@
   const [outgoing, setOutgoing] = useState([]);
   const [loading, setLoading] = useState(false);
   const [selectedFriend, setSelectedFriend] = useState(null);
-  const [friendData, setFriendData] = useState(null);
-  const [friendDataLoading, setFriendDataLoading] = useState(false);
-  const [friendActiveListId, setFriendActiveListId] = useState('');
 
   const debouncedQuery = useDebounce(query, 300);
 
@@ -83,36 +80,15 @@
     try {
       await API.removeFriend(friendId);
       showToast && showToast('Friend removed.');
-      if (selectedFriend?.userId === friendId) {
-        setSelectedFriend(null);
-        setFriendData(null);
-      }
+      if (selectedFriend?.userId === friendId) setSelectedFriend(null);
       refresh();
     } catch (err) {
       showToast && showToast(err?.message || 'Could not remove friend.', true);
     }
   }
 
-  async function openFriend(friend) {
-    setSelectedFriend(friend);
-    setFriendData(null);
-    setFriendActiveListId('');
-    setFriendDataLoading(true);
-    try {
-      const data = await API.getFriendLists(friend.userId);
-      setFriendData(data);
-    } catch (err) {
-      showToast && showToast(err?.message || 'Could not load friend lists.', true);
-      setFriendData({ user: friend, lists: [], cards: [] });
-    } finally {
-      setFriendDataLoading(false);
-    }
-  }
-
   function closeFriend() {
     setSelectedFriend(null);
-    setFriendData(null);
-    setFriendActiveListId('');
   }
 
   const outgoingIdSet = new Set(outgoing.map(r => r.peerId));
@@ -127,93 +103,14 @@
   }
 
   if (selectedFriend) {
-    const visibleLists = friendData?.lists || [];
-    const activeListMeta = visibleLists.find(l => l.listId === friendActiveListId);
-    const friendCards = friendData?.cards || [];
-    const listCards = friendActiveListId
-      ? friendCards.filter(c => String(c.listId) === friendActiveListId)
-      : [];
     return (
-      <>
-        <div className="toolbar" style={{ alignItems:'center' }}>
-          <button className="add-btn" type="button" onClick={closeFriend}>← Back to socials</button>
-          <div className="search-view-title">
-            {selectedFriend.nickname || selectedFriend.userId.slice(0, 8)} — Public lists
-          </div>
-        </div>
-        {friendDataLoading ? <div className="loading-ring" /> : (
-          !friendActiveListId ? (
-            visibleLists.length === 0 ? (
-              <div className="empty">
-                <div className="empty-icon">♦</div>
-                <h3>No public lists</h3>
-                <p style={{ marginTop:8 }}>This friend has no public lists to share.</p>
-              </div>
-            ) : (
-              <div className="list-pill-grid" style={{ marginTop:16 }}>
-                {visibleLists.map(list => {
-                  const count = friendCards.filter(c => String(c.listId) === list.listId).length;
-                  const hasLogo = !!list.logoUrl;
-                  return (
-                    <button
-                      key={list.listId}
-                      type="button"
-                      className={`list-pill-card${hasLogo ? ' has-logo' : ''}`}
-                      style={hasLogo ? { '--list-bg': `url(${list.logoUrl})` } : undefined}
-                      onClick={() => setFriendActiveListId(list.listId)}
-                    >
-                      <div className="list-pill-logo">
-                        {hasLogo ? <img src={list.logoUrl} alt="" /> : <span className="list-pill-logo-placeholder">♦</span>}
-                      </div>
-                      <div className="list-pill-title">{list.name}</div>
-                      <div className="list-pill-meta">{count} card{count !== 1 ? 's' : ''}</div>
-                      <div className="list-pill-meta">{list.isWishlist ? 'Wishlist' : 'Collection'}</div>
-                    </button>
-                  );
-                })}
-              </div>
-            )
-          ) : (
-            <>
-              <div className="toolbar" style={{ alignItems:'center', marginTop:10 }}>
-                <button className="add-btn" type="button" onClick={() => setFriendActiveListId('')}>← Back to lists</button>
-                <div className="search-view-title">
-                  {activeListMeta?.name || 'List'} {activeListMeta?.isWishlist ? '(Wishlist)' : '(Collection)'}
-                </div>
-              </div>
-              {listCards.length === 0 ? (
-                <div className="empty">
-                  <div className="empty-icon">♦</div>
-                  <h3>List is empty</h3>
-                </div>
-              ) : (
-                <div className="card-grid">
-                  {listCards.map(card => (
-                    <div key={card._id} className="card-item card-clickable" onClick={() => onPreviewCard && onPreviewCard(card)}>
-                      <div className="card-img-wrap">
-                        <CardImage card={card} />
-                      </div>
-                      <div className="card-body">
-                        <div className="card-name">{card.name}</div>
-                        <div className="card-set">{formatCardSet(card)}</div>
-                        <div className="card-tags">
-                          {card.condition && !activeListMeta?.isWishlist && <span className="tag tag-cond">{card.condition}</span>}
-                          {!activeListMeta?.isWishlist && card.quantity > 1 && <span className="tag tag-qty">×{card.quantity}</span>}
-                          {card.graded && <span className="tag tag-graded">◆ {[card.gradingCompany, card.grade].filter(Boolean).join(' ') || 'Graded'}</span>}
-                          {card.rarity && <span className={`tag ${rarityClass(card.rarity, card.game)}`}>{card.rarity}</span>}
-                          {card.language && card.language !== 'EN' && <span className="tag tag-lang">{card.language}</span>}
-                          {card.foil && <span className="tag tag-foil">✦ Foil</span>}
-                        </div>
-                        {card.notes && <div className="card-notes">"{card.notes}"</div>}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </>
-          )
-        )}
-      </>
+      <UserProfileView
+        user={selectedFriend}
+        onBack={closeFriend}
+        backLabel="Back to socials"
+        showToast={showToast}
+        onPreviewCard={onPreviewCard}
+      />
     );
   }
 
@@ -222,10 +119,17 @@
       <div className="socials-subtabs">
         <button
           type="button"
-          className={`socials-subtab${subTab === 'feed' ? ' active' : ''}`}
-          onClick={() => { setSubTab('feed'); onFeedViewed && onFeedViewed(); }}
+          className={`socials-subtab${subTab === 'your-feed' ? ' active' : ''}`}
+          onClick={() => setSubTab('your-feed')}
         >
-          Feed {newPostsCount > 0 && <span className="tab-badge">{newPostsCount}</span>}
+          Your Feed
+        </button>
+        <button
+          type="button"
+          className={`socials-subtab${subTab === 'friend-feed' ? ' active' : ''}`}
+          onClick={() => { setSubTab('friend-feed'); onFeedViewed && onFeedViewed(); }}
+        >
+          Friend Feed {newPostsCount > 0 && <span className="tab-badge">{newPostsCount}</span>}
         </button>
         <button
           type="button"
@@ -243,8 +147,12 @@
         </button>
       </div>
 
-      {subTab === 'feed' && (
-        <BlogFeed showToast={showToast} onPreviewCard={onPreviewCard} onFeedViewed={onFeedViewed} />
+      {subTab === 'your-feed' && (
+        <BlogFeed key="your-feed" defaultScope="global" hideScope showToast={showToast} onPreviewCard={onPreviewCard} />
+      )}
+
+      {subTab === 'friend-feed' && (
+        <BlogFeed key="friend-feed" defaultScope="friends" hideScope showToast={showToast} onPreviewCard={onPreviewCard} onFeedViewed={onFeedViewed} />
       )}
 
       {subTab === 'conventions' && (
@@ -369,18 +277,18 @@
                 <div
                   className="socials-user"
                   style={{ cursor:'pointer' }}
-                  onClick={() => openFriend(friend)}
+                  onClick={() => setSelectedFriend(friend)}
                 >
                   {friend.profilePicture
                     ? <img className="socials-avatar" src={friend.profilePicture} alt="" />
                     : <div className="socials-avatar socials-avatar-ph">{(friend.nickname || '?').slice(0,1).toUpperCase()}</div>}
                   <div>
                     <div className="socials-name">{friend.nickname || '(no nickname)'}</div>
-                    <div className="socials-sub">Click to view public lists</div>
+                    <div className="socials-sub">Click to view profile</div>
                   </div>
                 </div>
                 <div className="socials-actions">
-                  <button className="add-btn" onClick={() => openFriend(friend)}>View lists</button>
+                  <button className="add-btn" onClick={() => setSelectedFriend(friend)}>View profile</button>
                   <button className="btn-cancel" onClick={() => removeFriend(friend.userId)}>Remove</button>
                 </div>
               </div>
@@ -395,7 +303,275 @@
 }
 
 
-function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
+// ── Shared helpers ────────────────────────────────────────────────────────────
+function formatWhen(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const diff = (Date.now() - d.getTime()) / 1000;
+  if (diff < 60) return 'just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  if (diff < 86400 * 7) return `${Math.floor(diff / 86400)}d ago`;
+  return d.toLocaleDateString();
+}
+
+// ── UserProfileView ───────────────────────────────────────────────────────────
+// Shared component used when opening a user profile from the feed or friends list.
+// Shows Posts / Replies / Lists tabs for that user.
+function UserProfileView({ user, onBack, backLabel, showToast, onPreviewCard }) {
+  const [tab, setTab] = useState('posts');
+  const [posts, setPosts] = useState(null);
+  const [replies, setReplies] = useState(null);
+  const [listsData, setListsData] = useState(null);
+  const [activeListId, setActiveListId] = useState('');
+  const [loadingPosts, setLoadingPosts] = useState(false);
+  const [loadingReplies, setLoadingReplies] = useState(false);
+  const [loadingLists, setLoadingLists] = useState(false);
+
+  useEffect(() => { loadPosts(); }, []);
+
+  useEffect(() => {
+    if (tab === 'replies' && replies === null) loadReplies();
+    if (tab === 'lists' && listsData === null) loadLists();
+  }, [tab]);
+
+  async function loadPosts() {
+    setLoadingPosts(true);
+    try {
+      const rows = await API.getUserPosts(user.userId);
+      setPosts(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not load posts.', true);
+      setPosts([]);
+    } finally {
+      setLoadingPosts(false);
+    }
+  }
+
+  async function loadReplies() {
+    setLoadingReplies(true);
+    try {
+      const rows = await API.getUserReplies(user.userId);
+      setReplies(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not load replies.', true);
+      setReplies([]);
+    } finally {
+      setLoadingReplies(false);
+    }
+  }
+
+  async function loadLists() {
+    setLoadingLists(true);
+    try {
+      const data = await API.getFriendLists(user.userId);
+      setListsData(data);
+    } catch {
+      setListsData({ lists: [], cards: [] });
+    } finally {
+      setLoadingLists(false);
+    }
+  }
+
+  function renderPost(post) {
+    return (
+      <div key={post._id} className="post-card">
+        <div className="post-header">
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="socials-sub">{formatWhen(post.createdAt)}</div>
+          </div>
+        </div>
+        {post.text && <div className="post-text">{post.text}</div>}
+        {post.imageUrl && (
+          <a href={post.imageUrl} target="_blank" rel="noopener noreferrer" className="post-image-wrap">
+            <img src={post.imageUrl} alt="" className="post-image" loading="lazy" />
+          </a>
+        )}
+        {post.cardRef?.name && (
+          <div className="post-card-ref" onClick={() => onPreviewCard && onPreviewCard(post.cardRef)}>
+            {post.cardRef.imageUrl && <img src={post.cardRef.imageUrl} alt="" />}
+            <div>
+              <div className="sri-name">{post.cardRef.name}</div>
+              <div className="sri-sub">{[post.cardRef.game, post.cardRef.set].filter(Boolean).join(' · ')}</div>
+            </div>
+          </div>
+        )}
+        <div className="post-actions">
+          <span className="post-action">♡ {post.likes?.length || 0}</span>
+          <span className="post-action">💬 {post.comments?.length || 0}</span>
+        </div>
+      </div>
+    );
+  }
+
+  function renderReply(post) {
+    const userComments = (post.comments || []).filter(c => c.userId === user.userId);
+    if (!userComments.length) return null;
+    return (
+      <div key={post._id} className="post-card">
+        <div className="post-header">
+          {post.author?.profilePicture
+            ? <img className="socials-avatar" src={post.author.profilePicture} alt="" />
+            : <div className="socials-avatar socials-avatar-ph">{(post.author?.nickname || '?').slice(0, 1).toUpperCase()}</div>}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="socials-name">{post.author?.nickname || '(no nickname)'}</div>
+            <div className="socials-sub">{formatWhen(post.createdAt)}</div>
+          </div>
+        </div>
+        {post.text && <div className="post-text" style={{ opacity: 0.65, fontSize: 13 }}>{post.text}</div>}
+        {userComments.map((c, i) => (
+          <div key={i} className="post-comment" style={{ marginTop: 8, background: 'var(--bg2)', borderRadius: 6, padding: '8px 10px' }}>
+            <div className="post-comment-meta">
+              <span className="post-comment-author">{user.nickname || 'Anonymous'}</span>
+              <span className="post-comment-when">{formatWhen(c.deleted ? (c.deletedAt || c.createdAt) : c.createdAt)}</span>
+            </div>
+            {c.deleted
+              ? <div style={{ fontStyle: 'italic', opacity: 0.7 }}>{c.deletedBy === 'author' ? 'Comment removed by the post author.' : 'Comment removed by the commenter.'}</div>
+              : <div>{c.text}</div>}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  const visibleLists = listsData?.lists || [];
+  const listCards = listsData?.cards || [];
+  const activeList = visibleLists.find(l => l.listId === activeListId);
+
+  return (
+    <>
+      <div className="toolbar" style={{ alignItems: 'center' }}>
+        <button className="add-btn" type="button" onClick={onBack}>← {backLabel || 'Back'}</button>
+        <div className="search-view-title">{user.nickname || 'Anonymous'}</div>
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0 8px' }}>
+        {user.profilePicture
+          ? <img className="socials-avatar" src={user.profilePicture} alt="" style={{ width: 48, height: 48 }} />
+          : <div className="socials-avatar socials-avatar-ph" style={{ width: 48, height: 48, fontSize: 20 }}>{(user.nickname || '?').slice(0, 1).toUpperCase()}</div>}
+        <div>
+          <div style={{ fontWeight: 600, fontSize: 16 }}>{user.nickname || '(no nickname)'}</div>
+          <div style={{ color: 'var(--text3)', fontSize: 12 }}>{user.userId.slice(0, 12)}…</div>
+        </div>
+      </div>
+
+      <div className="socials-subtabs" style={{ marginBottom: 0 }}>
+        <button type="button" className={`socials-subtab${tab === 'posts' ? ' active' : ''}`} onClick={() => setTab('posts')}>Posts</button>
+        <button type="button" className={`socials-subtab${tab === 'replies' ? ' active' : ''}`} onClick={() => setTab('replies')}>Replies</button>
+        <button type="button" className={`socials-subtab${tab === 'lists' ? ' active' : ''}`} onClick={() => setTab('lists')}>Lists</button>
+      </div>
+
+      {tab === 'posts' && (
+        <div className="socials-section" style={{ paddingTop: 8 }}>
+          {loadingPosts ? <div className="loading-ring" /> : (
+            !posts || posts.length === 0 ? (
+              <div className="empty">
+                <div className="empty-icon">✦</div>
+                <h3>No posts yet</h3>
+              </div>
+            ) : (
+              <div className="post-list">{posts.map(renderPost)}</div>
+            )
+          )}
+        </div>
+      )}
+
+      {tab === 'replies' && (
+        <div className="socials-section" style={{ paddingTop: 8 }}>
+          {loadingReplies ? <div className="loading-ring" /> : (
+            !replies || replies.length === 0 ? (
+              <div className="empty">
+                <div className="empty-icon">💬</div>
+                <h3>No replies yet</h3>
+              </div>
+            ) : (
+              <div className="post-list">{replies.map(renderReply).filter(Boolean)}</div>
+            )
+          )}
+        </div>
+      )}
+
+      {tab === 'lists' && !activeListId && (
+        <div className="socials-section" style={{ paddingTop: 8 }}>
+          {loadingLists ? <div className="loading-ring" /> : (
+            visibleLists.length === 0 ? (
+              <div className="empty">
+                <div className="empty-icon">♦</div>
+                <h3>No public lists</h3>
+                <p style={{ marginTop: 8 }}>This user has no public lists to share.</p>
+              </div>
+            ) : (
+              <div className="list-pill-grid" style={{ marginTop: 16 }}>
+                {visibleLists.map(list => {
+                  const count = listCards.filter(c => String(c.listId) === list.listId).length;
+                  const hasLogo = !!list.logoUrl;
+                  return (
+                    <button
+                      key={list.listId}
+                      type="button"
+                      className={`list-pill-card${hasLogo ? ' has-logo' : ''}`}
+                      style={hasLogo ? { '--list-bg': `url(${list.logoUrl})` } : undefined}
+                      onClick={() => setActiveListId(list.listId)}
+                    >
+                      <div className="list-pill-logo">
+                        {hasLogo ? <img src={list.logoUrl} alt="" /> : <span className="list-pill-logo-placeholder">♦</span>}
+                      </div>
+                      <div className="list-pill-title">{list.name}</div>
+                      <div className="list-pill-meta">{count} card{count !== 1 ? 's' : ''}</div>
+                      <div className="list-pill-meta">{list.isWishlist ? 'Wishlist' : 'Collection'}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            )
+          )}
+        </div>
+      )}
+
+      {tab === 'lists' && activeListId && (
+        <>
+          <div className="toolbar" style={{ alignItems: 'center', marginTop: 10 }}>
+            <button className="add-btn" type="button" onClick={() => setActiveListId('')}>← Back to lists</button>
+            <div className="search-view-title">
+              {activeList?.name || 'List'} {activeList?.isWishlist ? '(Wishlist)' : '(Collection)'}
+            </div>
+          </div>
+          {listCards.filter(c => String(c.listId) === activeListId).length === 0 ? (
+            <div className="empty">
+              <div className="empty-icon">♦</div>
+              <h3>List is empty</h3>
+            </div>
+          ) : (
+            <div className="card-grid">
+              {listCards.filter(c => String(c.listId) === activeListId).map(card => (
+                <div key={card._id} className="card-item card-clickable" onClick={() => onPreviewCard && onPreviewCard(card)}>
+                  <div className="card-img-wrap">
+                    <CardImage card={card} />
+                  </div>
+                  <div className="card-body">
+                    <div className="card-name">{card.name}</div>
+                    <div className="card-set">{formatCardSet(card)}</div>
+                    <div className="card-tags">
+                      {card.condition && !activeList?.isWishlist && <span className="tag tag-cond">{card.condition}</span>}
+                      {!activeList?.isWishlist && card.quantity > 1 && <span className="tag tag-qty">×{card.quantity}</span>}
+                      {card.graded && <span className="tag tag-graded">◆ {[card.gradingCompany, card.grade].filter(Boolean).join(' ') || 'Graded'}</span>}
+                      {card.rarity && <span className={`tag ${rarityClass(card.rarity, card.game)}`}>{card.rarity}</span>}
+                      {card.language && card.language !== 'EN' && <span className="tag tag-lang">{card.language}</span>}
+                      {card.foil && <span className="tag tag-foil">✦ Foil</span>}
+                    </div>
+                    {card.notes && <div className="card-notes">"{card.notes}"</div>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideScope }) {
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(false);
   const [text, setText] = useState('');
@@ -410,17 +586,48 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
       return raw ? new Set(JSON.parse(raw)) : new Set();
     } catch { return new Set(); }
   });
+  const [confirmReportPost, setConfirmReportPost] = useState(null);
+  const [reportReason, setReportReason] = useState('');
+  const [reportNotes, setReportNotes] = useState('');
+  const [confirmDeletePost, setConfirmDeletePost] = useState(null);
+  const [confirmDeleteComment, setConfirmDeleteComment] = useState(null); // { post, comment }
+  const [undoComment, setUndoComment] = useState(null); // { post, comment, expiresAt }
+  const undoTimerRef = useRef(null);
   const fileInputRef = useRef(null);
   const myId = (typeof CLIENT_ID !== 'undefined') ? CLIENT_ID : '';
+  // Tracks post IDs already logged as impressions this session, to avoid
+  // spamming the server with duplicate writes while scrolling.
+  const impressionLoggedRef = useRef(new Set());
+
+  // ── User profile viewer ──────────────────────────────────────────────────
+  const [viewingUser, setViewingUser] = useState(null);
+
+  function openUserProfile(userId, nickname, profilePicture) {
+    setViewingUser({ userId, nickname: nickname || '', profilePicture: profilePicture || '' });
+  }
+
+  function closeUserProfile() {
+    setViewingUser(null);
+  }
 
   function persistUnlocked(next) {
     try { localStorage.setItem('tcgvault.unlockedPosts', JSON.stringify(Array.from(next))); } catch {}
   }
 
-  async function loadFeed() {
+  const [feedScope, setFeedScope] = useState(defaultScope || 'friends');
+  // For the global feed: "top" = algorithmic ranking, "recent" = chronological.
+  const [feedSort, setFeedSort] = useState(() => {
+    try { return localStorage.getItem('tcgvault.feedSort') || 'top'; } catch { return 'top'; }
+  });
+
+  async function loadFeed(scope, sortOverride) {
     setLoading(true);
     try {
-      const rows = await API.getFeed();
+      const activeScope = scope || feedScope;
+      const activeSort = sortOverride || feedSort;
+      // Global feed respects the Top/Recent toggle; friends feed is always chronological.
+      const ranked = activeScope === 'global' && activeSort === 'top';
+      const rows = await API.getFeed({ scope: activeScope, ranked });
       setPosts(Array.isArray(rows) ? rows : []);
     } catch (err) {
       showToast && showToast(err?.message || 'Could not load feed.', true);
@@ -429,7 +636,69 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
     }
   }
 
-  useEffect(() => { loadFeed(); onFeedViewed && onFeedViewed(); }, []);
+  function switchFeedScope(scope) {
+    setFeedScope(scope);
+    loadFeed(scope);
+  }
+
+  function switchFeedSort(sort) {
+    setFeedSort(sort);
+    try { localStorage.setItem('tcgvault.feedSort', sort); } catch {}
+    loadFeed(feedScope, sort);
+  }
+
+  useEffect(() => { loadFeed(defaultScope || 'friends'); onFeedViewed && onFeedViewed(); }, []);
+
+  // Impression tracking: observe post cards that scroll into view, batch-flush
+  // IDs to the server so the ranker can penalize repeats.
+  useEffect(() => {
+    if (!posts.length) return;
+    if (typeof IntersectionObserver === 'undefined') return;
+    const loggedRef = impressionLoggedRef.current;
+    const pending = new Set();
+    let flushTimer = null;
+
+    function flush() {
+      flushTimer = null;
+      if (!pending.size) return;
+      const batch = Array.from(pending);
+      pending.clear();
+      batch.forEach(id => loggedRef.add(id));
+      API.logImpressions(batch).catch(() => {
+        // On failure allow re-logging later this session
+        batch.forEach(id => loggedRef.delete(id));
+      });
+    }
+
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const id = entry.target.getAttribute('data-post-id');
+        if (!id || loggedRef.has(id) || pending.has(id)) continue;
+        // Require at least ~50% visible so quick scrolls don't log spam
+        if (entry.intersectionRatio < 0.5) continue;
+        pending.add(id);
+        observer.unobserve(entry.target);
+      }
+      if (pending.size && !flushTimer) flushTimer = setTimeout(flush, 2000);
+    }, { threshold: [0.5] });
+
+    const nodes = document.querySelectorAll('.post-card[data-post-id]');
+    nodes.forEach(n => {
+      const id = n.getAttribute('data-post-id');
+      if (id && !loggedRef.has(id)) observer.observe(n);
+    });
+
+    return () => {
+      observer.disconnect();
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flush();
+      } else if (pending.size) {
+        flush();
+      }
+    };
+  }, [posts]);
 
   async function submitPost() {
     const trimmed = text.trim();
@@ -508,20 +777,90 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
     }
   }
 
-  async function deletePost(post) {
-    if (!window.confirm('Delete this post?')) return;
+  async function deleteComment(post, comment) {
+    if (!comment?._id) return;
+    setConfirmDeleteComment({ post, comment });
+  }
+
+  async function doDeleteComment() {
+    const ctx = confirmDeleteComment;
+    setConfirmDeleteComment(null);
+    if (!ctx) return;
+    const { post, comment } = ctx;
     try {
-      const res = await API.deletePost(post._id);
-      if (res && !res.error) setPosts(list => list.filter(p => p._id !== post._id));
+      const saved = await API.deletePostComment(post._id, comment._id);
+      if (saved && !saved.error) {
+        setPosts(list => list.map(p => (p._id === post._id ? saved : p)));
+        // Show undo toast for 8 seconds.
+        if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+        setUndoComment({ postId: post._id, commentId: comment._id, expiresAt: Date.now() + 8000 });
+        undoTimerRef.current = setTimeout(() => setUndoComment(null), 8000);
+      } else {
+        throw new Error(saved?.error || 'Could not remove comment.');
+      }
     } catch (err) {
-      showToast && showToast(err?.message || 'Could not delete.', true);
+      showToast && showToast(err?.message || 'Could not remove comment.', true);
     }
   }
 
-  async function reportPost(post) {
-    if (!window.confirm('Report this post as inappropriate? It will be hidden from your feed.')) return;
+  async function undoDeleteComment() {
+    const ctx = undoComment;
+    if (!ctx) return;
+    setUndoComment(null);
+    if (undoTimerRef.current) { clearTimeout(undoTimerRef.current); undoTimerRef.current = null; }
     try {
-      const res = await API.reportPost(post._id);
+      const saved = await API.restorePostComment(ctx.postId, ctx.commentId);
+      if (saved && !saved.error) {
+        setPosts(list => list.map(p => (p._id === ctx.postId ? saved : p)));
+      } else {
+        throw new Error(saved?.error || 'Could not restore comment.');
+      }
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not restore comment.', true);
+    }
+  }
+
+  async function deletePost(post) {
+    setConfirmDeletePost(post);
+  }
+
+  async function doDeletePost(post) {
+    setConfirmDeletePost(null);
+    // Optimistically remove from list
+    setPosts(list => list.filter(p => p._id !== post._id));
+    // Give the user a timed undo window
+    let undone = false;
+    const undoTimer = setTimeout(async () => {
+      if (undone) return;
+      try {
+        const res = await API.deletePost(post._id);
+        if (res?.error) {
+          // Deletion failed — restore post
+          setPosts(list => [post, ...list].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)));
+          showToast && showToast(res.error, true);
+        }
+      } catch (err) {
+        setPosts(list => [post, ...list].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)));
+        showToast && showToast(err?.message || 'Could not delete.', true);
+      }
+    }, 5000);
+    showToast && showToast(
+      'Post deleted.',
+      false,
+      { label: 'Undo', onClick: () => { undone = true; clearTimeout(undoTimer); setPosts(list => [post, ...list].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))); } }
+    );
+  }
+
+  async function reportPost(post) {
+    setReportReason('');
+    setReportNotes('');
+    setConfirmReportPost(post);
+  }
+
+  async function doReportPost(post, reason, notes) {
+    setConfirmReportPost(null);
+    try {
+      const res = await API.reportPost(post._id, reason, notes);
       if (res && !res.error) {
         setPosts(list => list.map(p => {
           if (p._id !== post._id) return p;
@@ -537,6 +876,24 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
     }
   }
 
+  async function unreportPost(post) {
+    try {
+      const res = await API.unreportPost(post._id);
+      if (res && !res.error) {
+        setPosts(list => list.map(p => {
+          if (p._id !== post._id) return p;
+          const reports = (p.reports || []).filter(id => id !== myId);
+          return { ...p, reports };
+        }));
+        showToast && showToast('Report removed.');
+      } else {
+        throw new Error(res?.error || 'Could not undo report.');
+      }
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not undo report.', true);
+    }
+  }
+
   function toggleUnlock(postId) {
     setUnlockedPosts(prev => {
       const next = new Set(prev);
@@ -547,19 +904,18 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
     });
   }
 
-  function formatWhen(iso) {
-    if (!iso) return '';
-    const d = new Date(iso);
-    const diff = (Date.now() - d.getTime()) / 1000;
-    if (diff < 60) return 'just now';
-    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-    if (diff < 86400 * 7) return `${Math.floor(diff / 86400)}d ago`;
-    return d.toLocaleDateString();
-  }
-
   return (
     <>
+      {viewingUser ? (
+        <UserProfileView
+          user={viewingUser}
+          onBack={closeUserProfile}
+          backLabel="Back to feed"
+          showToast={showToast}
+          onPreviewCard={onPreviewCard}
+        />
+      ) : (
+      <>
       <div className="socials-section">
         <h3 className="socials-heading">New post</h3>
         <div className="post-composer">
@@ -614,12 +970,48 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
       </div>
 
       <div className="socials-section">
-        <h3 className="socials-heading">Feed</h3>
+        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:10, gap:8, flexWrap:'wrap' }}>
+          <h3 className="socials-heading" style={{ marginBottom:0 }}>Feed</h3>
+          <div style={{ display:'flex', alignItems:'center', gap:8, flexWrap:'wrap' }}>
+            {feedScope === 'global' && (
+              <div className="feed-scope-pills" role="tablist" aria-label="Feed sort">
+                <button
+                  type="button"
+                  className={`feed-scope-pill${feedSort === 'top' ? ' active' : ''}`}
+                  onClick={() => switchFeedSort('top')}
+                  aria-pressed={feedSort === 'top'}
+                  title="Personalized ranking based on recency, engagement, and your interests"
+                >Top</button>
+                <button
+                  type="button"
+                  className={`feed-scope-pill${feedSort === 'recent' ? ' active' : ''}`}
+                  onClick={() => switchFeedSort('recent')}
+                  aria-pressed={feedSort === 'recent'}
+                  title="Newest posts first"
+                >Recent</button>
+              </div>
+            )}
+            {!hideScope && (
+              <div className="feed-scope-pills">
+                <button
+                  type="button"
+                  className={`feed-scope-pill${feedScope === 'global' ? ' active' : ''}`}
+                  onClick={() => switchFeedScope('global')}
+                >Your Feed</button>
+                <button
+                  type="button"
+                  className={`feed-scope-pill${feedScope === 'friends' ? ' active' : ''}`}
+                  onClick={() => switchFeedScope('friends')}
+                >Friend Feed</button>
+              </div>
+            )}
+          </div>
+        </div>
         {loading && posts.length === 0 ? <div className="loading-ring" /> : posts.length === 0 ? (
           <div className="empty">
             <div className="empty-icon">✦</div>
             <h3>Nothing here yet</h3>
-            <p style={{ marginTop:8 }}>Add friends or post something to start your feed.</p>
+            <p style={{ marginTop:8 }}>{feedScope === 'friends' ? 'Add friends or post something to start your feed.' : 'No posts yet. Be the first!'}</p>
           </div>
         ) : (
           <div className="post-list">
@@ -631,13 +1023,15 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
               const isMine = post.userId === myId;
               const isCensored = reportedByMe && !unlockedPosts.has(post._id);
               return (
-                <div key={post._id} className={`post-card${isCensored ? ' post-censored' : ''}`}>
+                <div key={post._id} data-post-id={post._id} className={`post-card${isCensored ? ' post-censored' : ''}`}>
                   <div className="post-header">
                     {post.author?.profilePicture
                       ? <img className="socials-avatar" src={post.author.profilePicture} alt="" />
                       : <div className="socials-avatar socials-avatar-ph">{(post.author?.nickname || '?').slice(0,1).toUpperCase()}</div>}
                     <div style={{ flex:1, minWidth:0 }}>
-                      <div className="socials-name">{post.author?.nickname || '(no nickname)'}</div>
+                      {post.userId === myId
+                        ? <div className="socials-name">{post.author?.nickname || '(no nickname)'}</div>
+                        : <button type="button" className="post-author-btn" onClick={() => openUserProfile(post.userId, post.author?.nickname, post.author?.profilePicture)}>{post.author?.nickname || '(no nickname)'}</button>}
                       <div className="socials-sub">{formatWhen(post.createdAt)}</div>
                     </div>
                     {isMine && (
@@ -665,7 +1059,7 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
                       {post.cardRef?.name && (
                         <div
                           className="post-card-ref"
-                          onClick={() => onPreviewCard && onPreviewCard(post.cardRef)}
+                          onClick={() => { API.logFeedEvent(post._id, 'cardClick'); onPreviewCard && onPreviewCard(post.cardRef); }}
                         >
                           {post.cardRef.imageUrl && <img src={post.cardRef.imageUrl} alt="" />}
                           <div>
@@ -688,17 +1082,21 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
                     <button
                       type="button"
                       className="post-action"
-                      onClick={() => setOpenComments(o => ({ ...o, [post._id]: !o[post._id] }))}
+                      onClick={() => setOpenComments(o => {
+                        const willOpen = !o[post._id];
+                        if (willOpen) API.logFeedEvent(post._id, 'expand');
+                        return { ...o, [post._id]: willOpen };
+                      })}
                     >
                       💬 {comments.length}
                     </button>
                     {reportedByMe ? (
                       <button
                         type="button"
-                        className="post-action"
-                        onClick={() => toggleUnlock(post._id)}
+                        className="post-action post-action-report"
+                        onClick={() => unreportPost(post)}
                       >
-                        {unlockedPosts.has(post._id) ? '🙈 Re-hide' : '👁 Unlock'}
+                        ⚑ Undo Report
                       </button>
                     ) : (
                       !isMine && (
@@ -715,15 +1113,42 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
 
                   {commentsOpen && (
                     <div className="post-comments">
-                      {comments.map((c, idx) => (
-                        <div key={idx} className="post-comment">
-                          <div className="post-comment-meta">
-                            <span className="post-comment-author">{c.userId === myId ? 'You' : (c.userId.slice(0,8) + '…')}</span>
-                            <span className="post-comment-when">{formatWhen(c.createdAt)}</span>
+                      {comments.map((c, idx) => {
+                        const canDelete = !c.deleted && (c.userId === myId || post.userId === myId);
+                        if (c.deleted) {
+                          const tombstone = c.deletedBy === 'author'
+                            ? 'Comment removed by the post author.'
+                            : 'Comment removed by the commenter.';
+                          return (
+                            <div key={c._id || idx} className="post-comment post-comment-deleted">
+                              <div className="post-comment-meta">
+                                <span className="post-comment-when">{formatWhen(c.deletedAt || c.createdAt)}</span>
+                              </div>
+                              <div style={{ fontStyle: 'italic', opacity: 0.7 }}>{tombstone}</div>
+                            </div>
+                          );
+                        }
+                        return (
+                          <div key={c._id || idx} className="post-comment">
+                            <div className="post-comment-meta">
+                              {c.userId === myId
+                                ? <span className="post-comment-author">You</span>
+                                : <button type="button" className="post-author-btn" onClick={() => openUserProfile(c.userId, c.authorNickname, '')}>{c.authorNickname || 'Anonymous'}</button>}
+                              <span className="post-comment-when">{formatWhen(c.createdAt)}</span>
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  className="post-comment-delete"
+                                  onClick={() => deleteComment(post, c)}
+                                  title={c.userId === myId ? 'Remove your comment' : 'Remove as post author'}
+                                  aria-label="Remove comment"
+                                >×</button>
+                              )}
+                            </div>
+                            <div>{c.text}</div>
                           </div>
-                          <div>{c.text}</div>
-                        </div>
-                      ))}
+                        );
+                      })}
                       <div className="post-comment-composer">
                         <input
                           className="search-input"
@@ -749,6 +1174,81 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed }) {
           </div>
         )}
       </div>
+      </>
+      )}
+      {confirmReportPost && (
+        <div className="overlay" onClick={e => e.target === e.currentTarget && setConfirmReportPost(null)}>
+          <div className="modal">
+            <h2>Report post?</h2>
+            <p style={{ marginBottom: 12, color: 'var(--text2)', fontSize: 14 }}>
+              This post will be marked as inappropriate and hidden from your feed.
+            </p>
+            <div className="field" style={{ marginBottom: 12 }}>
+              <label>Reason</label>
+              <select value={reportReason} onChange={e => setReportReason(e.target.value)}>
+                <option value="">Select a reason…</option>
+                <option value="spam">Spam or misleading</option>
+                <option value="harassment">Harassment or bullying</option>
+                <option value="hate">Hate speech or discrimination</option>
+                <option value="inappropriate">Inappropriate content</option>
+                <option value="misinformation">Misinformation</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <div className="field" style={{ marginBottom: 16 }}>
+              <label>Additional notes <span style={{ color: 'var(--text3)', fontWeight: 400 }}>(optional)</span></label>
+              <textarea
+                value={reportNotes}
+                onChange={e => setReportNotes(e.target.value)}
+                maxLength={500}
+                rows={3}
+                placeholder="Any additional context…"
+                style={{ resize: 'vertical', minHeight: 64 }}
+              />
+            </div>
+            <div className="modal-actions">
+              <button type="button" className="btn-cancel" onClick={() => setConfirmReportPost(null)}>Cancel</button>
+              <button type="button" className="btn-danger" onClick={() => doReportPost(confirmReportPost, reportReason, reportNotes)}>Report</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {confirmDeletePost && (
+        <div className="overlay" onClick={e => e.target === e.currentTarget && setConfirmDeletePost(null)}>
+          <div className="modal">
+            <h2>Delete post?</h2>
+            <p style={{ marginBottom: 16, color: 'var(--text2)', fontSize: 14 }}>
+              This will permanently delete your post. You'll have 5 seconds to undo after confirming.
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="btn-cancel" onClick={() => setConfirmDeletePost(null)}>Cancel</button>
+              <button type="button" className="btn-danger" onClick={() => doDeletePost(confirmDeletePost)}>Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {confirmDeleteComment && (
+        <div className="overlay" onClick={e => e.target === e.currentTarget && setConfirmDeleteComment(null)}>
+          <div className="modal">
+            <h2>Remove comment?</h2>
+            <p style={{ marginBottom: 16, color: 'var(--text2)', fontSize: 14 }}>
+              {confirmDeleteComment.comment.userId === myId
+                ? 'Your comment will be hidden from the feed. You can undo for a few seconds.'
+                : 'As the post author, you can remove this comment. You can undo for a few seconds.'}
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="btn-cancel" onClick={() => setConfirmDeleteComment(null)}>Cancel</button>
+              <button type="button" className="btn-danger" onClick={doDeleteComment}>Remove</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {undoComment && (
+        <div className="undo-toast" role="status" aria-live="polite">
+          <span>Comment removed.</span>
+          <button type="button" className="undo-toast-btn" onClick={undoDeleteComment}>Undo</button>
+        </div>
+      )}
     </>
   );
 }

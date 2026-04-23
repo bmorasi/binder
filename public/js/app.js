@@ -102,7 +102,6 @@ function App() {
     },
   };
   const THEME_VAR_KEYS = Object.keys(THEME_PRESETS.obsidian);
-  const PREVIEW_VARIANT_LANGUAGES = ['EN', 'JP', 'KO', 'ZH', 'FR', 'DE'];
 
   function normalizeHex(value, fallback) {
     const raw = String(value || '').trim();
@@ -160,6 +159,41 @@ function App() {
       return 'obsidian';
     }
   });
+  const [currency, setCurrency] = useState(() => {
+    const valid = ['usd','eur','gbp','jpy','cad','aud'];
+    try {
+      const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
+      if (valid.includes(data?.currency)) return data.currency;
+    } catch {}
+    // Infer from browser locale when no saved preference exists.
+    try {
+      const localeCurrency = (
+        new Intl.NumberFormat().resolvedOptions().currency ||
+        new Intl.NumberFormat(navigator.language).resolvedOptions().currency ||
+        ''
+      ).toLowerCase();
+      if (valid.includes(localeCurrency)) return localeCurrency;
+      // Fallback: map region from locale tag (e.g. "en-GB" → "gbp")
+      const region = (navigator.language || '').split('-')[1]?.toUpperCase();
+      const regionMap = {
+        US: 'usd', CA: 'cad', AU: 'aud', NZ: 'aud',
+        GB: 'gbp', JP: 'jpy',
+        DE: 'eur', FR: 'eur', IT: 'eur', ES: 'eur', NL: 'eur',
+        BE: 'eur', AT: 'eur', PT: 'eur', IE: 'eur', FI: 'eur',
+        GR: 'eur', LU: 'eur', SK: 'eur', SI: 'eur', EE: 'eur',
+        LV: 'eur', LT: 'eur', CY: 'eur', MT: 'eur',
+      };
+      if (regionMap[region]) return regionMap[region];
+    } catch {}
+    return 'usd';
+  });
+  const [exchangeRates, setExchangeRates] = useState(() => {
+    try {
+      const cached = JSON.parse(localStorage.getItem('tcgvault.exchangeRates') || 'null');
+      if (cached && Date.now() - cached.fetchedAt < 6 * 60 * 60 * 1000) return cached.rates;
+    } catch {}
+    return null;
+  });
   const [customTheme, setCustomTheme] = useState(() => {
     try {
       const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -183,10 +217,14 @@ function App() {
   const [nickname, setNickname] = useState(() => getNickname());
   const [profilePicture, setProfilePicture] = useState(() => getProfilePicture());
   const [modal, setModal] = useState(null);
+  const [pendingSearchQuery, setPendingSearchQuery] = useState(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [profileShareOpen, setProfileShareOpen] = useState(false);
   const [createListOpen, setCreateListOpen] = useState(false);
-  const [previewState, setPreviewState] = useState(null);
+  const [previewCard, setPreviewCard] = useState(null);
+  const [previewVariants, setPreviewVariants] = useState([]);
+  const openPreview = (card, variants) => { setPreviewCard(card); setPreviewVariants(Array.isArray(variants) ? variants : []); };
+  const [tutorialOpen, setTutorialOpen] = useState(() => !localStorage.getItem('tcgvault.tutorialDone'));
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
   const [filterGame, setFilterGame] = useState('');
@@ -220,14 +258,16 @@ function App() {
   });
   const [connected, setConnected] = useState(false);
   const [newIds, setNewIds] = useState(new Set());
-  const [toast, setToast] = useState({ msg:'', err:false });
+  const [toast, setToast] = useState({ msg:'', err:false, action:null });
   const toastRef = useRef();
-  const previewVariantsCacheRef = useRef(new Map());
-  const previewVariantsRequestRef = useRef(0);
   const [pendingAddCard, setPendingAddCard] = useState(null); // { card, defaultListId }
   const [logoModalList, setLogoModalList] = useState(null);
   const [friendRequestCount, setFriendRequestCount] = useState(0);
   const [newPostsCount, setNewPostsCount] = useState(0);
+  const [notifPanelOpen, setNotifPanelOpen] = useState(false);
+  const [notifItems, setNotifItems] = useState([]);
+  const [notifUnread, setNotifUnread] = useState(0);
+  const [notifLoading, setNotifLoading] = useState(false);
 
   const manualListByName = new Map(manualLists.map(item => [item.name.toLowerCase(), item]));
   function getCardListId(card) {
@@ -306,8 +346,23 @@ function App() {
   } = useSearchState({ cards, isWishlistCard });
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ tab, activeList, targetList, manualLists, theme, customTheme }));
-  }, [tab, activeList, targetList, manualLists, theme, customTheme]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ tab, activeList, targetList, manualLists, theme, customTheme, currency }));
+  }, [tab, activeList, targetList, manualLists, theme, customTheme, currency]);
+
+  // Fetch exchange rates from Frankfurter (free, no key). Rates are relative to 1 EUR.
+  useEffect(() => {
+    const RATES_KEY = 'tcgvault.exchangeRates';
+    const TTL = 6 * 60 * 60 * 1000; // 6 hours
+    const cached = (() => { try { return JSON.parse(localStorage.getItem(RATES_KEY) || 'null'); } catch { return null; } })();
+    if (cached && Date.now() - cached.fetchedAt < TTL) { setExchangeRates(cached.rates); return; }
+    fetch('/api/exchange-rates')
+      .then(r => r.ok ? r.json() : Promise.reject())
+      .then(rates => {
+        localStorage.setItem(RATES_KEY, JSON.stringify({ rates, fetchedAt: Date.now() }));
+        setExchangeRates(rates);
+      })
+      .catch(() => {}); // silently fail - component shows raw values
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -409,10 +464,63 @@ function App() {
     return () => { cancelled = true; clearInterval(id); };
   }, []);
 
-  function showToast(msg, err=false) {
-    setToast({ msg, err });
+  // Poll notification inbox unread count every 60s.
+  useEffect(() => {
+    let cancelled = false;
+    async function refreshInbox() {
+      try {
+        const res = await API.getNotificationInbox({ limit: 50 });
+        if (cancelled || !res || res.error) return;
+        setNotifItems(res.items || []);
+        setNotifUnread(res.unreadCount || 0);
+      } catch {}
+    }
+    refreshInbox();
+    const id = setInterval(refreshInbox, 60000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, []);
+
+  async function openNotifPanel() {
+    setNotifPanelOpen(true);
+    setNotifLoading(true);
+    try {
+      const res = await API.getNotificationInbox({ limit: 50 });
+      if (res && !res.error) {
+        setNotifItems(res.items || []);
+        setNotifUnread(res.unreadCount || 0);
+      }
+    } catch {}
+    setNotifLoading(false);
+  }
+
+  async function handleMarkNotifRead(ids) {
+    try {
+      await API.markNotificationsRead(ids);
+      setNotifItems(prev => prev.map(n => ids.includes(n._id) ? { ...n, read: true } : n));
+      setNotifUnread(prev => Math.max(0, prev - ids.length));
+    } catch {}
+  }
+
+  async function handleMarkAllNotifRead() {
+    try {
+      await API.markAllNotificationsRead();
+      setNotifItems(prev => prev.map(n => ({ ...n, read: true })));
+      setNotifUnread(0);
+    } catch {}
+  }
+
+  async function handleClearAllNotifs() {
+    try {
+      await API.clearAllNotifications();
+      setNotifItems([]);
+      setNotifUnread(0);
+    } catch {}
+  }
+
+  function showToast(msg, err=false, action=null) {
+    setToast({ msg, err, action });
     clearTimeout(toastRef.current);
-    toastRef.current = setTimeout(() => setToast({ msg:'', err:false }), 2400);
+    toastRef.current = setTimeout(() => setToast({ msg:'', err:false, action:null }), action ? 5000 : 2400);
   }
 
   function handleRenameNickname(name) {
@@ -430,131 +538,6 @@ function App() {
     if (!a || !b) return false;
     if (a.apiId && b.apiId) return a.apiId === b.apiId;
     return a.name === b.name && a.set === b.set && a.game === b.game;
-  }
-
-  function normalizeCardText(value) {
-    return String(value || '')
-      .trim()
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, '');
-  }
-
-  function normalizeCardNumber(value) {
-    return String(value || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-  }
-
-  function buildPreviewVariantCacheKey(card) {
-    return [
-      String(card?.game || ''),
-      String(card?.setCode || card?.set || ''),
-      String(card?.apiId || '-'),
-      normalizeCardText(card?.name) || '-',
-      normalizeCardNumber(card?.number) || '-',
-      PREVIEW_VARIANT_LANGUAGES.join(','),
-    ].join('|');
-  }
-
-  function closeCardDetails() {
-    previewVariantsRequestRef.current += 1;
-    setPreviewState(null);
-  }
-
-  function selectPreviewLanguage(language) {
-    setPreviewState((prev) => {
-      if (!prev) return prev;
-      if (!language) return prev;
-      return { ...prev, activeLanguage: language };
-    });
-  }
-
-  async function openCardDetails(card) {
-    if (!card) return;
-    const cacheKey = buildPreviewVariantCacheKey(card);
-    const requestId = ++previewVariantsRequestRef.current;
-    const cached = previewVariantsCacheRef.current.get(cacheKey) || null;
-
-    if (cached) {
-      const active = cached.availableLanguages?.includes('EN') ? 'EN' : (cached.defaultLanguage || card.language || 'EN');
-      setPreviewState({
-        ...cached,
-        baseCard: card,
-        activeLanguage: active,
-        loading: false,
-        error: '',
-      });
-      return;
-    }
-
-    setPreviewState({
-      baseCard: card,
-      activeLanguage: 'EN',
-      requestedLanguages: [...PREVIEW_VARIANT_LANGUAGES],
-      availableLanguages: card?.language ? [String(card.language).toUpperCase()] : [],
-      unavailableLanguages: [],
-      variantsByLanguage: {
-        [String(card?.language || 'EN').toUpperCase()]: card,
-      },
-      defaultLanguage: 'EN',
-      loading: true,
-      error: '',
-    });
-
-    try {
-      const response = await API.getSetCardVariants({
-        game: card.game,
-        setCode: card.setCode || '',
-        setName: card.set || '',
-        cardId: card.apiId || '',
-        name: card.name || '',
-        number: card.number || '',
-        languages: PREVIEW_VARIANT_LANGUAGES,
-      });
-      if (requestId !== previewVariantsRequestRef.current) return;
-
-      const mergedVariants = {
-        ...(response?.variantsByLanguage || {}),
-      };
-      const seedLanguage = String(card?.language || 'EN').toUpperCase();
-      if (!mergedVariants[seedLanguage]) mergedVariants[seedLanguage] = card;
-      if (!mergedVariants.EN && seedLanguage === 'EN') mergedVariants.EN = card;
-
-      const availableLanguages = Array.from(new Set([
-        ...(Array.isArray(response?.availableLanguages) ? response.availableLanguages : []),
-        ...Object.entries(mergedVariants)
-          .filter(([, value]) => !!value)
-          .map(([lang]) => lang),
-      ]));
-
-      const requestedLanguages = Array.isArray(response?.requestedLanguages)
-        ? response.requestedLanguages
-        : [...PREVIEW_VARIANT_LANGUAGES];
-      const unavailableLanguages = requestedLanguages.filter((lang) => !mergedVariants[lang]);
-      const defaultLanguage = availableLanguages.includes('EN') ? 'EN' : (response?.defaultLanguage || availableLanguages[0] || 'EN');
-
-      const payload = {
-        baseCard: card,
-        requestedLanguages,
-        availableLanguages,
-        unavailableLanguages,
-        variantsByLanguage: mergedVariants,
-        defaultLanguage,
-        languageErrors: response?.languageErrors || {},
-      };
-      previewVariantsCacheRef.current.set(cacheKey, payload);
-      setPreviewState({ ...payload, activeLanguage: defaultLanguage, loading: false, error: '' });
-    } catch (err) {
-      if (requestId !== previewVariantsRequestRef.current) return;
-      setPreviewState((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          loading: false,
-          error: String(err?.message || 'Unable to load language variants.'),
-        };
-      });
-    }
   }
 
   function findExistingCard(card, listId) {
@@ -586,9 +569,17 @@ function App() {
       gradingCompany: (!list.isWishlist && options?.graded) ? String(options?.gradingCompany || '') : '',
     };
     try {
-      const saved = await API.addCard(payload);
+      const existingId = card._id || findExistingCard(card, listId)?._id;
+      let saved;
+      if (existingId) {
+        const { _id, ...updateData } = payload;
+        saved = await API.updateCard(existingId, updateData);
+      } else {
+        const { _id, ...insertData } = payload;
+        saved = await API.addCard(insertData);
+      }
       if (!saved || saved.error) throw new Error(saved?.error || 'Could not add card.');
-      setCards(p => p.some(c => c._id === saved._id) ? p : [saved, ...p]);
+      setCards(p => p.some(c => c._id === saved._id) ? p.map(c => c._id === saved._id ? saved : c) : [saved, ...p]);
       showToast(`${card.name} added to ${list.name}.`);
       return saved;
     } catch (err) {
@@ -633,7 +624,7 @@ function App() {
 
   async function removeCardFromList(card, listId) {
     const list = lists.find(l => l.id === listId);
-    const existing = findExistingCard(card, listId);
+    const existing = card._id ? card : findExistingCard(card, listId);
     if (!existing) {
       showToast(`${card.name} not found in ${list?.name || 'this list'}.`, true);
       return;
@@ -761,20 +752,42 @@ function App() {
   async function deleteList(listId) {
     const list = lists.find(l => l.id === listId);
     if (!list) return;
-    if (!window.confirm(`Delete the list “${list.name}”? This will remove all cards in that collection.`)) return;
     const cardsToRemove = cards.filter(c => getCardListId(c) === listId);
-    try {
-      await Promise.all(cardsToRemove.map(card => API.deleteCard(card._id)));
-    } catch {
-      showToast('Could not remove all cards from the list.', true);
-      return;
-    }
+    // Optimistically remove from UI
     setCards(p => p.filter(c => c.listId !== listId));
     setManualLists(p => p.filter(item => item.id !== listId));
     const remainingLists = lists.filter(item => item.id !== listId);
     setActiveList(remainingLists[0]?.id || '');
     if (targetList === listId) setTargetList(remainingLists[0]?.id || '');
-    showToast(`Deleted list ${list.name}.`);
+    let undone = false;
+    const undoTimer = setTimeout(async () => {
+      if (undone) return;
+      try {
+        await Promise.all(cardsToRemove.map(card => API.deleteCard(card._id)));
+      } catch {
+        // Restore on failure
+        setCards(p => [...cardsToRemove, ...p]);
+        setManualLists(p => [list, ...p]);
+        showToast('Could not delete list.', true);
+      }
+    }, 5000);
+    showToast(
+      `Deleted list "${list.name}".`,
+      false,
+      {
+        label: 'Undo',
+        onClick: () => {
+          undone = true;
+          clearTimeout(undoTimer);
+          setCards(p => [...cardsToRemove, ...p]);
+          setManualLists(p => {
+            const without = p.filter(item => item.id !== listId);
+            return [list, ...without];
+          });
+          setActiveList(listId);
+        },
+      }
+    );
   }
 
   async function saveCard(cardData) {
@@ -806,7 +819,22 @@ function App() {
         connected={connected}
         nickname={nickname}
         profilePicture={profilePicture}
+        onOpenSettings={() => setTab('settings')}
+        onNotificationsClick={openNotifPanel}
+        notificationCount={notifUnread}
       />
+      {notifPanelOpen && (
+        <NotificationPanel
+          items={notifItems}
+          unreadCount={notifUnread}
+          loading={notifLoading}
+          onMarkRead={handleMarkNotifRead}
+          onMarkAllRead={handleMarkAllNotifRead}
+          onClearAll={handleClearAllNotifs}
+          onClose={() => setNotifPanelOpen(false)}
+          onNavigate={setTab}
+        />
+      )}
 
       <AppTabs
         tab={tab}
@@ -815,6 +843,8 @@ function App() {
         friendRequestCount={friendRequestCount}
         socialBadge={friendRequestCount + newPostsCount}
       />
+
+      <BackToTop />
 
       {tab === 'search' && (
         <SearchTab
@@ -858,34 +888,29 @@ function App() {
           resetSearchViewForSourceChange={resetSearchViewForSourceChange}
           getOwnedCountForSet={getOwnedCountForSet}
           isInList={isInList}
+          getExistingCard={findExistingCard}
           addCardToList={openAddCardConfirm}
           removeCardFromList={removeCardFromList}
           onBackToSets={backToSetsFromCards}
-          onPreviewCard={openCardDetails}
+          onPreviewCard={openPreview}
+          onVariantsReady={setPreviewVariants}
           onOpenCreateList={() => setCreateListOpen(true)}
+          initialQuery={pendingSearchQuery}
+          onInitialQueryConsumed={() => setPendingSearchQuery(null)}
         />
       )}
 
       {tab === 'scanner' && (
-        <div className="empty scanner-wip">
-          <div className="empty-icon">🚧</div>
-          <h3>Scanner is under construction</h3>
-          <p style={{ marginTop: 8, maxWidth: 420, marginLeft: 'auto', marginRight: 'auto' }}>
-            We're still fine-tuning the card scanner. It isn't ready for use yet — please check back soon.
-          </p>
-        </div>
-      )}
-
-      {false && tab === 'scanner' && (
         <ScannerTab
           targetList={targetList}
           setTargetList={setTargetList}
           lists={lists}
           setManualLists={setManualLists}
           isInList={isInList}
+          getExistingCard={findExistingCard}
           addCardToList={openAddCardConfirm}
           removeCardFromList={removeCardFromList}
-          onPreviewCard={openCardDetails}
+          onPreviewCard={openPreview}
         />
       )}
 
@@ -916,10 +941,12 @@ function App() {
           setModal={setModal}
           newIds={newIds}
           removeCardFromList={removeCardFromList}
-          onPreviewCard={openCardDetails}
+          onPreviewCard={openPreview}
           onOpenCreateList={() => setCreateListOpen(true)}
           onEditListLogo={(list) => setLogoModalList(list)}
           onOpenShare={() => setShareOpen(true)}
+          currency={currency}
+          exchangeRates={exchangeRates}
         />
       )}
 
@@ -927,7 +954,7 @@ function App() {
         <SocialsTab
           nickname={nickname}
           showToast={showToast}
-          onPreviewCard={openCardDetails}
+          onPreviewCard={openPreview}
           newPostsCount={newPostsCount}
           onFeedViewed={() => {
             localStorage.setItem('tcgvault.lastSeenPosts', new Date().toISOString());
@@ -952,34 +979,32 @@ function App() {
           theme={theme}
           setTheme={setTheme}
           themeOptions={THEME_OPTIONS}
+          currency={currency}
+          setCurrency={setCurrency}
+          exchangeRates={exchangeRates}
           customTheme={customTheme}
           setCustomTheme={setCustomTheme}
           themePresets={THEME_PRESETS}
           onOpenProfileShare={() => setProfileShareOpen(true)}
+          onRedoTutorial={() => { localStorage.removeItem('tcgvault.tutorialDone'); setTutorialOpen(true); }}
+        />
+      )}
+
+      {tutorialOpen && (
+        <TutorialOverlay
+          onClose={() => setTutorialOpen(false)}
+          onNavigate={setTab}
         />
       )}
 
       {modal && (
         <CardModal mode={activeList} lists={lists}
-          initial={modal.initial} onSave={saveCard} onClose={() => setModal(null)} saving={saving} />
-      )}
-      {previewState && (
-        <CardDetailsModal
-          card={(previewState.variantsByLanguage?.[previewState.activeLanguage]) || previewState.baseCard}
-          onClose={closeCardDetails}
-          lists={lists}
-          defaultListId={targetList || getCardListId((previewState.variantsByLanguage?.[previewState.activeLanguage]) || previewState.baseCard) || lists[0]?.id || ''}
-          onAddCard={addCardToList}
-          activeLanguage={previewState.activeLanguage}
-          requestedLanguages={previewState.requestedLanguages || PREVIEW_VARIANT_LANGUAGES}
-          availableLanguages={previewState.availableLanguages || []}
-          unavailableLanguages={previewState.unavailableLanguages || []}
-          languageErrors={previewState.languageErrors || {}}
-          languageLoading={!!previewState.loading}
-          languageError={previewState.error || ''}
-          onSelectLanguage={selectPreviewLanguage}
+          initial={modal.initial} onSave={saveCard} onClose={() => setModal(null)} saving={saving}
+          onOpenSearch={(q) => { setModal(null); setPendingSearchQuery(q); setTab('search'); }}
+          onPreviewCard={(card) => { if (activeList) setTargetList(activeList); setPreviewCard(card); }}
         />
       )}
+      {previewCard && <CardDetailsModal card={previewCard} variants={previewVariants} onClose={() => { setPreviewCard(null); setPreviewVariants([]); }} lists={lists} allCards={cards} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} onRemoveCard={removeCardFromList} />}
       {shareOpen && <ShareModal listName={lists.find(l => l.id === activeList)?.name || ''} listId={activeList} itemCount={activeCards.length} onClose={() => setShareOpen(false)} manualLists={manualLists} />}
       {profileShareOpen && <ShareModal profile onClose={() => setProfileShareOpen(false)} manualLists={manualLists} nickname={nickname} />}
       {createListOpen && (
@@ -1027,7 +1052,18 @@ function App() {
           onClose={() => setLogoModalList(null)}
         />
       )}
-      {toast.msg && <div className={`toast${toast.err?' err':''}`}>{toast.msg}</div>}
+      {toast.msg && (
+        <div className={`toast${toast.err?' err':''}${toast.action?' has-action':''}`}>
+          {toast.msg}
+          {toast.action && (
+            <button
+              type="button"
+              className="toast-action-btn"
+              onClick={() => { clearTimeout(toastRef.current); setToast({ msg:'', err:false, action:null }); toast.action.onClick(); }}
+            >{toast.action.label}</button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

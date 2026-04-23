@@ -1,13 +1,23 @@
-function CardModal({ mode, lists = [], initial, onSave, onClose, saving }) {
+﻿function CardModal({ mode, lists = [], initial, onSave, onClose, saving, onOpenSearch, onPreviewCard }) {
   const defaultListId = initial?.listId || mode || lists[0]?.id || '';
   const defaultListName = initial?.list || lists.find(l => l.id === defaultListId)?.name || '';
   const blank = { name:'', set:'', setCode:'', game:'MTG', quantity:1, condition:'NM', language:'EN', foil:false, notes:'', priority:'medium', maxPrice:'', imageUrl:'', apiId:'', typeLine:'', rarity:'', description:'', list: defaultListName, listId: defaultListId, graded:false, grade:'', gradingCompany:'' };
   const [form, setForm]           = useState(initial ? { ...blank, ...initial } : blank);
-  const [manualMode, setManualMode] = useState(!!initial);
   const [selectedList, setSelectedList] = useState(defaultListId);
   const [selectedCard, setSelectedCard] = useState(
     initial?.imageUrl ? { name:initial.name, set:initial.set, imageUrl:initial.imageUrl, rarity:initial.rarity, typeLine:initial.typeLine } : null
   );
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchGame, setSearchGame] = useState('All');
+  const [cardAutoCompleteOpen, setCardAutoCompleteOpen] = useState(false);
+  const [cardSuggestions, setCardSuggestions] = useState([]);
+  const [cardSuggestionsLoading, setCardSuggestionsLoading] = useState(false);
+  const [cardAutoCompleteQuery, setCardAutoCompleteQuery] = useState('');
+  const cardSuggestAbortRef = useRef(null);
+  const cardSuggestCacheRef = useRef(new Map());
+  const cardSuggestPrefetchInFlightRef = useRef(new Set());
+  const cardSuggestRequestIdRef = useRef(0);
+  const lastCardSuggestRef = useRef({ q: '', results: [] });
   const [marketPriceLoading, setMarketPriceLoading] = useState(false);
   const [marketPriceError, setMarketPriceError] = useState('');
   const [marketPriceHint, setMarketPriceHint] = useState('');
@@ -37,12 +47,10 @@ function CardModal({ mode, lists = [], initial, onSave, onClose, saving }) {
       list:     activeList?.name || p.list,
       listId:   selectedList,
     }));
-    setManualMode(true);
   }
 
   function clearCard() {
     setSelectedCard(null);
-    setManualMode(false);
     setForm(p => ({ ...p, name:'', set:'', imageUrl:'', apiId:'', typeLine:'', rarity:'', description:'' }));
   }
 
@@ -71,30 +79,243 @@ function CardModal({ mode, lists = [], initial, onSave, onClose, saving }) {
     }
   }
 
+  function getCachedPrefixSuggestions(cache, gameKey, q, maxItems = 8) {
+    const normalizedQ = String(q || '').toLowerCase();
+    for (let i = normalizedQ.length - 1; i >= 2; i -= 1) {
+      const prefixKey = `${gameKey}|${normalizedQ.slice(0, i)}`;
+      const cached = cache.get(prefixKey);
+      if (!Array.isArray(cached) || !cached.length) continue;
+      return cached.filter((card) => String(card?.name || '').toLowerCase().includes(normalizedQ)).slice(0, maxItems);
+    }
+    return [];
+  }
+
+  function dedupeSuggestions(list = [], maxItems = 8) {
+    const deduped = [];
+    const seen = new Set();
+    for (const card of list) {
+      const key = `${card?.name || ''}|${card?.set || ''}|${card?.game || ''}`;
+      if (!card?.name || seen.has(key)) continue;
+      seen.add(key);
+      deduped.push(card);
+      if (deduped.length >= maxItems) break;
+    }
+    return deduped;
+  }
+
+  function balanceSuggestionsByGame(list = [], maxItems = 8) {
+    const grouped = new Map();
+    for (const card of dedupeSuggestions(list, 120)) {
+      const game = String(card?.game || 'Unknown');
+      if (!grouped.has(game)) grouped.set(game, []);
+      grouped.get(game).push(card);
+    }
+    const games = Array.from(grouped.keys());
+    const balanced = [];
+    while (balanced.length < maxItems && games.length) {
+      let progressed = false;
+      for (const game of games) {
+        const queue = grouped.get(game) || [];
+        if (!queue.length) continue;
+        balanced.push(queue.shift());
+        progressed = true;
+        if (balanced.length >= maxItems) break;
+      }
+      if (!progressed) break;
+    }
+    return dedupeSuggestions(balanced, maxItems);
+  }
+
+  function getLikelyNextQueries(q, results = [], maxItems = 2) {
+    const normalizedQ = String(q || '').toLowerCase();
+    if (normalizedQ.length < 2) return [];
+    const counts = new Map();
+    for (const card of results || []) {
+      const name = String(card?.name || '').toLowerCase();
+      if (!name.startsWith(normalizedQ)) continue;
+      const nextChar = name.charAt(normalizedQ.length);
+      if (!nextChar || !/[a-z0-9]/.test(nextChar)) continue;
+      counts.set(nextChar, (counts.get(nextChar) || 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).slice(0, maxItems).map(([ch]) => `${q}${ch}`);
+  }
+
+  async function prefetchLikelyCardSuggestions(q, seedResults, gameKey, allGames) {
+    const nextQueries = getLikelyNextQueries(q, seedResults, 2);
+    if (!nextQueries.length) return;
+    for (const nextQ of nextQueries) {
+      const cacheKey = `${gameKey}|${String(nextQ).toLowerCase()}`;
+      if (cardSuggestCacheRef.current.has(cacheKey)) continue;
+      if (cardSuggestPrefetchInFlightRef.current.has(cacheKey)) continue;
+      cardSuggestPrefetchInFlightRef.current.add(cacheKey);
+      try {
+        const raw = allGames
+          ? await API.searchCards(nextQ, 'MTG', true, {}, 24)
+          : await API.searchCards(nextQ, gameKey, false, {}, 12);
+        const nextList = allGames
+          ? balanceSuggestionsByGame(Array.isArray(raw) ? raw : [], 8)
+          : dedupeSuggestions(Array.isArray(raw) ? raw : [], 8);
+        cardSuggestCacheRef.current.set(cacheKey, nextList);
+      } catch { } finally {
+        cardSuggestPrefetchInFlightRef.current.delete(cacheKey);
+      }
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (cardSuggestAbortRef.current) cardSuggestAbortRef.current.abort();
+      cardSuggestPrefetchInFlightRef.current.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    const id = setTimeout(() => setCardAutoCompleteQuery(q), 90);
+    return () => clearTimeout(id);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    const q = cardAutoCompleteQuery;
+    const allGames = searchGame === 'All';
+    if (q.length < 2) {
+      setCardSuggestions([]);
+      setCardSuggestionsLoading(false);
+      return;
+    }
+    const cacheKey = `${searchGame}|${q.toLowerCase()}`;
+    if (cardSuggestCacheRef.current.has(cacheKey)) {
+      const cachedList = cardSuggestCacheRef.current.get(cacheKey) || [];
+      setCardSuggestions(cachedList);
+      lastCardSuggestRef.current = { q, results: cachedList };
+      prefetchLikelyCardSuggestions(q, cachedList, searchGame, allGames);
+      setCardSuggestionsLoading(false);
+      return;
+    }
+    const prev = lastCardSuggestRef.current;
+    if (prev.q && q.toLowerCase().startsWith(prev.q.toLowerCase()) && Array.isArray(prev.results) && prev.results.length) {
+      const instant = prev.results.filter((card) => String(card?.name || '').toLowerCase().includes(q.toLowerCase())).slice(0, 8);
+      if (instant.length) setCardSuggestions(instant);
+    }
+    const cachedPrefix = getCachedPrefixSuggestions(cardSuggestCacheRef.current, searchGame, q, 8);
+    if (cachedPrefix.length) setCardSuggestions(cachedPrefix);
+    if (cardSuggestAbortRef.current) cardSuggestAbortRef.current.abort();
+    const requestId = ++cardSuggestRequestIdRef.current;
+    const controller = new AbortController();
+    cardSuggestAbortRef.current = controller;
+    setCardSuggestionsLoading(true);
+    const run = async () => {
+      try {
+        if (allGames) {
+          const merged = await API.searchCards(q, 'MTG', true, { signal: controller.signal }, 24);
+          if (controller.signal.aborted) return;
+          const finalList = balanceSuggestionsByGame(Array.isArray(merged) ? merged : [], 8);
+          cardSuggestCacheRef.current.set(cacheKey, finalList);
+          lastCardSuggestRef.current = { q, results: finalList };
+          setCardSuggestions(finalList);
+          prefetchLikelyCardSuggestions(q, finalList, searchGame, allGames);
+          return;
+        }
+        const results = await API.searchCards(q, searchGame, false, { signal: controller.signal }, 12);
+        if (controller.signal.aborted) return;
+        const finalList = dedupeSuggestions(Array.isArray(results) ? results : []);
+        cardSuggestCacheRef.current.set(cacheKey, finalList);
+        lastCardSuggestRef.current = { q, results: finalList };
+        setCardSuggestions(finalList);
+        prefetchLikelyCardSuggestions(q, finalList, searchGame, allGames);
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        setCardSuggestions([]);
+      } finally {
+        if (requestId === cardSuggestRequestIdRef.current) setCardSuggestionsLoading(false);
+      }
+    };
+    run();
+    return () => controller.abort();
+  }, [cardAutoCompleteQuery, searchGame]);
+
   return (
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal">
         <h2>{initial ? 'Edit card' : 'Add card'}</h2>
 
         {!initial && (
-          <div className="field" style={{marginBottom:14}}>
-            <label>Game</label>
-            <select value={form.game} onChange={e => { f('game', e.target.value); setManualMode(false); setSelectedCard(null); }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 14 }}>
+            <div className="search-wrap" style={{ flex: 1, position: 'relative' }}>
+              <input
+                className="search-input"
+                style={{ width: '100%' }}
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                onFocus={() => setCardAutoCompleteOpen(true)}
+                onBlur={() => setTimeout(() => setCardAutoCompleteOpen(false), 120)}
+                placeholder="Search card name, set name, or both…"
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    setCardAutoCompleteOpen(false);
+                    if (onOpenSearch && searchQuery.trim()) { onOpenSearch(searchQuery.trim()); onClose(); }
+                  } else if (e.key === 'Escape') {
+                    setCardAutoCompleteOpen(false);
+                  }
+                }}
+                autoComplete="off"
+              />
+              {cardSuggestionsLoading && (
+                <div style={{position:'absolute',right:10,top:'50%',transform:'translateY(-50%)',width:14,height:14,border:'2px solid var(--border2)',borderTopColor:'var(--gold)',borderRadius:'50%',animation:'spin .7s linear infinite'}}/>
+              )}
+              {cardAutoCompleteOpen && (cardSuggestionsLoading || cardSuggestions.length > 0 || searchQuery.trim()) ? (
+                <div className="search-results">
+                  {cardSuggestionsLoading ? (
+                    <div className="search-loading-row">
+                      <span className="search-loading-dot" />
+                      <span>Loading suggestions…</span>
+                    </div>
+                  ) : null}
+                  {cardSuggestions.map((card, idx) => (
+                    <div
+                      key={`cs-${card.apiId || `${card.name}-${card.setCode}-${idx}`}`}
+                      className="search-result-item"
+                      onMouseDown={() => { setCardAutoCompleteOpen(false); if (onPreviewCard) { onPreviewCard(card); } else { pickCard(card); setSearchQuery(''); } }}
+                    >
+                      {card?.imageUrl ? (
+                        <img className="sri-thumb" src={card.imageUrl} alt={card?.name || 'Card'} loading="lazy" />
+                      ) : (
+                        <div className="sri-thumb-ph">🃏</div>
+                      )}
+                      <div className="sri-info">
+                        <div className="sri-name">{card?.name || 'Unknown card'}</div>
+                        <div className="sri-sub">{[card?.game, card?.set, card?.setCode].filter(Boolean).join(' • ')}</div>
+                      </div>
+                    </div>
+                  ))}
+                  {searchQuery.trim() ? (
+                    <div
+                      className="search-result-item search-result-action"
+                      onMouseDown={e => {
+                        e.preventDefault();
+                        setCardAutoCompleteOpen(false);
+                        if (onOpenSearch) { onOpenSearch(searchQuery.trim()); onClose(); }
+                      }}
+                    >
+                      <div className="sri-thumb-ph" aria-hidden="true">⌕</div>
+                      <div className="sri-info">
+                        <div className="sri-name">Find all matches for "{searchQuery.trim()}"</div>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+            <select
+              style={{ background:'var(--bg3)', border:'1px solid var(--border)', color:'var(--text)', borderRadius:'var(--rsm)', padding:'9px 10px', fontSize:13, fontFamily:'DM Sans', minWidth: 120 }}
+              value={searchGame}
+              onChange={e => { setSearchGame(e.target.value); setSelectedCard(null); setCardSuggestions([]); setSearchQuery(''); }}
+            >
+              <option value="All">All games</option>
               {TCG_GAMES.map(g => <option key={g}>{g}</option>)}
             </select>
           </div>
-        )}
-
-        {!manualMode && !initial && (
-          <>
-            <div className="field">
-              <label>Search card</label>
-              <CardSearchField game={form.game} onSelect={pickCard} />
-            </div>
-            <div className="manual-link" onClick={() => setManualMode(true)}>
-              Enter manually instead
-            </div>
-          </>
         )}
 
         {selectedCard && (
@@ -120,7 +341,7 @@ function CardModal({ mode, lists = [], initial, onSave, onClose, saving }) {
           </div>
         )}
 
-        {(manualMode || initial) && (<>
+        {(selectedCard || initial) && (<>
           <div className="field">
             <label>Card name *</label>
             <input value={form.name} onChange={e => f('name', e.target.value)} placeholder="e.g. Black Lotus" autoFocus={!selectedCard} />
@@ -149,7 +370,35 @@ function CardModal({ mode, lists = [], initial, onSave, onClose, saving }) {
               </div>
               <div className="field">
                 <label>Quantity</label>
-                <input type="number" min="1" value={form.quantity} onChange={e => f('quantity', +e.target.value || 1)} />
+                <div className="qty-stepper">
+                  <button
+                    type="button"
+                    className="qty-btn"
+                    aria-label="Decrease quantity"
+                    onClick={() => f('quantity', Math.max(1, (parseInt(form.quantity, 10) || 1) - 1))}
+                  >−</button>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    className="qty-input"
+                    value={form.quantity === '' ? '' : String(form.quantity)}
+                    onChange={e => {
+                      const v = e.target.value.replace(/[^0-9]/g, '');
+                      f('quantity', v === '' ? '' : parseInt(v, 10));
+                    }}
+                    onBlur={() => {
+                      const n = parseInt(form.quantity, 10);
+                      if (!n || n < 1) f('quantity', 1);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="qty-btn"
+                    aria-label="Increase quantity"
+                    onClick={() => f('quantity', (parseInt(form.quantity, 10) || 0) + 1)}
+                  >+</button>
+                </div>
               </div>
             </>}
             <div className="field">
@@ -215,10 +464,6 @@ function CardModal({ mode, lists = [], initial, onSave, onClose, saving }) {
 
         <div className="modal-actions">
           <button className="btn-cancel" onClick={onClose}>Cancel</button>
-          <button className="btn-save" disabled={!form.name.trim() || saving || (!manualMode && !initial && SEARCHABLE.has(form.game) && !selectedCard)}
-            onClick={() => onSave({ ...form, list: activeList?.name || form.list, listId: selectedList })}>
-            {saving ? 'Saving…' : 'Save card'}
-          </button>
         </div>
       </div>
     </div>

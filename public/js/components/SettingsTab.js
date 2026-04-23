@@ -1,9 +1,50 @@
-function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePicture, theme, setTheme, themeOptions, customTheme, setCustomTheme, themePresets, onOpenProfileShare }) {
+function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePicture, theme, setTheme, themeOptions, customTheme, setCustomTheme, themePresets, onOpenProfileShare, onRedoTutorial, currency, setCurrency, exchangeRates }) {
   const [draft, setDraft] = useState(nickname);
   const [saved, setSaved] = useState(false);
   const [currentProfilePicture, setCurrentProfilePicture] = useState(() => getProfilePicture());
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef(null);
+
+  // Device linking
+  const [linkCode, setLinkCode] = useState(null);
+  const [linkCodeExpiry, setLinkCodeExpiry] = useState(null);
+  const [linkCodeLoading, setLinkCodeLoading] = useState(false);
+  const [adoptInput, setAdoptInput] = useState('');
+  const [adoptError, setAdoptError] = useState('');
+  const [adoptLoading, setAdoptLoading] = useState(false);
+
+  async function handleGenerateLinkCode() {
+    setLinkCodeLoading(true);
+    try {
+      const result = await API.createLinkCode();
+      setLinkCode(result.code);
+      setLinkCodeExpiry(new Date(result.expiresAt));
+    } catch (err) {
+      alert('Failed to generate link code: ' + err.message);
+    } finally {
+      setLinkCodeLoading(false);
+    }
+  }
+
+  async function handleAdoptCode(e) {
+    e.preventDefault();
+    const code = adoptInput.trim().toUpperCase();
+    if (!code) return;
+    setAdoptError('');
+    setAdoptLoading(true);
+    try {
+      const result = await API.adoptLinkCode(code);
+      if (result.userId === CLIENT_ID) {
+        setAdoptError('That code belongs to this account already.');
+        return;
+      }
+      adoptUserId(result.userId);
+    } catch (err) {
+      setAdoptError(err.message || 'Invalid or expired code.');
+    } finally {
+      setAdoptLoading(false);
+    }
+  }
 
   const CUSTOM_THEME_FIELDS = [
     { key: 'bg', label: 'Base Background' },
@@ -86,7 +127,7 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
         </h2>
         <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, padding: '18px 20px' }}>
           <label style={{ display: 'block', fontSize: 13, color: 'var(--text2)', marginBottom: 8 }}>
-            Nickname <span style={{ color: 'var(--text3)', fontWeight: 400 }}>(shown in your Binder header)</span>
+            Nickname <span style={{ color: 'var(--text3)', fontWeight: 400 }}>(shown in your Babel header)</span>
           </label>
           <form onSubmit={handleSave} style={{ display: 'flex', gap: 8 }}>
             <input
@@ -151,6 +192,45 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
               </button>
             </div>
           )}
+        </div>
+      </section>
+
+      <section style={{ marginBottom: 32 }}>
+        <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 14 }}>
+          Currency
+        </h2>
+        <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, padding: '18px 20px' }}>
+          <p style={{ fontSize: 12, color: 'var(--text3)', marginBottom: 12, lineHeight: 1.5 }}>
+            Choose which currency is shown in your collection value and history chart. Values are converted in real-time using live exchange rates.
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {[
+              { id: 'usd', label: '$ USD' },
+              { id: 'eur', label: '\u20ac EUR' },
+              { id: 'gbp', label: '\u00a3 GBP' },
+              { id: 'jpy', label: '\u00a5 JPY' },
+              { id: 'cad', label: 'CA$ CAD' },
+              { id: 'aud', label: 'A$ AUD' },
+            ].map(opt => (
+              <button
+                key={opt.id}
+                onClick={() => setCurrency(opt.id)}
+                style={{
+                  padding: '10px 20px',
+                  borderRadius: 10,
+                  border: `2px solid ${currency === opt.id ? 'var(--gold2)' : 'var(--border)'}`,
+                  background: currency === opt.id ? 'var(--bg3)' : 'var(--bg)',
+                  color: currency === opt.id ? 'var(--gold2)' : 'var(--text2)',
+                  fontWeight: currency === opt.id ? 700 : 500,
+                  fontSize: 14,
+                  cursor: 'pointer',
+                  transition: 'border-color 0.15s, color 0.15s',
+                }}
+              >
+                {currency === opt.id ? '● ' : '○ '}{opt.label}
+              </button>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -225,7 +305,7 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
         </div>
       </section>
 
-      <section>
+      <section style={{ marginBottom: 32 }}>
         <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 14 }}>
           Account
         </h2>
@@ -235,9 +315,87 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
             {typeof CLIENT_ID !== 'undefined' ? CLIENT_ID : '—'}
           </code>
           <p style={{ marginTop: 10, fontSize: 12, color: 'var(--text3)', lineHeight: 1.5 }}>
-            This ID is stored in your browser. Your cards are tied to it — keep a copy if you want to migrate to another browser.
+            This ID is stored in your browser and in a cookie. Your cards are tied to it — use the Device Linking section below to move your account to another browser or device.
           </p>
         </div>
+      </section>
+
+      <section>
+        <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 14 }}>
+          Device Linking
+        </h2>
+        <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 20 }}>
+
+          <div>
+            <div style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 6, fontWeight: 600 }}>Step 1 — On this device: generate a link code</div>
+            <p style={{ fontSize: 12, color: 'var(--text3)', marginBottom: 10, lineHeight: 1.5 }}>
+              Generate a one-time code, then enter it on another device within 15 minutes to bring your account there.
+            </p>
+            {linkCode ? (
+              <div>
+                <code style={{ display: 'block', fontSize: 22, fontWeight: 700, letterSpacing: 4, color: 'var(--gold2)', background: 'var(--bg)', padding: '12px 16px', borderRadius: 8, border: '1px solid var(--border)', textAlign: 'center' }}>
+                  {linkCode}
+                </code>
+                <p style={{ marginTop: 6, fontSize: 11, color: 'var(--text3)', textAlign: 'center' }}>
+                  Expires at {linkCodeExpiry ? linkCodeExpiry.toLocaleTimeString() : '—'}
+                </p>
+                <button className="btn-cancel" style={{ marginTop: 8, width: '100%' }} onClick={() => { setLinkCode(null); setLinkCodeExpiry(null); }}>
+                  Clear
+                </button>
+              </div>
+            ) : (
+              <button className="add-btn" onClick={handleGenerateLinkCode} disabled={linkCodeLoading}>
+                {linkCodeLoading ? 'Generating…' : 'Generate Link Code'}
+              </button>
+            )}
+          </div>
+
+          <div style={{ borderTop: '1px solid var(--border)', paddingTop: 18 }}>
+            <div style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 6, fontWeight: 600 }}>Step 2 — On the new device: enter the code</div>
+            <p style={{ fontSize: 12, color: 'var(--text3)', marginBottom: 10, lineHeight: 1.5 }}>
+              Enter a code generated on another device. This will replace the current account on this browser with that account.
+            </p>
+            <form onSubmit={handleAdoptCode} style={{ display: 'flex', gap: 8 }}>
+              <input
+                className="search-input"
+                style={{ flex: 1, textTransform: 'uppercase', letterSpacing: 2, fontFamily: 'monospace' }}
+                value={adoptInput}
+                onChange={e => { setAdoptInput(e.target.value.toUpperCase()); setAdoptError(''); }}
+                placeholder="Enter 8-character code"
+                maxLength={8}
+                spellCheck={false}
+                autoComplete="off"
+              />
+              <button className="add-btn" type="submit" disabled={adoptLoading || adoptInput.trim().length !== 8}>
+                {adoptLoading ? 'Linking…' : 'Link'}
+              </button>
+            </form>
+            {adoptError && (
+              <p style={{ marginTop: 8, fontSize: 12, color: 'var(--red)' }}>{adoptError}</p>
+            )}
+          </div>
+
+        </div>
+      </section>
+
+      {typeof onRedoTutorial === 'function' && (
+        <section style={{ marginTop: 32 }}>
+          <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 14 }}>
+            Help
+          </h2>
+          <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, padding: '18px 20px' }}>
+            <p style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 12, lineHeight: 1.5 }}>
+              New here, or just need a refresher? Replay the introduction tour.
+            </p>
+            <button className="btn-cancel" type="button" onClick={onRedoTutorial}>
+              Replay Tutorial
+            </button>
+          </div>
+        </section>
+      )}
+
+      <section style={{ marginTop: 32 }}>
+        <NotifPrefsSection />
       </section>
 
     </div>

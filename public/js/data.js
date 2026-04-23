@@ -6,16 +6,38 @@ const SET_LANGUAGES = ['EN','JP','KO','ZH','FR','DE'];
 const TCG_GAMES  = ['MTG','Pokémon','Yu-Gi-Oh!','Lorcana','One Piece','Riftbound'];
 const SEARCHABLE = new Set(['MTG','Pokémon','Yu-Gi-Oh!','Lorcana']);
 const CLIENT_ID_KEY = 'tcg-vault-user-id';
+const CLIENT_ID_COOKIE = 'tcg-vault-uid';
+
+function setClientIdCookie(id) {
+  const exp = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toUTCString();
+  // Secure + SameSite=Strict: no cross-site leaks, HTTPS-only in production.
+  // (Browsers silently accept Secure on http://localhost for dev.)
+  const secure = (typeof location !== 'undefined' && location.protocol === 'https:') ? ';Secure' : '';
+  document.cookie = `${CLIENT_ID_COOKIE}=${encodeURIComponent(id)};expires=${exp};path=/;SameSite=Strict${secure}`;
+}
+
+function getClientIdCookie() {
+  const m = document.cookie.match(/(?:^|;\s*)tcg-vault-uid=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
+}
 
 function getClientId() {
   let id = localStorage.getItem(CLIENT_ID_KEY);
+  if (!id) id = getClientIdCookie();
   if (!id) {
     id = (typeof crypto !== 'undefined' && crypto.randomUUID)
       ? crypto.randomUUID()
       : `u_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
-    localStorage.setItem(CLIENT_ID_KEY, id);
   }
+  localStorage.setItem(CLIENT_ID_KEY, id);
+  setClientIdCookie(id);
   return id;
+}
+
+function adoptUserId(newId) {
+  localStorage.setItem(CLIENT_ID_KEY, newId);
+  setClientIdCookie(newId);
+  window.location.reload();
 }
 
 const CLIENT_ID = getClientId();
@@ -37,7 +59,14 @@ function appendQuery(url, params = {}) {
 }
 
 async function requestJson(url, options = {}) {
-  const res = await fetch(url, options);
+  const opts = { ...options };
+  // Always attach the client id via header so it stops leaking through query
+  // strings (access logs, Referer). FormData bodies keep their auto headers;
+  // JSON bodies keep whatever the caller set.
+  const headers = new Headers(opts.headers || {});
+  if (!headers.has('X-Client-Id') && CLIENT_ID) headers.set('X-Client-Id', CLIENT_ID);
+  opts.headers = headers;
+  const res = await fetch(url, opts);
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const err = data?.error || data?.message || res.statusText || 'Request failed';
@@ -47,11 +76,11 @@ async function requestJson(url, options = {}) {
 }
 
 const API = {
-  getCards:     (list, listId) => requestJson(appendQuery('/api/cards', { list, listId, userId: CLIENT_ID })),
+  getCards:     (list, listId) => requestJson(appendQuery('/api/cards', { list, listId })),
   addCard:      (data) => requestJson('/api/cards', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ ...data, userId: CLIENT_ID }) }),
   updateCard:   (id,data) => requestJson(`/api/cards/${id}`, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ ...data, userId: CLIENT_ID }) }),
-  deleteCard:   (id) => requestJson(appendQuery(`/api/cards/${id}`, { userId: CLIENT_ID }), { method:'DELETE' }),
-  getStats:     () => requestJson(appendQuery('/api/stats', { userId: CLIENT_ID })),
+  deleteCard:   (id) => requestJson(`/api/cards/${id}`, { method:'DELETE' }),
+  getStats:     () => requestJson('/api/stats'),
   createShare:  (list, listId, type='snapshot', privateLists=[], nickname='') => requestJson('/api/share', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ list, listId, type, userId: CLIENT_ID, privateLists, nickname }) }),
   getShare:     (code) => requestJson(`/api/share/${code}`),
   getShareCards: (code) => requestJson(`/api/share/${code}/cards`),
@@ -59,18 +88,37 @@ const API = {
   getLiveShareCards:      (code) => requestJson(`/api/share/${code}/cards`),
   addCardToLiveShare:     (code, card) => requestJson(`/api/share/${code}/cards`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(card) }),
   deleteCardFromLiveShare:(code, cardId) => requestJson(`/api/share/${code}/cards/${cardId}`, { method:'DELETE' }),
-  searchCards:  (q, game='MTG', allGames=false, options={}, limit='') => requestJson(appendQuery('/api/search-card', {
+  searchCards:  (q, game='MTG', allGames=false, options={}, limit='', offset='') => requestJson(appendQuery('/api/search-card', {
     q,
     game,
     allGames: allGames ? 'true' : '',
     limit: limit ? String(limit) : '',
-  }), options),
-  scanCard: async (file, game='MTG', lang='EN', allGames=false) => {
+    offset: offset ? String(offset) : '',
+  }), options).then((payload) => {
+    // Server may respond with either a plain array (legacy / unpaginated) or
+    // a pagination envelope {results,total,offset,limit,hasMore}. Callers of
+    // `searchCards` always expect a plain array — unwrap here.
+    if (Array.isArray(payload)) return payload;
+    if (payload && Array.isArray(payload.results)) return payload.results;
+    return [];
+  }),
+  searchCardsPaged: (q, game='MTG', allGames=false, options={}, limit=120, offset=0) => requestJson(appendQuery('/api/search-card', {
+    q,
+    game,
+    allGames: allGames ? 'true' : '',
+    limit: String(Math.max(1, Number(limit) || 120)),
+    offset: String(Math.max(0, Number(offset) || 0)),
+  }), options).then((payload) => {
+    if (payload && Array.isArray(payload.results)) return payload;
+    // Legacy array response → synthesize an envelope.
+    const arr = Array.isArray(payload) ? payload : [];
+    return { results: arr, total: arr.length, offset: 0, limit: arr.length, hasMore: false };
+  }),
+  scanCard: async (file, game='', lang='EN') => {
     const form = new FormData();
     form.append('image', file);
-    form.append('game', game);
+    if (game) form.append('game', game);
     form.append('lang', lang);
-    form.append('allGames', allGames ? 'true' : 'false');
     return requestJson('/api/scan-card', { method: 'POST', body: form });
   },
   scanFeedback: (payload) => requestJson('/api/scan-feedback', {
@@ -111,7 +159,7 @@ const API = {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: CLIENT_ID, lists }),
   }),
-  getMyLists: () => requestJson(appendQuery('/api/lists', { userId: CLIENT_ID })),
+  getMyLists: () => requestJson('/api/lists'),
   uploadListLogo: (file) => {
     const form = new FormData();
     form.append('logo', file);
@@ -127,13 +175,13 @@ const API = {
     body: JSON.stringify({ userId: CLIENT_ID, requestId, accept }),
   }),
   cancelFriendRequest: (requestId) => requestJson(
-    appendQuery(`/api/friends/requests/${requestId}`, { userId: CLIENT_ID }),
+    `/api/friends/requests/${requestId}`,
     { method: 'DELETE' }
   ),
-  getFriends: () => requestJson(appendQuery('/api/friends', { userId: CLIENT_ID })),
-  getFriendRequests: () => requestJson(appendQuery('/api/friends/requests', { userId: CLIENT_ID })),
+  getFriends: () => requestJson('/api/friends'),
+  getFriendRequests: () => requestJson('/api/friends/requests'),
   removeFriend: (friendId) => requestJson(
-    appendQuery(`/api/friends/${encodeURIComponent(friendId)}`, { userId: CLIENT_ID }),
+    `/api/friends/${encodeURIComponent(friendId)}`,
     { method: 'DELETE' }
   ),
   getFriendLists: (friendId) => requestJson(
@@ -149,36 +197,86 @@ const API = {
     form.append('userId', CLIENT_ID);
     return requestJson('/api/posts/image', { method: 'POST', body: form });
   },
-  getFeed: ({ before, limit } = {}) => requestJson(appendQuery('/api/posts/feed', {
-    userId: CLIENT_ID, before, limit,
+  getFeed: ({ before, limit, scope, ranked, excludeIds } = {}) => requestJson(appendQuery('/api/posts/feed', {
+    before,
+    limit,
+    scope: scope || 'friends',
+    ranked: ranked ? '1' : '',
+    excludeIds: Array.isArray(excludeIds) ? excludeIds.join(',') : (excludeIds || ''),
   })),
+  logImpressions: (postIds) => requestJson('/api/posts/impressions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, postIds: Array.isArray(postIds) ? postIds : [] }),
+  }),
+  logFeedEvent: (postId, kind) => requestJson('/api/posts/feed-event', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, postId, kind }),
+  }).catch(() => {}),
   getUserPosts: (userId) => requestJson(appendQuery(
     `/api/posts/user/${encodeURIComponent(userId)}`,
+    { viewerId: CLIENT_ID }
+  )),
+  getUserReplies: (userId) => requestJson(appendQuery(
+    `/api/posts/user/${encodeURIComponent(userId)}/replies`,
     { viewerId: CLIENT_ID }
   )),
   likePost: (postId) => requestJson(`/api/posts/${encodeURIComponent(postId)}/like`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: CLIENT_ID }),
   }),
-  reportPost: (postId) => requestJson(`/api/posts/${encodeURIComponent(postId)}/report`, {
+  reportPost: (postId, reason = '', notes = '') => requestJson(`/api/posts/${encodeURIComponent(postId)}/report`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, reason, notes }),
+  }),
+  unreportPost: (postId) => requestJson(`/api/posts/${encodeURIComponent(postId)}/report`, {
+    method: 'DELETE', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: CLIENT_ID }),
   }),
   addPostComment: (postId, text) => requestJson(`/api/posts/${encodeURIComponent(postId)}/comments`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: CLIENT_ID, text }),
   }),
+  deletePostComment: (postId, commentId) => requestJson(
+    `/api/posts/${encodeURIComponent(postId)}/comments/${encodeURIComponent(commentId)}`,
+    { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: CLIENT_ID }) }
+  ),
+  restorePostComment: (postId, commentId) => requestJson(
+    `/api/posts/${encodeURIComponent(postId)}/comments/${encodeURIComponent(commentId)}/restore`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: CLIENT_ID }) }
+  ),
   deletePost: (postId) => requestJson(
-    appendQuery(`/api/posts/${encodeURIComponent(postId)}`, { userId: CLIENT_ID }),
+    `/api/posts/${encodeURIComponent(postId)}`,
     { method: 'DELETE' }
   ),
   getNotifications: ({ sincePosts, sinceFriends } = {}) => requestJson(
     appendQuery('/api/notifications', {
-      userId: CLIENT_ID,
       sincePosts: sincePosts || '',
       sinceFriends: sinceFriends || '',
     })
   ),
+  getNotificationInbox: ({ limit } = {}) => requestJson(
+    appendQuery('/api/notifications/inbox', { limit: limit || '' })
+  ),
+  markNotificationsRead: (ids) => requestJson('/api/notifications/mark-read', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, ids }),
+  }),
+  markAllNotificationsRead: () => requestJson('/api/notifications/mark-all-read', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID }),
+  }),
+  clearAllNotifications: () => requestJson(
+    '/api/notifications/clear-all',
+    { method: 'DELETE' }
+  ),
+  getNotifPrefs: () => requestJson('/api/notification-prefs'),
+  saveNotifPrefs: (prefs) => requestJson('/api/notification-prefs', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, ...prefs }),
+  }),
+  getAppUpdates: () => requestJson('/api/app-updates'),
   listConventions: ({ mineOnly, attendingOnly, region } = {}) => requestJson(
     appendQuery('/api/conventions', {
       userId: CLIENT_ID,
@@ -203,6 +301,14 @@ const API = {
     appendQuery(`/api/conventions/${encodeURIComponent(id)}`, { userId: CLIENT_ID }),
     { method: 'DELETE' }
   ),
+  createLinkCode: () => requestJson('/api/account/link-code', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID }),
+  }),
+  adoptLinkCode: (code) => requestJson('/api/account/adopt', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  }),
 };
 
 const GRADING_COMPANIES = ['PSA', 'BGS', 'CGC', 'SGC', 'TAG', 'GMA', 'HGA', 'Other'];
@@ -290,6 +396,39 @@ function rarityClass(r = '', game = '') {
   if (bucket === 'uncommon') return 'rarity-uncommon';
   if (bucket === 'common') return 'rarity-common';
   return 'rarity-default';
+}
+
+function rarityAbbr(r = '') {
+  if (!r) return r;
+  // Known abbreviations (space- or underscore-separated)
+  const map = {
+    'Special Illustration Rare': 'SIR',
+    'Illustration Rare': 'IR',
+    'Double Rare': 'RR',
+    'Triple Rare': 'RRR',
+    'Hyper Rare': 'HR',
+    'Ultra Rare': 'UR',
+    'Super Rare': 'SR',
+    'Secret Rare': 'SEC',
+    'Alt Art': 'AA',
+    'Alternate Art': 'AA',
+    'Full Art': 'FA',
+    'Rainbow Rare': 'RR',
+    'Amazing Rare': 'AR',
+    'Shiny Rare': 'SR',
+    'Quarter Century Secret Rare': 'QCSR',
+    'Collectors Rare': 'CR',
+    'Starlight Rare': 'SLR',
+    'Ghost Rare': 'GR',
+    'Ultimate Rare': 'UtR',
+    'Mega_Attack_Rare': 'MAR',
+  };
+  const key = Object.keys(map).find(k => k.toLowerCase() === r.trim().toLowerCase());
+  if (key) return map[key];
+  // Already a single word/code — no abbreviation needed
+  if (!r.trim().includes(' ') && !r.trim().includes('_')) return r;
+  // Fallback: initials of each word (split on spaces or underscores)
+  return r.trim().split(/[\s_]+/).map(w => w[0].toUpperCase()).join('');
 }
 
 function useDebounce(value, delay) {

@@ -28,7 +28,24 @@ function ListsTab({
   onOpenCreateList,
   onEditListLogo,
   onOpenShare,
+  currency,
+  exchangeRates,
 }) {
+  const [listSettingsOpen, setListSettingsOpen] = React.useState(false);
+  const [pillSettingsOpen, setPillSettingsOpen] = React.useState(null);
+  const [filtersOpen, setFiltersOpen] = React.useState(false);
+  const [confirmDeleteList, setConfirmDeleteList] = React.useState(null);
+
+  React.useEffect(() => {
+    function handleDocClick() {
+      setListSettingsOpen(false);
+      setPillSettingsOpen(null);
+      setFiltersOpen(false);
+    }
+    document.addEventListener('click', handleDocClick);
+    return () => document.removeEventListener('click', handleDocClick);
+  }, []);
+
   const selectedListObj = lists.find(l => l.id === activeList);
   const selectedListName = selectedListObj?.name || activeList;
   const listCardCount = lists.length > 0 && activeList 
@@ -45,6 +62,8 @@ function ListsTab({
 
       {!activeList ? (
         <>
+          <CollectionValue currency={currency} exchangeRates={exchangeRates} />
+
           <div className="toolbar">
             <input className="search-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search lists…" />
             <button className="add-btn" onClick={onOpenCreateList}>+ Create list</button>
@@ -81,14 +100,34 @@ function ListsTab({
                           <div className="list-pill-meta">{cardsInList} card{cardsInList !== 1 ? 's' : ''}</div>
                           <div className="list-pill-meta">{list.isWishlist ? 'Wishlist' : 'Collection'}{list.isPrivate ? ' • Private' : ''}</div>
                         </button>
-                        <button
-                          type="button"
-                          className="list-pill-edit"
-                          onClick={e => { e.stopPropagation(); onEditListLogo && onEditListLogo(list); }}
-                          title="Edit logo"
-                        >
-                          ✎ Logo
-                        </button>
+                        <div className="list-pill-settings-wrap">
+                          <button
+                            type="button"
+                            className="list-pill-edit"
+                            onClick={e => { e.stopPropagation(); setPillSettingsOpen(pillSettingsOpen === list.id ? null : list.id); }}
+                            title="List settings"
+                          >
+                            ⚙
+                          </button>
+                          {pillSettingsOpen === list.id && (
+                            <div className="list-settings-dropdown" onClick={e => e.stopPropagation()}>
+                              <button type="button" className="list-settings-item" onClick={() => { onEditListLogo && onEditListLogo(list); setPillSettingsOpen(null); }}>
+                                ✎ Edit Logo
+                              </button>
+                              <label className="list-settings-item list-settings-toggle">
+                                <span>Wishlist</span>
+                                <input type="checkbox" checked={!!list.isWishlist} onChange={e => setListWishlist(list.id, e.target.checked)} />
+                              </label>
+                              <label className="list-settings-item list-settings-toggle">
+                                <span>Private</span>
+                                <input type="checkbox" checked={!!list.isPrivate} onChange={e => setListPrivate(list.id, e.target.checked)} />
+                              </label>
+                              <button type="button" className="list-settings-item list-settings-danger" onClick={() => { setConfirmDeleteList({ id: list.id, name: list.name }); setPillSettingsOpen(null); }}>
+                                🗑 Delete list
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
@@ -101,48 +140,91 @@ function ListsTab({
           <div className="toolbar" style={{ alignItems: 'center' }}>
             <button className="add-btn" type="button" onClick={() => setActiveList('')}>← Back to lists</button>
             <div className="search-view-title">{selectedListName} {activeListIsWishlist ? '(Wishlist)' : '(Collection)'}</div>
-            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+          </div>
+
+          <CollectionValue
+            listId={activeList}
+            listName={selectedListName}
+            isWishlist={activeListIsWishlist}
+            currency={currency}
+            exchangeRates={exchangeRates}
+          />
+
+          <div className="toolbar" style={{ marginTop: 10 }}>
+            <button className="add-btn" onClick={() => setModal({ initial: null })}>+ Add card</button>
+            <div className="list-settings-wrap" style={{ marginLeft: 'auto' }} onClick={e => e.stopPropagation()}>
               <button
-                className="share-btn"
+                className="add-btn"
                 type="button"
-                onClick={() => onOpenShare && onOpenShare()}
-                disabled={!onOpenShare || listCardCount === 0}
-                title={listCardCount === 0 ? 'Add a card before sharing' : `Share ${selectedListName}`}
+                onClick={() => setListSettingsOpen(o => !o)}
               >
-                Share {selectedListName} ↗
+                ⚙ List Settings
               </button>
-              <button className="add-btn" type="button" onClick={() => onEditListLogo && onEditListLogo(selectedListObj)}>
-                ✎ Logo
-              </button>
-              <label className="list-wishlist-toggle">
-                <span>Private list</span>
-                <input type="checkbox" checked={activeListIsPrivate} onChange={e => setListPrivate(activeList, e.target.checked)} />
-              </label>
-              <label className="list-wishlist-toggle">
-                <span>Wishlist list</span>
-                <input type="checkbox" checked={activeListIsWishlist} onChange={e => setListWishlist(activeList, e.target.checked)} />
-              </label>
-              <button className="add-btn" style={{ background:'#e05c5c', color:'#fff' }} onClick={() => deleteList(activeList)}>
-                Delete list
-              </button>
+              {listSettingsOpen && (
+                <div className="list-settings-dropdown">
+                  <button
+                    type="button"
+                    className="list-settings-item"
+                    disabled={!onOpenShare || listCardCount === 0}
+                    title={listCardCount === 0 ? 'Add a card before sharing' : `Share ${selectedListName}`}
+                    onClick={() => { onOpenShare && onOpenShare(); setListSettingsOpen(false); }}
+                  >
+                    ↗ Share list
+                  </button>
+                  <button type="button" className="list-settings-item" onClick={() => { onEditListLogo && onEditListLogo(selectedListObj); setListSettingsOpen(false); }}>
+                    ✎ Edit Logo
+                  </button>
+                  <label className="list-settings-item list-settings-toggle">
+                    <span>Wishlist</span>
+                    <input type="checkbox" checked={activeListIsWishlist} onChange={e => setListWishlist(activeList, e.target.checked)} />
+                  </label>
+                  <label className="list-settings-item list-settings-toggle">
+                    <span>Private list</span>
+                    <input type="checkbox" checked={activeListIsPrivate} onChange={e => setListPrivate(activeList, e.target.checked)} />
+                  </label>
+                  <button type="button" className="list-settings-item list-settings-danger" onClick={() => { setConfirmDeleteList({ id: activeList, name: selectedListName }); setListSettingsOpen(false); }}>
+                    🗑 Delete list
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
           <div className="toolbar" style={{ marginTop: 10 }}>
             <input className="search-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name or set…" />
-            {games.length > 0 && (
-              <select className="filter-select" value={filterGame} onChange={e => setFilterGame(e.target.value)}>
-                <option value="">All games</option>
-                {games.map(g => <option key={g}>{g}</option>)}
-              </select>
+            {(games.length > 0 || cardTypes.length > 0) && (
+              <div className="list-settings-wrap" onClick={e => e.stopPropagation()}>
+                <button
+                  className="add-btn"
+                  type="button"
+                  onClick={() => setFiltersOpen(o => !o)}
+                >
+                  {(filterGame || filterType) ? '⚙ Filters •' : '⚙ Filters'}
+                </button>
+                {filtersOpen && (
+                  <div className="list-settings-dropdown list-settings-dropdown--right">
+                    {games.length > 0 && (
+                      <label className="list-settings-item list-settings-toggle" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+                        <span>Game</span>
+                        <select className="filter-select" style={{ width: '100%', marginTop: 2 }} value={filterGame} onChange={e => setFilterGame(e.target.value)}>
+                          <option value="">All games</option>
+                          {games.map(g => <option key={g}>{g}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    {cardTypes.length > 0 && (
+                      <label className="list-settings-item list-settings-toggle" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+                        <span>Card type</span>
+                        <select className="filter-select" style={{ width: '100%', marginTop: 2 }} value={filterType} onChange={e => setFilterType(e.target.value)}>
+                          <option value="">All card types</option>
+                          {cardTypes.map(type => <option key={type} value={type}>{type}</option>)}
+                        </select>
+                      </label>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
-            {cardTypes.length > 0 && (
-              <select className="filter-select" value={filterType} onChange={e => setFilterType(e.target.value)}>
-                <option value="">All card types</option>
-                {cardTypes.map(type => <option key={type} value={type}>{type}</option>)}
-              </select>
-            )}
-            <button className="add-btn" onClick={() => setModal({ initial: null })}>+ Add card</button>
           </div>
 
           {loading ? <div className="loading-ring" /> : currentList.length === 0 ? (
@@ -163,7 +245,19 @@ function ListsTab({
             </div>
           )}
         </>
-      )}
-    </>
+      )}      {confirmDeleteList && (
+        <div className="overlay" onClick={e => e.target === e.currentTarget && setConfirmDeleteList(null)}>
+          <div className="modal">
+            <h2>Delete list?</h2>
+            <p style={{ marginBottom: 16, color: 'var(--text2)', fontSize: 14 }}>
+              "{confirmDeleteList.name}" and all its cards will be removed. You'll have 5 seconds to undo.
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="btn-cancel" onClick={() => setConfirmDeleteList(null)}>Cancel</button>
+              <button type="button" className="btn-danger" onClick={() => { deleteList(confirmDeleteList.id); setConfirmDeleteList(null); }}>Delete</button>
+            </div>
+          </div>
+        </div>
+      )}    </>
   );
 }

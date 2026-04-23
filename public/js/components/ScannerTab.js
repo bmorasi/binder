@@ -12,7 +12,89 @@ function ScannerTab({
   const [scanLoading, setScanLoading] = useState(false);
   const [scanError, setScanError] = useState('');
   const [scanInfo, setScanInfo] = useState(null);
-  const [scanResults, setScanResults] = useState([]);
+  const [scanDetections, setScanDetections] = useState([]);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+  const [cameraStream, setCameraStream] = useState(null);
+  const [facingMode, setFacingMode] = useState('environment');
+  const videoRef = useRef(null);
+  const canvasRef = useRef(null);
+
+  const [wipDismissed, setWipDismissed] = useState(false);
+
+  async function openCamera() {
+    setCameraError('');
+    setCameraOpen(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      });
+      setCameraStream(stream);
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        videoRef.current.play();
+      }
+    } catch (err) {
+      setCameraError('Camera access denied or unavailable.');
+    }
+  }
+
+  function closeCamera() {
+    if (cameraStream) {
+      cameraStream.getTracks().forEach(t => t.stop());
+      setCameraStream(null);
+    }
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCameraOpen(false);
+    setCameraError('');
+  }
+
+  useEffect(() => {
+    if (cameraOpen && cameraStream && videoRef.current) {
+      videoRef.current.srcObject = cameraStream;
+      videoRef.current.play();
+    }
+  }, [cameraOpen, cameraStream]);
+
+  useEffect(() => {
+    return () => {
+      if (cameraStream) cameraStream.getTracks().forEach(t => t.stop());
+    };
+  }, [cameraStream]);
+
+  async function flipCamera() {
+    if (cameraStream) cameraStream.getTracks().forEach(t => t.stop());
+    const next = facingMode === 'environment' ? 'user' : 'environment';
+    setFacingMode(next);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: next, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      });
+      setCameraStream(stream);
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        videoRef.current.play();
+      }
+    } catch (err) {
+      setCameraError('Could not switch camera.');
+    }
+  }
+
+  function captureFrame() {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    if (!video || !canvas) return;
+    canvas.width = video.videoWidth || 640;
+    canvas.height = video.videoHeight || 480;
+    canvas.getContext('2d').drawImage(video, 0, 0);
+    canvas.toBlob(blob => {
+      if (!blob) return;
+      const file = new File([blob], 'camera-capture.jpg', { type: 'image/jpeg' });
+      setScanFile(file);
+      setScanError('');
+      closeCamera();
+    }, 'image/jpeg', 0.92);
+  }
 
   async function runScan() {
     if (!scanFile) {
@@ -21,12 +103,17 @@ function ScannerTab({
     }
     setScanLoading(true);
     setScanError('');
-    setScanInfo('Scanning card...');
+    setScanInfo('Identifying cards…');
 
     try {
-      // Always search all TCGs
-      const results = await API.scanCard(scanFile, 'MTG', 'EN', true);
-      setScanResults(results);
+      const response = await API.scanCard(scanFile);
+      const detections = Array.isArray(response?.detections) ? response.detections : [];
+      if (!detections.length) {
+        setScanError('No cards detected in that image.');
+        setScanDetections([]);
+      } else {
+        setScanDetections(detections);
+      }
       setScanInfo(null);
     } catch (err) {
       setScanError(err.message || 'Failed to scan card');
@@ -36,58 +123,75 @@ function ScannerTab({
   }
 
   function handleSelectCard(card) {
-    if (!targetList) {
-      setScanError('Please select a list first');
-      return;
-    }
-    addCardToList(card, targetList);
-    setScanResults([]);
-    setScanFile(null);
-    setScanError('');
-    setScanInfo(null);
+    onPreviewCard && onPreviewCard(card);
   }
 
   function closeScannerResults() {
-    setScanResults([]);
+    setScanDetections([]);
   }
 
   return (
     <div className="scanner-tab">
+      {!wipDismissed && (
+        <div style={{ background: 'var(--bg3)', border: '1px solid var(--border2)', borderRadius: 'var(--r)', padding: '10px 14px', marginBottom: 12, display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+          <span style={{ fontSize: 16, lineHeight: 1.4 }}>🚧</span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold2)', marginBottom: 2 }}>Work in Progress</div>
+            <div style={{ fontSize: 12, color: 'var(--text2)', lineHeight: 1.5 }}>The scanner is a placeholder — results are mocked for testing. Real AI card detection is coming soon.</div>
+          </div>
+          <button type="button" onClick={() => setWipDismissed(true)} style={{ background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: '0 2px', flexShrink: 0 }} title="Dismiss">✕</button>
+        </div>
+      )}
       <div className="scanner-shell">
         <div className="scanner-hero">
-          <p className="scanner-kicker">Universal Scanner</p>
+          <p className="scanner-kicker">AI Vision Scanner</p>
           <h2>Scan Any Card Across All TCGs</h2>
-          <p className="scanner-description">Upload one photo. We search all supported games and rank the best matches.</p>
+          <p className="scanner-description">Upload one photo — including multiple cards at once. AI vision identifies every card and searches all supported games.</p>
         </div>
 
         <div className="scanner-controls-grid">
-          <div className="scanner-field">
-            <label>Add to list</label>
-            <select value={targetList} onChange={e => setTargetList(e.target.value)}>
-              <option value="">Select a list...</option>
-              {lists.map(list => (
-                <option key={list.id} value={list.id}>
-                  {list.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
           <div className="scanner-field scanner-upload-field">
             <label>Card image</label>
-            <label className="scanner-upload-btn">
-              Choose Image
-              <input
-                type="file"
-                accept="image/*"
-                onChange={e => {
-                  setScanFile(e.target.files[0] || null);
-                  setScanError('');
-                }}
-                disabled={scanLoading}
-                className="file-input"
-              />
-            </label>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <label className="scanner-upload-btn">
+                📂 Choose Image
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={e => {
+                    setScanFile(e.target.files[0] || null);
+                    setScanError('');
+                  }}
+                  disabled={scanLoading}
+                  className="file-input"
+                />
+              </label>
+              {navigator.mediaDevices?.getUserMedia ? (
+                <button
+                  type="button"
+                  className="scanner-upload-btn"
+                  onClick={openCamera}
+                  disabled={scanLoading}
+                >
+                  📷 Use Camera
+                </button>
+              ) : (
+                <label className="scanner-upload-btn">
+                  📷 Take Photo
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={e => {
+                      setScanFile(e.target.files[0] || null);
+                      setScanError('');
+                    }}
+                    disabled={scanLoading}
+                    className="file-input"
+                  />
+                </label>
+              )}
+            </div>
             <span className="file-label">{scanFile ? scanFile.name : 'No file selected'}</span>
           </div>
         </div>
@@ -95,21 +199,20 @@ function ScannerTab({
         <div className="scanner-actions-row">
           <button
             onClick={runScan}
-            disabled={!scanFile || !targetList || scanLoading}
+            disabled={!scanFile || scanLoading}
             className="scan-button"
           >
             {scanLoading ? 'Scanning...' : 'Scan Card'}
           </button>
-          <span className="scanner-helper">Search scope: all TCGs</span>
         </div>
 
         {scanInfo && <div className="scan-info">{scanInfo}</div>}
         {scanError && <div className="scan-error">{scanError}</div>}
       </div>
 
-      {scanResults.length > 0 && (
+      {scanDetections.length > 0 && (
         <ScannerResults
-          cards={scanResults}
+          detections={scanDetections}
           onSelectCard={handleSelectCard}
           onClose={closeScannerResults}
           targetList={targetList}
@@ -118,6 +221,27 @@ function ScannerTab({
           addCardToList={addCardToList}
           removeCardFromList={removeCardFromList}
         />
+      )}
+
+      {cameraOpen && (
+        <div className="overlay" onClick={e => e.target === e.currentTarget && closeCamera()}>
+          <div className="modal" style={{ width: 'min(560px, 95vw)', padding: 0, overflow: 'hidden' }}>
+            <div style={{ position: 'relative', background: '#000', aspectRatio: '16/9', width: '100%' }}>
+              <video ref={videoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+              <canvas ref={canvasRef} style={{ display: 'none' }} />
+              {cameraError && (
+                <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,.7)', color: '#f66', fontSize: 14, padding: 16, textAlign: 'center' }}>
+                  {cameraError}
+                </div>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: 8, padding: '12px 16px', background: 'var(--bg2)', justifyContent: 'space-between', alignItems: 'center' }}>
+              <button type="button" className="btn-cancel" onClick={closeCamera}>Cancel</button>
+              <button type="button" className="scanner-upload-btn" onClick={flipCamera} title="Flip camera" style={{ padding: '8px 12px' }}>🔄 Flip</button>
+              <button type="button" className="scan-button" onClick={captureFrame} disabled={!!cameraError}>📸 Capture</button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
