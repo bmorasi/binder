@@ -52,6 +52,7 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   //   Fallback → English name + set
   const groupKeyFor = (c) => {
     if (!c) return '';
+    if (c.groupId) return String(c.groupId);
     if (c.printKey) return c.printKey;
     if (c.oracleId) return `oracle:${c.oracleId}`;
     const apiId = String(c.apiId || '');
@@ -65,6 +66,8 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   // ("sv3pt5-245@EN") for the same language into one entry, while keeping EN and
   // FR copies of the same print distinct.
   const cardPoolKey = (c) => {
+    const explicit = String(c?.cardId || '').trim();
+    if (explicit) return explicit;
     const raw = String(c?.apiId || '');
     const base = raw.split('@')[0];
     if (!base) return `${c?.name || ''}-${c?.setCode || c?.set || ''}`;
@@ -119,6 +122,11 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   // collection cards saved without suffix ("sv3pt5-245"), and checks language too.
   function findCollectionEntry(ac) {
     if (!ac) return null;
+    const acCardId = String(ac.cardId || '').trim();
+    if (acCardId) {
+      const byCardId = allCards.find(c => String(c.cardId || '').trim() === acCardId);
+      if (byCardId) return byCardId;
+    }
     const acBase = String(ac.apiId || '').split('@')[0];
     const acLang = String(ac.language || 'EN').toUpperCase();
     return allCards.find(c => {

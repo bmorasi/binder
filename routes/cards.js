@@ -6,6 +6,62 @@ const { dhash: computeDhash, hammingDistance, THRESHOLD } = require("../lib/phas
 
 const router = Router();
 
+function compactIdentityPart(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function baseApiId(value) {
+  return String(value || "").trim().split("@")[0].split("|")[0];
+}
+
+function deriveCardId(input = {}) {
+  const explicit = String(input.cardId || "").trim();
+  if (explicit) return explicit;
+
+  const apiId = String(input.apiId || "").trim();
+  if (apiId) return apiId;
+
+  const game = compactIdentityPart(input.game || "MTG") || "mtg";
+  const setCode = compactIdentityPart(input.setCode || input.set || "") || "set";
+  const number = compactIdentityPart(input.number || input.localId || input.cardSetId || "") || "na";
+  const name = compactIdentityPart(input.name || "") || "card";
+  const lang = compactIdentityPart(input.language || "EN") || "en";
+  const foil = input.foil ? "foil" : "normal";
+  return `${game}:${setCode}:${number}:${name}:${lang}:${foil}`;
+}
+
+function deriveGroupId(input = {}) {
+  const explicit = String(input.groupId || "").trim();
+  if (explicit) return explicit;
+
+  const printKey = String(input.printKey || "").trim();
+  if (printKey) return printKey;
+
+  const variantGroupKey = String(input.variantGroupKey || "").trim();
+  if (variantGroupKey) return variantGroupKey;
+
+  const base = baseApiId(input.apiId);
+  if (base) return base;
+
+  const game = compactIdentityPart(input.game || "MTG") || "mtg";
+  const setCode = compactIdentityPart(input.setCode || input.set || "") || "set";
+  const number = compactIdentityPart(input.number || input.localId || input.cardSetId || "") || "na";
+  const name = compactIdentityPart(input.name || "") || "card";
+  return `${game}:${setCode}:${number}:${name}`;
+}
+
+function ensureCardIdentity(input = {}) {
+  const payload = { ...input };
+  payload.cardId = deriveCardId(payload);
+  payload.groupId = deriveGroupId(payload);
+  payload.oracleId = String(payload.oracleId || "").trim();
+  return payload;
+}
+
 // ── Card CRUD ─────────────────────────────────────────────────────────────────
 
 router.get("/api/cards", async (req, res) => {
@@ -26,7 +82,8 @@ router.get("/api/cards", async (req, res) => {
 router.post("/api/cards", async (req, res) => {
   try {
     if (!req.body.userId) return res.status(400).json({ error: "Missing userId" });
-    const card = await Card.create(req.body);
+    const payload = ensureCardIdentity(req.body);
+    const card = await Card.create(payload);
     console.log(`[cards] POST userId=${req.body.userId} name="${req.body.name}" game=${req.body.game} id=${card._id}`);
     res.status(201).json(card);
   } catch (err) {
@@ -38,9 +95,10 @@ router.post("/api/cards", async (req, res) => {
 router.put("/api/cards/:id", async (req, res) => {
   try {
     if (!req.body.userId) return res.status(400).json({ error: "Missing userId" });
+    const payload = ensureCardIdentity(req.body);
     const card = await Card.findOneAndUpdate(
       { _id: req.params.id, userId: req.body.userId },
-      req.body,
+      payload,
       { new: true, runValidators: true }
     );
     if (!card) return res.status(404).json({ error: "Card not found" });

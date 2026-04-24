@@ -306,13 +306,17 @@ async function loadCatalogSetCards({ game = "", setCode = "", setName = "", lang
         .map((value) => String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""))
         .filter(Boolean)
         .join("-");
+      const variantAwareApiId = selectedVariant.variantKey
+        ? `${apiIdBase}@${cardLanguage}${variantTag ? `|${variantTag}` : ""}`
+        : apiIdBase;
+      const groupId = String(computedPrintKey || printing.printingKey || "").trim();
 
       const artVariantLabel = String(selectedVariant.artVariantLabel || "").trim();
 
       output.push({
-        apiId: selectedVariant.variantKey
-          ? `${apiIdBase}@${cardLanguage}${variantTag ? `|${variantTag}` : ""}`
-          : apiIdBase,
+        apiId: variantAwareApiId,
+        cardId: variantAwareApiId,
+        groupId,
         oracleId: String(card.oracleKey || ""),
         // Keep the public card name as the base name. Variant identity/labels
         // are carried by variantType/variantLabel, not by mutating name text.
@@ -748,6 +752,11 @@ const normalizeCardItem = (raw, game, language = "EN", fallback = {}) => {
   const requestedLanguage = String(fallback.requestedLanguage || language || "EN").toUpperCase();
   const imageLanguage     = String(fallback.imageLanguage     || language || "EN").toUpperCase();
   const market    = extractMarketPrice(raw, game);
+  const computedPrintKey = firstNonEmpty(raw.printKey, getIdentity(game).printKey(raw, { enAnchor: raw._enAnchor }));
+  const normalizedApiId = apiId || `${game}-${setCode || set}-${name}`;
+  const apiBase = String(normalizedApiId).split("@")[0].split("|")[0];
+  const cardId = firstNonEmpty(raw.cardId, normalizedApiId);
+  const groupId = firstNonEmpty(raw.groupId, computedPrintKey, raw.variantGroupKey, apiBase, `${game}:${setCode || set}:${number || name}`);
   const description = firstNonEmpty(
     extractText(raw.description), extractText(raw.desc), extractText(raw.text),
     extractText(raw.effect), extractText(raw.oracle_text), extractText(raw.flavorText),
@@ -757,7 +766,9 @@ const normalizeCardItem = (raw, game, language = "EN", fallback = {}) => {
     extractText(raw.card_effect)
   );
   return {
-    apiId: apiId || `${game}-${setCode || set}-${name}`,
+    apiId: normalizedApiId,
+    cardId,
+    groupId,
     oracleId:    firstNonEmpty(raw.oracleId, raw.oracle_id) || "",
     englishName: firstNonEmpty(raw.englishName, raw.english_name) || "",
     name, set, setCode, game,
@@ -773,7 +784,7 @@ const normalizeCardItem = (raw, game, language = "EN", fallback = {}) => {
     originSetCode: firstNonEmpty(raw.originSetCode, onePieceMeta?.origin_set_code),
     variantGroupKey: firstNonEmpty(raw.variantGroupKey, onePieceMeta?.variant_group_key),
     variantType: firstNonEmpty(raw.variantType, onePieceMeta?.variant_type, "base"),
-    printKey: getIdentity(game).printKey(raw, { enAnchor: raw._enAnchor }),
+    printKey: computedPrintKey,
   };
 };
 
