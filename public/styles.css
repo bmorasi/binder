@@ -173,12 +173,23 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 .set-pill:hover{border-color:var(--gold);color:var(--text);background:var(--bg4)}
 .set-pill.active{background:var(--gold);color:#000;border-color:var(--gold2)}
 .set-picker-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
-.set-picker-card{background:var(--bg2);border:1px solid var(--border);border-radius:var(--r);padding:12px;cursor:pointer;text-align:left;transition:all .15s;color:var(--text);position:relative;overflow:hidden;isolation:isolate}
-.set-picker-card:hover{border-color:var(--gold);transform:translateY(-2px);background:var(--bg3)}
-.tcg-picker-card{background:linear-gradient(155deg,var(--bg2),#1a202d);border:1px solid var(--border);border-radius:var(--r);padding:12px;cursor:pointer;text-align:left;transition:all .15s;color:var(--text);position:relative;overflow:hidden}
+.tcg-picker-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.set-picker-card{background:linear-gradient(155deg,var(--bg2),#1a202d);border:1px solid var(--border);border-radius:var(--r);padding:0;cursor:pointer;text-align:left;transition:all .15s;color:var(--text);position:relative;overflow:hidden;display:flex;flex-direction:column}
+.set-picker-card:hover{border-color:var(--gold);transform:translateY(-2px);background:linear-gradient(155deg,#1b2232,var(--bg3))}
+.tcg-picker-card{background:linear-gradient(155deg,var(--bg2),#1a202d);border:1px solid var(--border);border-radius:var(--r);padding:0;cursor:pointer;text-align:left;transition:all .15s;color:var(--text);position:relative;overflow:hidden;display:flex;flex-direction:column}
 .tcg-picker-card:hover,.tcg-picker-card.is-active{border-color:var(--gold);transform:translateY(-2px);background:linear-gradient(155deg,#1b2232,var(--bg3))}
-.set-picker-card.has-logo{background-image:linear-gradient(rgba(15,17,23,.66),rgba(15,17,23,.78)),var(--set-bg);background-size:cover,contain;background-position:center,center;background-repeat:no-repeat,no-repeat}
-.set-picker-card.has-logo::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(15,17,23,.15),rgba(15,17,23,.32));z-index:-1;pointer-events:none}
+.tcg-picker-thumb{position:relative;aspect-ratio:16/9;background:linear-gradient(180deg,#121724,#1b2232);display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--border);padding:16px}
+.tcg-picker-thumb img{width:100%;height:100%;object-fit:contain;display:block;filter:drop-shadow(0 2px 8px rgba(0,0,0,.35))}
+.tcg-picker-fallback{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:10px;text-align:center;font-size:14px;font-family:'DM Serif Display',serif;color:var(--gold2);letter-spacing:.02em}
+.tcg-picker-thumb.is-broken .tcg-picker-fallback{display:flex}
+.tcg-picker-thumb.is-broken img{display:none}
+.tcg-picker-name{padding:10px 12px 12px;text-align:center;font-size:13px;font-weight:600;color:var(--gold3);font-family:'DM Serif Display',serif;line-height:1.2}
+.set-picker-thumb{position:relative;aspect-ratio:16/9;background:linear-gradient(180deg,#121724,#1b2232);display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--border);padding:12px}
+.set-picker-thumb img{width:100%;height:100%;object-fit:cover;display:block;filter:drop-shadow(0 2px 8px rgba(0,0,0,.35))}
+.set-picker-fallback{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:10px;text-align:center;font-size:14px;font-family:'DM Serif Display',serif;color:var(--gold2);letter-spacing:.02em}
+.set-picker-thumb.is-broken .set-picker-fallback{display:flex}
+.set-picker-thumb.is-broken img{display:none}
+.set-picker-body{padding:10px 12px 12px}
 .set-picker-title{font-size:14px;font-weight:600;color:var(--gold3);line-height:1.3;font-family:'DM Serif Display',serif}
 .set-picker-meta{font-size:11px;color:var(--text3);margin-top:4px;font-family:'DM Mono',monospace}
 .set-picker-count{font-size:11px;color:var(--green);margin-top:8px;font-family:'DM Mono',monospace}

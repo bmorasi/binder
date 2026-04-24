@@ -7,6 +7,7 @@ const { getIdentity }     = require("../lib/cardIdentity");
 const { getEnSetsForJp }  = require("../lib/pokemonSetPairs");
 const { upload }          = require("../lib/r2");
 const { parseCard: parseOnePieceCard, slugifyVariant } = require("../lib/onePieceVariants");
+const { getOnePieceReleaseDate } = require("../lib/onePieceSets");
 const { CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = require("../lib/db");
 
 const router = Router();
@@ -66,6 +67,123 @@ function onePieceArtFamily(artVersion = "") {
 
 function isOnePieceIndexedArt(artVersion = "") {
   return /-p\d+$/i.test(String(artVersion || ""));
+}
+
+function parseOnePieceSetCode(value = "") {
+  const raw = String(value || "").trim().toUpperCase();
+  const compact = raw.replace(/[^A-Z0-9-]/g, "");
+
+  const opHybrid = compact.match(/^OP-?(\d{1,3})-?EB-?(\d{1,3})$/i);
+  if (opHybrid) {
+    return {
+      kind: "op-eb",
+      opNum: Number(opHybrid[1]),
+      ebNum: Number(opHybrid[2]),
+      raw,
+      compact,
+    };
+  }
+
+  const op = compact.match(/^OP-?(\d{1,3})$/i);
+  if (op) {
+    return {
+      kind: "op",
+      opNum: Number(op[1]),
+      ebNum: null,
+      raw,
+      compact,
+    };
+  }
+
+  const eb = compact.match(/^EB-?(\d{1,3})$/i);
+  if (eb) {
+    return {
+      kind: "eb",
+      opNum: null,
+      ebNum: Number(eb[1]),
+      raw,
+      compact,
+    };
+  }
+
+  return {
+    kind: "other",
+    opNum: null,
+    ebNum: null,
+    raw,
+    compact,
+  };
+}
+
+function sortOnePieceSets(sets = []) {
+  const parsed = (sets || []).map((set, index) => {
+    const code = String(set?.code || set?.id || "");
+    return {
+      set,
+      index,
+      parsedCode: parseOnePieceSetCode(code),
+    };
+  });
+
+  // If both "OPxx-EByy" and standalone "EByy" exist, anchor standalone EByy
+  // to the OPxx family so JP split set naming stays near the same expansion.
+  const ebAnchorByNum = new Map();
+  const ebFallbackAnchorByNum = new Map([
+    [1, 7],
+    [2, 11],
+    [3, 14],
+    [4, 14],
+  ]);
+  for (const item of parsed) {
+    if (item.parsedCode.kind !== "op-eb") continue;
+    const existing = ebAnchorByNum.get(item.parsedCode.ebNum);
+    if (!Number.isFinite(existing) || item.parsedCode.opNum < existing) {
+      ebAnchorByNum.set(item.parsedCode.ebNum, item.parsedCode.opNum);
+    }
+  }
+
+  const kindRank = {
+    op: 0,
+    "op-eb": 1,
+    eb: 2,
+    other: 3,
+  };
+
+  parsed.sort((a, b) => {
+    const pa = a.parsedCode;
+    const pb = b.parsedCode;
+
+    const anchorA = pa.kind === "op" || pa.kind === "op-eb"
+      ? pa.opNum
+      : pa.kind === "eb"
+        ? (ebAnchorByNum.get(pa.ebNum) ?? ebFallbackAnchorByNum.get(pa.ebNum) ?? (1000 + pa.ebNum))
+        : Number.MAX_SAFE_INTEGER;
+    const anchorB = pb.kind === "op" || pb.kind === "op-eb"
+      ? pb.opNum
+      : pb.kind === "eb"
+        ? (ebAnchorByNum.get(pb.ebNum) ?? ebFallbackAnchorByNum.get(pb.ebNum) ?? (1000 + pb.ebNum))
+        : Number.MAX_SAFE_INTEGER;
+
+    if (anchorA !== anchorB) return anchorA - anchorB;
+
+    const kindDiff = (kindRank[pa.kind] ?? 99) - (kindRank[pb.kind] ?? 99);
+    if (kindDiff !== 0) return kindDiff;
+
+    if (pa.kind === "op-eb" && pb.kind === "op-eb" && pa.ebNum !== pb.ebNum) {
+      return pa.ebNum - pb.ebNum;
+    }
+
+    if (pa.kind === "eb" && pb.kind === "eb" && pa.ebNum !== pb.ebNum) {
+      return pa.ebNum - pb.ebNum;
+    }
+
+    const codeDiff = String(pa.compact || pa.raw || "").localeCompare(String(pb.compact || pb.raw || ""));
+    if (codeDiff !== 0) return codeDiff;
+
+    return a.index - b.index;
+  });
+
+  return parsed.map((item) => item.set);
 }
 
 async function loadCatalogSetCards({ game = "", setCode = "", setName = "", lang = "EN" }) {
@@ -305,16 +423,22 @@ async function loadCatalogSets({ game = "", lang = "EN" }) {
   const gameKey = toCatalogGameKey(game);
   const language = String(lang || "EN").toUpperCase();
   const sets = await CatalogSet.find({ game: gameKey }).sort({ setCode: 1, setName: 1 }).lean();
-  return sets.map((setDoc) => ({
+  const mapped = sets.map((setDoc) => ({
     id: String(setDoc.setCode || setDoc.setKey || ""),
     name: String(setDoc.setName || setDoc.setCode || setDoc.setKey || ""),
     code: String(setDoc.setCode || ""),
     iconUrl: "",
-    releaseDate: setDoc.releaseDate || "",
+    releaseDate: firstNonEmpty(
+      formatReleaseDate(setDoc.releaseDate),
+      gameKey === "onepiece"
+        ? getOnePieceReleaseDate({ setCode: setDoc.setCode, setName: setDoc.setName })
+        : ""
+    ),
     totalCards: 0,
     language,
     game,
   }));
+  return gameKey === "onepiece" ? sortOnePieceSets(mapped) : mapped;
 }
 
 // ── Cache ──────────────────────────────────────────────────────────────────────
@@ -358,6 +482,19 @@ const toNumberOrZero = (value) => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
 };
+
+function formatReleaseDate(value) {
+  if (value === undefined || value === null) return "";
+  const text = String(value).trim();
+  if (!text) return "";
+
+  const isoPrefix = text.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoPrefix) return isoPrefix[1];
+
+  const parsed = new Date(text);
+  if (Number.isNaN(parsed.getTime())) return text;
+  return parsed.toISOString().slice(0, 10);
+}
 
 const toFiniteNumber = (value) => {
   if (value === undefined || value === null || value === "") return null;
@@ -517,6 +654,57 @@ const getScryfallLang = (value) => {
   return "en";
 };
 
+async function enrichPokemonSetReleaseDates(sets = [], lang = "EN") {
+  const input = Array.isArray(sets) ? sets : [];
+  if (!input.length) return input;
+
+  const missing = input.some((set) => !String(set?.releaseDate || "").trim());
+  if (!missing) return input;
+
+  const locale = getTcgdexLocale(lang);
+  let response = await fetch(`https://api.tcgdex.net/v2/${locale}/sets/`);
+  if (!response.ok && locale !== "en") {
+    response = await fetch("https://api.tcgdex.net/v2/en/sets/");
+  }
+  if (!response.ok) return input;
+
+  const providerSets = await response.json();
+  const releaseDateByCode = new Map(
+    (Array.isArray(providerSets) ? providerSets : [])
+      .map((set) => [String(set?.id || "").trim().toLowerCase(), formatReleaseDate(set?.releaseDate)])
+      .filter(([code, releaseDate]) => code && releaseDate)
+  );
+
+  const missingCodes = Array.from(new Set(
+    input
+      .filter((set) => !formatReleaseDate(set?.releaseDate))
+      .map((set) => String(set?.code || set?.id || "").trim().toLowerCase())
+      .filter(Boolean)
+  ));
+
+  for (const code of missingCodes) {
+    if (releaseDateByCode.get(code)) continue;
+
+    let detailResponse = await fetch(`https://api.tcgdex.net/v2/${locale}/sets/${encodeURIComponent(code)}`);
+    if (!detailResponse.ok && locale !== "en") {
+      detailResponse = await fetch(`https://api.tcgdex.net/v2/en/sets/${encodeURIComponent(code)}`);
+    }
+    if (!detailResponse.ok) continue;
+
+    const detail = await detailResponse.json();
+    const detailDate = formatReleaseDate(detail?.releaseDate);
+    if (detailDate) releaseDateByCode.set(code, detailDate);
+  }
+
+  return input.map((set) => {
+    const existingDate = formatReleaseDate(set?.releaseDate);
+    if (existingDate) return { ...set, releaseDate: existingDate };
+    const code = String(set?.code || set?.id || "").trim().toLowerCase();
+    const fallbackDate = releaseDateByCode.get(code) || "";
+    return fallbackDate ? { ...set, releaseDate: fallbackDate } : set;
+  });
+}
+
 // ── Normalization ──────────────────────────────────────────────────────────────
 
 const normalizeSetItem = (raw, game, language = "EN") => {
@@ -526,7 +714,7 @@ const normalizeSetItem = (raw, game, language = "EN") => {
   const iconUrl = firstNonEmpty(raw.iconUrl, raw.icon_svg_uri, raw.icon_png, raw.set_image, raw.logo ? `${raw.logo}.webp` : "", raw.image_url, raw.imageUrl);
   return {
     id, name, code, iconUrl,
-    releaseDate: firstNonEmpty(raw.releaseDate, raw.released_at, raw.release_date, raw.Release_Date, raw.tcg_date, raw.published_on),
+    releaseDate: formatReleaseDate(firstNonEmpty(raw.releaseDate, raw.released_at, raw.release_date, raw.Release_Date, raw.tcg_date, raw.published_on)),
     totalCards: toNumberOrZero(raw.totalCards ?? raw.card_count ?? raw.num_of_cards ?? raw.Cards ?? raw.cardCount?.total),
     language: String(language || "EN").toUpperCase(),
     game,
@@ -1728,7 +1916,10 @@ router.get("/api/sets", async (req, res) => {
   const langUpper = String(lang || "EN").toUpperCase();
   try {
     if (CATALOG_SET_READS_ENABLED) {
-      const catalogSets = await loadCatalogSets({ game: String(game || "MTG"), lang: langUpper });
+      let catalogSets = await loadCatalogSets({ game: String(game || "MTG"), lang: langUpper });
+      if (String(game || "").trim().toLowerCase() === "pokémon" || String(game || "").trim().toLowerCase() === "pokemon") {
+        catalogSets = await enrichPokemonSetReleaseDates(catalogSets, langUpper);
+      }
       if (catalogSets.length) {
         console.log(`[sets] catalog hit game=${game} lang=${langUpper} total=${catalogSets.length}`);
         return res.json(catalogSets);
@@ -1790,9 +1981,17 @@ router.get("/api/sets", async (req, res) => {
         const setList = Array.isArray(data) ? data : (data.data || []);
         sets = setList.map(set => normalizeSetItem({
           id: set.id, set_id: set.set_id, name: set.name, setName: set.setName, set_name: set.set_name,
-          release_date: set.release_date, releaseDate: set.releaseDate,
+          releaseDate: firstNonEmpty(
+            getOnePieceReleaseDate({
+              setCode: firstNonEmpty(set.set_id, set.setId, set.id),
+              setName: firstNonEmpty(set.name, set.setName, set.set_name),
+            }),
+            set.release_date,
+            set.releaseDate
+          ),
           total_cards: set.total_cards, totalCards: set.totalCards,
         }, game, langUpper));
+        sets = sortOnePieceSets(sets);
       }
     }
     res.json(sets);

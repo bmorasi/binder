@@ -15,9 +15,16 @@
     "verify:modal:grouping:dev": "node scripts/verify-modal-grouping-dev.js",
     "dataset:export:scanner": "node scripts/export-scan-dataset.js",
     "dataset:build:public": "node scripts/build-public-tcg-dataset.js",
+    "dataset:build:public:fast": "node scripts/build-public-tcg-dataset.js --set-fetch-concurrency=6 --locale-concurrency=6",
     "enrich:phash": "node scripts/enrich-phash.js",
     "validate:set-pairs": "node scripts/validate-set-pairs.js",
-    "copy:prod-to-dev": "node scripts/copy-prod-to-dev.js"
+    "copy:prod-to-dev": "node scripts/copy-prod-to-dev.js",
+    "push:catalog:prod": "node scripts/push-catalog-to-production.js",
+    "daily:catalog:dev": "node scripts/sync-catalog-dev.js --games=\"MTG,Yu-Gi-Oh!,Pokémon,Lorcana,One Piece,Riftbound\" --max-sets-per-game=0 --max-cards-per-set=0 --concurrency=8 --bulk-batch-size=200 ; node scripts/verify-catalog-dev.js --limit=10",
+    "daily:catalog:prod:dry-run": "node scripts/push-catalog-to-production.js --dry-run --since-hours=24 --batch-size=500 --collections=catalog_sets,catalog_cards,catalog_printings,catalog_variants",
+    "daily:catalog:prod": "node scripts/push-catalog-to-production.js --since-hours=24 --batch-size=500 --collections=catalog_sets,catalog_cards,catalog_printings,catalog_variants",
+    "daily:catalog:all:dry-run": "npm run daily:catalog:dev ; npm run daily:catalog:prod:dry-run",
+    "daily:catalog:all": "npm run daily:catalog:dev ; npm run daily:catalog:prod"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1033.0",

@@ -16,6 +16,78 @@ const {
 } = require("./build-public-tcg-dataset");
 const { buildCatalogKeysFromLegacyCard } = require("../lib/catalogKeys");
 
+function formatProgressBar(current, total, width = 28) {
+  const safeTotal = Math.max(1, Number(total) || 1);
+  const clampedCurrent = Math.min(Math.max(0, Number(current) || 0), safeTotal);
+  const ratio = clampedCurrent / safeTotal;
+  const filled = Math.round(ratio * width);
+  return `[${"=".repeat(filled)}${".".repeat(Math.max(0, width - filled))}] ${String(clampedCurrent).padStart(String(safeTotal).length)} / ${safeTotal} ${String(Math.round(ratio * 100)).padStart(3)}%`;
+}
+
+function createProgressReporter(label, total) {
+  const canRedraw = Boolean(process.stdout && process.stdout.isTTY);
+  let lastRenderedLength = 0;
+
+  function render(current, suffix = "") {
+    const line = `${label} ${formatProgressBar(current, total)}${suffix ? ` ${suffix}` : ""}`;
+    if (!canRedraw) {
+      if (current === total) console.log(line);
+      return;
+    }
+    const padded = line.padEnd(lastRenderedLength, " ");
+    process.stdout.write(`\r${padded}`);
+    lastRenderedLength = Math.max(lastRenderedLength, line.length);
+  }
+
+  function done(suffix = "") {
+    render(total, suffix);
+    if (canRedraw) process.stdout.write("\n");
+  }
+
+  return { render, done };
+}
+
+function getConcurrency(value, fallback = 8) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
+  return Math.max(1, Math.floor(parsed));
+}
+
+function getBulkBatchSize(value, fallback = 250) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
+  return Math.max(25, Math.floor(parsed));
+}
+
+function chunkArray(items, size) {
+  const list = Array.isArray(items) ? items : [];
+  const chunkSize = Math.max(1, Number(size) || 1);
+  const output = [];
+  for (let i = 0; i < list.length; i += chunkSize) {
+    output.push(list.slice(i, i + chunkSize));
+  }
+  return output;
+}
+
+async function processWithConcurrency(items, concurrency, worker) {
+  const list = Array.isArray(items) ? items : [];
+  if (!list.length) return;
+
+  const workerCount = Math.max(1, Math.min(list.length, getConcurrency(concurrency, 1)));
+  let nextIndex = 0;
+
+  async function runWorker() {
+    while (true) {
+      const index = nextIndex;
+      nextIndex += 1;
+      if (index >= list.length) return;
+      await worker(list[index], index);
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+}
+
 const TARGET_URI = process.env.MONGODB_URI_DEV_CATALOG;
 
 function parseArgs(argv) {
@@ -24,6 +96,8 @@ function parseArgs(argv) {
     games: DEFAULT_GAMES,
     maxSetsPerGame: DEFAULT_MAX_SETS_PER_GAME,
     maxCardsPerSet: DEFAULT_MAX_CARDS_PER_SET,
+    concurrency: getConcurrency(process.env.npm_config_concurrency, 8),
+    bulkBatchSize: getBulkBatchSize(process.env.npm_config_bulk_batch_size, 250),
   };
 
   for (const arg of argv.slice(2)) {
@@ -35,6 +109,10 @@ function parseArgs(argv) {
     } else if (arg.startsWith("--max-cards-per-set=")) {
       const parsed = Number(arg.replace("--max-cards-per-set=", ""));
       if (Number.isFinite(parsed)) args.maxCardsPerSet = parsed;
+    } else if (arg.startsWith("--concurrency=")) {
+      args.concurrency = getConcurrency(arg.replace("--concurrency=", ""), args.concurrency);
+    } else if (arg.startsWith("--bulk-batch-size=")) {
+      args.bulkBatchSize = getBulkBatchSize(arg.replace("--bulk-batch-size=", ""), args.bulkBatchSize);
     }
   }
 
@@ -72,6 +150,17 @@ function classifyWriteResult(result) {
 function bumpWrite(stats, collectionName, result) {
   const bucket = classifyWriteResult(result);
   stats[collectionName][bucket] += 1;
+}
+
+function bumpBulkWrite(stats, collectionName, totalOps, result, errorCount = 0) {
+  const upserted = Number(result?.upsertedCount || 0);
+  const modified = Number(result?.modifiedCount || 0);
+  const succeeded = Math.max(0, Number(totalOps || 0) - Number(errorCount || 0));
+  const unchanged = Math.max(0, succeeded - upserted - modified);
+
+  stats[collectionName].inserted += upserted;
+  stats[collectionName].updated += modified;
+  stats[collectionName].unchanged += unchanged;
 }
 
 function printCollectionSummaryRow(name, row) {
@@ -196,7 +285,7 @@ function buildVariantDoc(card, keys) {
   });
 }
 
-async function upsertCard(targetDb, rawCard, counters) {
+function buildUpsertOperations(rawCard, writeCache = null) {
   const card = normalizeCatalogCard(rawCard);
   const keys = buildCatalogKeysFromLegacyCard(card);
   const setDoc = buildSetDoc(card, keys);
@@ -204,110 +293,138 @@ async function upsertCard(targetDb, rawCard, counters) {
   const printingDoc = buildPrintingDoc(card, keys, setDoc);
   const variantDoc = buildVariantDoc(card, keys);
 
-  const setUpdate = compactUpdate({
-    $set: compactObject({
-      game: setDoc.game,
-      setCode: setDoc.setCode,
-      setName: setDoc.setName,
-      releaseDate: setDoc.releaseDate,
-      providerSetIds: setDoc.providerSetIds,
-      updatedAt: new Date(),
-    }),
-    $setOnInsert: { createdAt: new Date() },
-    $addToSet: setDoc.languageAvailability?.length
-      ? { languageAvailability: { $each: setDoc.languageAvailability } }
-      : undefined,
-  });
-  const setResult = await targetDb.collection("catalog_sets").updateOne({ setKey: setDoc.setKey }, setUpdate, { upsert: true });
-  bumpWrite(counters, "catalog_sets", setResult);
+  const operations = {
+    setOp: null,
+    cardOp: null,
+    printingOp: null,
+    variantOp: null,
+  };
+
+  const setCache = writeCache?.setKeys;
+  const shouldWriteSet = !(setCache instanceof Set) || !setCache.has(setDoc.setKey);
+  if (shouldWriteSet) {
+    const setUpdate = compactUpdate({
+      $set: compactObject({
+        game: setDoc.game,
+        setCode: setDoc.setCode,
+        setName: setDoc.setName,
+        releaseDate: setDoc.releaseDate,
+        providerSetIds: setDoc.providerSetIds,
+        updatedAt: new Date(),
+      }),
+      $setOnInsert: { createdAt: new Date() },
+      $addToSet: setDoc.languageAvailability?.length
+        ? { languageAvailability: { $each: setDoc.languageAvailability } }
+        : undefined,
+    });
+    operations.setOp = {
+      updateOne: {
+        filter: { setKey: setDoc.setKey },
+        update: setUpdate,
+        upsert: true,
+      },
+    };
+    if (setCache instanceof Set) setCache.add(setDoc.setKey);
+  }
 
   const isEnglish = keys.language === "en";
 
-  const cardResult = await targetDb.collection("catalog_cards").updateOne(
-    { oracleKey: cardDoc.oracleKey },
-    {
-      $set: compactObject({
-        game: cardDoc.game,
-        ...(isEnglish ? {
-          canonicalCode: cardDoc.canonicalCode,
-          canonicalName: cardDoc.canonicalName,
-          normalizedName: cardDoc.normalizedName,
-          rarityHint: cardDoc.rarityHint,
-          cardType: cardDoc.cardType,
-          providerIds: cardDoc.providerIds,
-          aliases: cardDoc.aliases,
-          searchTokens: cardDoc.searchTokens,
-        } : {}),
-        [`names.${keys.language}`]: card.name,
-        [`effects.${keys.language}`]: card.description || "",
-        ...(card.imageUrl ? { [`imageUrls.${keys.language}`]: card.imageUrl } : {}),
-        updatedAt: new Date(),
-      }),
-      $setOnInsert: {
-        createdAt: new Date(),
-        ...(!isEnglish ? {
-          canonicalCode: cardDoc.canonicalCode,
-          canonicalName: cardDoc.canonicalName,
-          normalizedName: cardDoc.normalizedName,
-          rarityHint: cardDoc.rarityHint,
-          cardType: cardDoc.cardType,
-          providerIds: cardDoc.providerIds,
-          aliases: cardDoc.aliases,
-          searchTokens: cardDoc.searchTokens,
-        } : {}),
+  operations.cardOp = {
+    updateOne: {
+      filter: { oracleKey: cardDoc.oracleKey },
+      update: {
+        $set: compactObject({
+          game: cardDoc.game,
+          ...(isEnglish ? {
+            canonicalCode: cardDoc.canonicalCode,
+            canonicalName: cardDoc.canonicalName,
+            normalizedName: cardDoc.normalizedName,
+            rarityHint: cardDoc.rarityHint,
+            cardType: cardDoc.cardType,
+            providerIds: cardDoc.providerIds,
+            aliases: cardDoc.aliases,
+            searchTokens: cardDoc.searchTokens,
+          } : {}),
+          [`names.${keys.language}`]: card.name,
+          [`effects.${keys.language}`]: card.description || "",
+          ...(card.imageUrl ? { [`imageUrls.${keys.language}`]: card.imageUrl } : {}),
+          updatedAt: new Date(),
+        }),
+        $setOnInsert: {
+          createdAt: new Date(),
+          ...(!isEnglish ? {
+            canonicalCode: cardDoc.canonicalCode,
+            canonicalName: cardDoc.canonicalName,
+            normalizedName: cardDoc.normalizedName,
+            rarityHint: cardDoc.rarityHint,
+            cardType: cardDoc.cardType,
+            providerIds: cardDoc.providerIds,
+            aliases: cardDoc.aliases,
+            searchTokens: cardDoc.searchTokens,
+          } : {}),
+        },
       },
+      upsert: true,
     },
-    { upsert: true }
-  );
-  bumpWrite(counters, "catalog_cards", cardResult);
+  };
 
-  const printingResult = await targetDb.collection("catalog_printings").updateOne(
-    { printingKey: printingDoc.printingKey },
-    {
-      $set: compactObject({
-        game: printingDoc.game,
-        oracleKey: printingDoc.oracleKey,
-        setKey: printingDoc.setKey,
-        number: printingDoc.number,
-        releaseDate: printingDoc.releaseDate,
-        images: printingDoc.images,
-        providerPrintIds: printingDoc.providerPrintIds,
-        metadata: printingDoc.metadata,
-        updatedAt: new Date(),
-      }),
-      $setOnInsert: { createdAt: new Date() },
+  operations.printingOp = {
+    updateOne: {
+      filter: { printingKey: printingDoc.printingKey },
+      update: {
+        $set: compactObject({
+          game: printingDoc.game,
+          oracleKey: printingDoc.oracleKey,
+          setKey: printingDoc.setKey,
+          number: printingDoc.number,
+          releaseDate: printingDoc.releaseDate,
+          images: printingDoc.images,
+          providerPrintIds: printingDoc.providerPrintIds,
+          metadata: printingDoc.metadata,
+          updatedAt: new Date(),
+        }),
+        $setOnInsert: { createdAt: new Date() },
+      },
+      upsert: true,
     },
-    { upsert: true }
-  );
-  bumpWrite(counters, "catalog_printings", printingResult);
+  };
 
-  const variantResult = await targetDb.collection("catalog_variants").updateOne(
-    { variantKey: variantDoc.variantKey },
-    {
-      $set: compactObject({
-        game: variantDoc.game,
-        printingKey: variantDoc.printingKey,
-        language: variantDoc.language,
-        finish: variantDoc.finish,
-        rarity: variantDoc.rarity,
-        edition: variantDoc.edition,
-        artVersion: variantDoc.artVersion,
-        artVariantLabel: variantDoc.artVariantLabel,
-        variantLabel: variantDoc.variantLabel,
-        displayOrder: variantDoc.displayOrder,
-        links: variantDoc.links,
-        imageOverride: variantDoc.imageOverride,
-        price: variantDoc.price,
-        priceStatus: variantDoc.priceStatus,
-        updatedAt: new Date(),
-      }),
-      $setOnInsert: { createdAt: new Date() },
+  operations.variantOp = {
+    updateOne: {
+      filter: { variantKey: variantDoc.variantKey },
+      update: {
+        $set: compactObject({
+          game: variantDoc.game,
+          printingKey: variantDoc.printingKey,
+          language: variantDoc.language,
+          finish: variantDoc.finish,
+          rarity: variantDoc.rarity,
+          edition: variantDoc.edition,
+          artVersion: variantDoc.artVersion,
+          artVariantLabel: variantDoc.artVariantLabel,
+          variantLabel: variantDoc.variantLabel,
+          displayOrder: variantDoc.displayOrder,
+          links: variantDoc.links,
+          imageOverride: variantDoc.imageOverride,
+          price: variantDoc.price,
+          priceStatus: variantDoc.priceStatus,
+          updatedAt: new Date(),
+        }),
+        $setOnInsert: { createdAt: new Date() },
+      },
+      upsert: true,
     },
-    { upsert: true }
-  );
-  bumpWrite(counters, "catalog_variants", variantResult);
+  };
 
-  counters.fetched += 1;
+  return operations;
+}
+
+async function executeBulkCollection(targetDb, collectionName, operations, config, counters) {
+  const chunks = chunkArray(operations, config.bulkBatchSize);
+  await processWithConcurrency(chunks, config.concurrency, async (chunk) => {
+    const result = await targetDb.collection(collectionName).bulkWrite(chunk, { ordered: false });
+    bumpBulkWrite(counters, collectionName, chunk.length, result, 0);
+  });
 }
 
 async function run() {
@@ -323,6 +440,7 @@ async function run() {
   const setLimitLabel = Number.isFinite(config.maxSetsPerGame) && config.maxSetsPerGame > 0 ? config.maxSetsPerGame : "unlimited";
   const cardLimitLabel = Number.isFinite(config.maxCardsPerSet) && config.maxCardsPerSet > 0 ? config.maxCardsPerSet : "unlimited";
   console.log("  Limits :", `sets/game=${setLimitLabel}, cards/set=${cardLimitLabel}`);
+  console.log("  Bulk writes:", `batch-size=${config.bulkBatchSize}, concurrency=${config.concurrency}`);
   console.log("  Mode   :", config.dryRun ? "dry-run" : "write");
   console.log("──────────────────────────────────────────────────────────\n");
 
@@ -333,6 +451,7 @@ async function run() {
     catalog_printings: newCollectionStats(),
     catalog_variants: newCollectionStats(),
   };
+  const writeCache = { setKeys: new Set() };
   const targetConn = config.dryRun ? null : await mongoose.createConnection(TARGET_URI).asPromise();
   const targetDb = targetConn?.db;
 
@@ -352,9 +471,33 @@ async function run() {
       continue;
     }
 
+    const progress = createProgressReporter(`  -> upserting ${game}:`, cards.length);
+    let processedForGame = 0;
+    progress.render(0);
+
+    const setOps = [];
+    const cardOps = [];
+    const printingOps = [];
+    const variantOps = [];
+
     for (const card of cards) {
-      await upsertCard(targetDb, card, counters);
+      const ops = buildUpsertOperations(card, writeCache);
+      if (ops.setOp) setOps.push(ops.setOp);
+      if (ops.cardOp) cardOps.push(ops.cardOp);
+      if (ops.printingOp) printingOps.push(ops.printingOp);
+      if (ops.variantOp) variantOps.push(ops.variantOp);
+      processedForGame += 1;
+      progress.render(processedForGame);
     }
+
+    await executeBulkCollection(targetDb, "catalog_sets", setOps, config, counters);
+    await executeBulkCollection(targetDb, "catalog_cards", cardOps, config, counters);
+    await executeBulkCollection(targetDb, "catalog_printings", printingOps, config, counters);
+    await executeBulkCollection(targetDb, "catalog_variants", variantOps, config, counters);
+
+    counters.fetched += cards.length;
+
+    progress.done();
   }
 
   if (targetConn) await targetConn.close();

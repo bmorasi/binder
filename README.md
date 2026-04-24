@@ -94,11 +94,14 @@ Free tier limits: 15 requests/minute. The server returns a clear message if rate
 # Generate a device link code for a userId
 node scripts/generate-link-code.js <userId>
 
-# Backfill development catalog from provider APIs
+# Backfill development catalog from provider APIs (legacy path)
 npm run fetch:catalog:dev
 
-# Sync development catalog (insert/update/skip unchanged)
+# Sync development catalog (recommended path; upsert/skip unchanged)
 npm run sync:catalog:dev
+
+# Faster public dataset build preset
+npm run dataset:build:public:fast
 
 # Verify catalog integrity/coverage in development
 npm run verify:catalog:dev -- --limit=20
@@ -111,6 +114,9 @@ npm run verify:modal:grouping:dev
 
 # Build public training/export dataset (optional)
 npm run dataset:build:public -- --games="MTG,Yu-Gi-Oh!,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=0 --max-cards-per-set=0
+
+# Push catalog dev -> production (safe: dry-run first)
+npm run push:catalog:prod -- --dry-run --since-hours=48 --batch-size=500 --collections=catalog_sets,catalog_cards,catalog_printings,catalog_variants
 ```
 
 ### Catalog refresh order (development)
@@ -119,16 +125,49 @@ Use this order when you want a clean refresh of the development catalog from pro
 
 ```powershell
 # 1) Optional: quick smoke test without writes (safe)
-npm run sync:catalog:dev -- --games="MTG,Yu-Gi-Oh!,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=3 --max-cards-per-set=30 --dry-run
+npm run sync:catalog:dev -- --games="MTG,Yu-Gi-Oh!,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=3 --max-cards-per-set=30 --dry-run --concurrency=6 --bulk-batch-size=100
 
 # 2) Full sync (writes to catalog DB)
-npm run sync:catalog:dev -- --games="MTG,Yu-Gi-Oh!,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=0 --max-cards-per-set=0
+npm run sync:catalog:dev -- --games="MTG,Yu-Gi-Oh!,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=0 --max-cards-per-set=0 --concurrency=10 --bulk-batch-size=250
 
 # 3) Integrity checks
 npm run verify:catalog:dev -- --limit=20
 npm run verify:search:catalog:dev
 npm run verify:modal:grouping:dev
 ```
+
+### Daily refresh runbook
+
+Use this smaller routine for day-to-day freshness.
+
+```powershell
+# One-command daily refresh (dev only)
+npm run daily:catalog:dev
+
+# One-command daily refresh + production dry-run push
+npm run daily:catalog:all:dry-run
+
+# One-command daily refresh + production push
+npm run daily:catalog:all
+
+# --- equivalent explicit commands below ---
+
+# 1) Daily catalog refresh (dev)
+npm run sync:catalog:dev -- --games="MTG,Yu-Gi-Oh!,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=0 --max-cards-per-set=0 --concurrency=8 --bulk-batch-size=200
+
+# 2) Optional quick verification
+npm run verify:catalog:dev -- --limit=10
+
+# 3) Push changed catalog docs to production (dry-run first)
+npm run push:catalog:prod -- --dry-run --since-hours=24 --batch-size=500 --collections=catalog_sets,catalog_cards,catalog_printings,catalog_variants
+
+# 4) Execute production push
+npm run push:catalog:prod -- --since-hours=24 --batch-size=500 --collections=catalog_sets,catalog_cards,catalog_printings,catalog_variants
+```
+
+Price note:
+- There is no separate daily database price-cron script in this repository.
+- Price charts are fetched from provider APIs at request time (TCGdex, Scryfall, ygoprodeck, Cardmarket), so daily catalog sync is the routine data refresh operation.
 
 `0` means unlimited for `--max-sets-per-game` and `--max-cards-per-set`.
 

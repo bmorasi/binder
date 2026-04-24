@@ -8,6 +8,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
 const { parseCard: parseOnePieceCard, groupVariants: groupOnePieceVariants } = require('../lib/onePieceVariants');
+const { getOnePieceReleaseDate } = require('../lib/onePieceSets');
 
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, 'data', 'public-tcg-dataset');
@@ -95,6 +96,8 @@ function parseArgs(argv) {
     maxSetsPerGame: DEFAULT_MAX_SETS_PER_GAME,
     maxCardsPerSet: DEFAULT_MAX_CARDS_PER_SET,
     outDir: OUT_DIR,
+    setFetchConcurrency: 4,
+    localeConcurrency: 3,
   };
 
   for (const arg of argv.slice(2)) {
@@ -113,6 +116,12 @@ function parseArgs(argv) {
     } else if (arg.startsWith('--out-dir=')) {
       const value = arg.replace('--out-dir=', '').trim();
       if (value) args.outDir = path.isAbsolute(value) ? value : path.join(ROOT, value);
+    } else if (arg.startsWith('--set-fetch-concurrency=')) {
+      const parsed = Number(arg.replace('--set-fetch-concurrency=', ''));
+      if (Number.isFinite(parsed) && parsed > 0) args.setFetchConcurrency = Math.max(1, Math.floor(parsed));
+    } else if (arg.startsWith('--locale-concurrency=')) {
+      const parsed = Number(arg.replace('--locale-concurrency=', ''));
+      if (Number.isFinite(parsed) && parsed > 0) args.localeConcurrency = Math.max(1, Math.floor(parsed));
     }
   }
 
@@ -122,6 +131,31 @@ function parseArgs(argv) {
 function getCap(value) {
   if (!Number.isFinite(value) || value <= 0) return Number.MAX_SAFE_INTEGER;
   return Math.max(1, Math.floor(value));
+}
+
+function getConcurrency(value, fallback = 1) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return Math.max(1, Math.floor(fallback));
+  return Math.max(1, Math.floor(parsed));
+}
+
+async function processWithConcurrency(items, concurrency, worker) {
+  const list = Array.isArray(items) ? items : [];
+  if (!list.length) return;
+
+  const workerCount = Math.max(1, Math.min(list.length, getConcurrency(concurrency, 1)));
+  let nextIndex = 0;
+
+  async function runWorker() {
+    while (true) {
+      const index = nextIndex;
+      nextIndex += 1;
+      if (index >= list.length) return;
+      await worker(list[index], index);
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 }
 
 function firstNonEmpty(...values) {
@@ -277,7 +311,7 @@ async function collectMtg(maxSets, maxCards) {
   const sets = (setsData.data || [])
     .filter((s) => (s.card_count || 0) > 0 && s.code)
     .slice(0, maxSets)
-    .map((s) => ({ code: s.code, name: s.name, releaseDate: s.released_at }));
+    .map((s) => ({ code: s.code, name: s.name, releaseDate: s.released_at, logoUrl: s.icon_svg_uri }));
   const perLocaleLimit = Number.isFinite(maxCards) && maxCards > 0 ? maxCards : Number.MAX_SAFE_INTEGER;
 
   const cards = [];
@@ -309,7 +343,7 @@ async function collectMtg(maxSets, maxCards) {
               collector_number: c.collector_number,
               oracle_text: c.oracle_text,
               releaseDate: c.released_at,
-            }, 'MTG', 'scryfall', localeConfig.language, { setCode: set.code, setName: set.name }));
+            }, 'MTG', 'scryfall', localeConfig.language, { setCode: set.code, setName: set.name, releaseDate: set.releaseDate, setLogoUrl: set.logoUrl }));
           }
           addedForLocale += pageCards.length;
           console.log(`[MTG] ${set.code || set.name} ${localeConfig.language} page ${pageNumber}: +${pageCards.length}, locale total ${addedForLocale}`);
@@ -324,10 +358,11 @@ async function collectMtg(maxSets, maxCards) {
   return { sets, cards };
 }
 
-async function collectPokemon(maxSets, maxCards) {
+async function collectPokemon(maxSets, maxCards, config = {}) {
   const setsData = await fetchJson('https://api.tcgdex.net/v2/en/sets/');
-  const sets = (setsData || []).slice(0, maxSets).map((s) => ({ code: s.id, name: s.name, releaseDate: s.releaseDate }));
+  const sets = (setsData || []).slice(0, maxSets).map((s) => ({ code: s.id, name: s.name, releaseDate: s.releaseDate, logoUrl: s.logoUrl }));
   const perSetLimit = Number.isFinite(maxCards) && maxCards > 0 ? maxCards : Number.MAX_SAFE_INTEGER;
+  const localeConcurrency = getConcurrency(config.localeConcurrency, 3);
 
   const cards = [];
   console.log(`[Pokémon] sets discovered: ${sets.length}`);
@@ -335,10 +370,9 @@ async function collectPokemon(maxSets, maxCards) {
     const set = sets[i];
     console.log(`[Pokémon] (${i + 1}/${sets.length}) ${set.code || set.name}`);
     let addedForSet = 0;
-    for (const localeConfig of POKEMON_LOCALES) {
+    await processWithConcurrency(POKEMON_LOCALES, localeConcurrency, async (localeConfig) => {
       try {
         const details = await fetchJson(`https://api.tcgdex.net/v2/${localeConfig.locale}/sets/${encodeURIComponent(set.code)}`);
-        const before = cards.length;
         const setCards = (details.cards || []).slice(0, perSetLimit);
         for (const c of setCards) {
           cards.push(normalizeCard({
@@ -352,17 +386,16 @@ async function collectPokemon(maxSets, maxCards) {
             localId: c.localId,
             flavorText: c.flavorText,
             language: localeConfig.language,
-          }, 'Pokémon', 'tcgdex', localeConfig.language, { setCode: set.code, setName: set.name }));
+          }, 'Pokémon', 'tcgdex', localeConfig.language, { setCode: set.code, setName: set.name, setLogoUrl: set.logoUrl, releaseDate: set.releaseDate }));
         }
-        const addedForLocale = cards.length - before;
-        addedForSet += addedForLocale;
-        if (addedForLocale > 0) {
-          console.log(`[Pokémon] ${set.code || set.name} ${localeConfig.language}: +${addedForLocale}`);
+        addedForSet += setCards.length;
+        if (setCards.length > 0) {
+          console.log(`[Pokémon] ${set.code || set.name} ${localeConfig.language}: +${setCards.length}`);
         }
       } catch (err) {
         console.warn(`[Pokémon] ${set.code || set.name} ${localeConfig.language} unavailable: ${err.message}`);
       }
-    }
+    });
     console.log(`[Pokémon] Added ${addedForSet} cards from ${set.code || set.name} across locales; running total ${cards.length}`);
   }
   return { sets, cards };
@@ -393,7 +426,7 @@ async function collectYgo(maxSets, maxCards) {
           rarity: printing.set_rarity,
           number: printing.set_code,
           desc: c.desc,
-        }, 'Yu-Gi-Oh!', 'ygoprodeck', 'EN', { setCode: set.code, setName: set.name }));
+        }, 'Yu-Gi-Oh!', 'ygoprodeck', 'EN', { setCode: set.code, setName: set.name, setLogoUrl: set.logoUrl, releaseDate: set.releaseDate }));
       }
       if (baseCards.length > 0) {
         console.log(`[Yu-Gi-Oh!] ${set.code || set.name} EN: +${baseCards.length}; running total ${cards.length}`);
@@ -478,14 +511,22 @@ async function collectLorcana(maxSets, maxCards) {
   return { sets, cards };
 }
 
-async function collectOnePiece(maxSets, maxCards) {
+async function collectOnePiece(maxSets, maxCards, config = {}) {
   const setsData = await fetchJson('https://optcgapi.com/api/allSets');
   const setList = Array.isArray(setsData) ? setsData : (setsData.data || []);
   const perSetLimit = Number.isFinite(maxCards) && maxCards > 0 ? maxCards : Number.MAX_SAFE_INTEGER;
+  const setFetchConcurrency = getConcurrency(config.setFetchConcurrency, 4);
   const sets = setList.slice(0, maxSets).map((s) => ({
     code: firstNonEmpty(s.set_id, s.setId, s.id),
     name: firstNonEmpty(s.name, s.setName, s.set_name),
-    releaseDate: firstNonEmpty(s.release_date, s.releaseDate),
+    releaseDate: firstNonEmpty(
+      getOnePieceReleaseDate({
+        setCode: firstNonEmpty(s.set_id, s.setId, s.id),
+        setName: firstNonEmpty(s.name, s.setName, s.set_name),
+      }),
+      s.release_date,
+      s.releaseDate
+    ),
   }));
 
   const cards = [];
@@ -517,15 +558,18 @@ async function collectOnePiece(maxSets, maxCards) {
     return { list: [], url: '' };
   }
 
-  for (let i = 0; i < sets.length; i += 1) {
-    const set = sets[i];
-    const setLabel = firstNonEmpty(set.code, set.name, `set-${i + 1}`);
-    console.log(`[One Piece] (${i + 1}/${sets.length}) ${setLabel}`);
+  await processWithConcurrency(sets.map((set, index) => ({ set, index })), setFetchConcurrency, async ({ set, index }) => {
+    const setLabel = firstNonEmpty(set.code, set.name, `set-${index + 1}`);
+    const resolvedSetReleaseDate = firstNonEmpty(
+      getOnePieceReleaseDate({ setCode: set.code, setName: set.name }),
+      set.releaseDate
+    );
+    console.log(`[One Piece] (${index + 1}/${sets.length}) ${setLabel}`);
 
     const { list: cardList, url } = await fetchOnePieceSetCards(set.code);
     if (!cardList.length) {
       console.warn(`[One Piece] No cards returned for ${setLabel}`);
-      continue;
+      return;
     }
 
     const rawSetCards = cardList.slice(0, perSetLimit);
@@ -567,13 +611,26 @@ async function collectOnePiece(maxSets, maxCards) {
           language: c.language || c.lang,
           rarity: c.rarity,
           number: c.card_set_id ? parseInt(String(c.card_set_id).split('-')[1], 10) || '' : '',
+          releaseDate: firstNonEmpty(
+            getOnePieceReleaseDate({
+              setCode: parsed.appearance_set_code || c.set_id || c.setId || set.code,
+              setName: c.set || c.setName || c.set_name || set.name,
+            }),
+            c.release_date,
+            c.releaseDate,
+            resolvedSetReleaseDate
+          ),
           description: c.effect || c.text || c.card_effect || c.card_text,
-        }, 'One Piece', 'optcgapi', c.language || c.lang || 'EN', { setCode: set.code, setName: set.name }));
+        }, 'One Piece', 'optcgapi', c.language || c.lang || 'EN', {
+          setCode: set.code,
+          setName: set.name,
+          releaseDate: resolvedSetReleaseDate,
+        }));
       }
     }
 
     console.log(`[One Piece] Added ${setCards.length} cards from ${setLabel}${url ? ` via ${url}` : ''}; running total ${cards.length}`);
-  }
+  });
   return { sets, cards };
 }
 
@@ -638,7 +695,7 @@ async function run() {
     }
 
     console.log(`Collecting ${game}...`);
-    const { sets, cards: gameCards } = await collector(setCap, cardCap);
+    const { sets, cards: gameCards } = await collector(setCap, cardCap, config);
     perGame[game] = {
       sets: sets.length,
       cards: gameCards.length,
