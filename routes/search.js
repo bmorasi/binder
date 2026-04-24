@@ -431,7 +431,7 @@ async function loadCatalogSets({ game = "", lang = "EN" }) {
     id: String(setDoc.setCode || setDoc.setKey || ""),
     name: String(setDoc.setName || setDoc.setCode || setDoc.setKey || ""),
     code: String(setDoc.setCode || ""),
-    iconUrl: "",
+    iconUrl: String(setDoc.setLogo || ""),
     releaseDate: firstNonEmpty(
       formatReleaseDate(setDoc.releaseDate),
       gameKey === "onepiece"

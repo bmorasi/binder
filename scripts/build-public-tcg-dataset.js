@@ -258,6 +258,7 @@ function normalizeCard(raw, game, source, language = 'EN', fallback = {}) {
   const name = firstNonEmpty(raw.name, raw.card_name, raw.title, raw.Name);
   const setName = firstNonEmpty(raw.set, raw.set_name, raw.setName, raw.Set_Name, fallback.setName);
   const setCode = firstNonEmpty(raw.setCode, raw.set_code, raw.set_id, raw.setId, raw.Set_ID, fallback.setCode);
+  const setLogo = firstNonEmpty(raw.setLogo, raw.set_logo, raw.setIcon, raw.set_icon, fallback.setLogo, fallback.setLogoUrl);
   const number = firstNonEmpty(raw.number, raw.collector_number, raw.collectorNumber, raw.localId, raw.card_number, raw.card_set_id);
   const localId = firstNonEmpty(raw.localId, raw.card_set_id, raw.card_number, raw.number, raw.collector_number, raw.collectorNumber);
   const imageUrl = firstNonEmpty(
@@ -292,6 +293,7 @@ function normalizeCard(raw, game, source, language = 'EN', fallback = {}) {
     typeLine: firstNonEmpty(raw.typeLine, raw.type_line, raw.card_type, raw.type, raw.Type, Array.isArray(raw.types) ? raw.types.join(' / ') : ''),
     description: firstNonEmpty(raw.description, raw.desc, raw.text, raw.effect, raw.oracle_text, raw.flavorText, raw.rules_text),
     imageUrl,
+    setLogo,
     releaseDate: firstNonEmpty(raw.releaseDate, raw.released_at, raw.release_date, raw.published_on, fallback.releaseDate),
     // Variant label extracted from parenthetical in card name, e.g. "Alternate Art"
     artVariant: String(raw.artVariant || '').trim(),
@@ -343,7 +345,7 @@ async function collectMtg(maxSets, maxCards) {
               collector_number: c.collector_number,
               oracle_text: c.oracle_text,
               releaseDate: c.released_at,
-            }, 'MTG', 'scryfall', localeConfig.language, { setCode: set.code, setName: set.name, releaseDate: set.releaseDate, setLogoUrl: set.logoUrl }));
+            }, 'MTG', 'scryfall', localeConfig.language, { setCode: set.code, setName: set.name, releaseDate: set.releaseDate, setLogo: set.logoUrl }));
           }
           addedForLocale += pageCards.length;
           console.log(`[MTG] ${set.code || set.name} ${localeConfig.language} page ${pageNumber}: +${pageCards.length}, locale total ${addedForLocale}`);
@@ -360,7 +362,7 @@ async function collectMtg(maxSets, maxCards) {
 
 async function collectPokemon(maxSets, maxCards, config = {}) {
   const setsData = await fetchJson('https://api.tcgdex.net/v2/en/sets/');
-  const sets = (setsData || []).slice(0, maxSets).map((s) => ({ code: s.id, name: s.name, releaseDate: s.releaseDate, logoUrl: s.logoUrl }));
+  const sets = (setsData || []).slice(0, maxSets).map((s) => ({ code: s.id, name: s.name, releaseDate: s.releaseDate, logo: s.logo }));
   const perSetLimit = Number.isFinite(maxCards) && maxCards > 0 ? maxCards : Number.MAX_SAFE_INTEGER;
   const localeConcurrency = getConcurrency(config.localeConcurrency, 3);
 
@@ -386,7 +388,7 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
             localId: c.localId,
             flavorText: c.flavorText,
             language: localeConfig.language,
-          }, 'Pokémon', 'tcgdex', localeConfig.language, { setCode: set.code, setName: set.name, setLogoUrl: set.logoUrl, releaseDate: set.releaseDate }));
+          }, 'Pokémon', 'tcgdex', localeConfig.language, { setCode: set.code, setName: set.name, setLogo: set.logo, releaseDate: set.releaseDate }));
         }
         addedForSet += setCards.length;
         if (setCards.length > 0) {
@@ -403,7 +405,7 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
 
 async function collectYgo(maxSets, maxCards) {
   const setsData = await fetchJson('https://db.ygoprodeck.com/api/v7/cardsets.php');
-  const sets = (setsData || []).slice(0, maxSets).map((s) => ({ code: s.set_code, name: s.set_name, releaseDate: s.tcg_date }));
+  const sets = (setsData || []).slice(0, maxSets).map((s) => ({ code: s.set_code, name: s.set_name, releaseDate: s.tcg_date, logoUrl: s.set_image }));
   const perLocaleLimit = Number.isFinite(maxCards) && maxCards > 0 ? maxCards : Number.MAX_SAFE_INTEGER;
 
   const cards = [];
@@ -426,7 +428,7 @@ async function collectYgo(maxSets, maxCards) {
           rarity: printing.set_rarity,
           number: printing.set_code,
           desc: c.desc,
-        }, 'Yu-Gi-Oh!', 'ygoprodeck', 'EN', { setCode: set.code, setName: set.name, setLogoUrl: set.logoUrl, releaseDate: set.releaseDate }));
+        }, 'Yu-Gi-Oh!', 'ygoprodeck', 'EN', { setCode: set.code, setName: set.name, setLogo: set.logoUrl, releaseDate: set.releaseDate }));
       }
       if (baseCards.length > 0) {
         console.log(`[Yu-Gi-Oh!] ${set.code || set.name} EN: +${baseCards.length}; running total ${cards.length}`);
@@ -452,7 +454,7 @@ async function collectYgo(maxSets, maxCards) {
             rarity: printing.set_rarity,
             number: printing.set_code,
             desc: c.desc,
-          }, 'Yu-Gi-Oh!', 'ygoprodeck', localeConfig.language, { setCode: set.code, setName: set.name }));
+          }, 'Yu-Gi-Oh!', 'ygoprodeck', localeConfig.language, { setCode: set.code, setName: set.name, setLogo: set.logoUrl, releaseDate: set.releaseDate }));
         }
         const added = cards.length - before;
         if (added > 0) {
@@ -468,7 +470,7 @@ async function collectYgo(maxSets, maxCards) {
 
 async function collectLorcana(maxSets, maxCards) {
   const setsData = await fetchJson('https://api.lorcana-api.com/bulk/sets');
-  const sets = (setsData || []).slice(0, maxSets).map((s) => ({ code: String(s.Set_ID || s.set_id || s.set_num || ''), name: s.Name, releaseDate: s.Release_Date }));
+  const sets = (setsData || []).slice(0, maxSets).map((s) => ({ code: String(s.Set_ID || s.set_id || s.set_num || ''), name: s.Name, releaseDate: s.Release_Date, logo: s.Logo }));
   console.log(`[Lorcana] sets discovered: ${sets.length}`);
   const perSetLimit = Number.isFinite(maxCards) && maxCards > 0 ? maxCards : Number.MAX_SAFE_INTEGER;
 
@@ -501,7 +503,7 @@ async function collectLorcana(maxSets, maxCards) {
         Type: c.Type,
         Rarity: c.Rarity,
         description: c.Text || c.text,
-      }, 'Lorcana', 'lorcana-api', 'EN'));
+      }, 'Lorcana', 'lorcana-api', 'EN', { setCode: set.code, setName: set.name, setLogo: set.logo, releaseDate: set.releaseDate }));
       setCount += 1;
     }
     const added = cards.length - before;

@@ -860,8 +860,8 @@ function SearchTab({
                         className="search-result-item"
                         onMouseDown={() => handleCardSuggestionSelect(card, setSearchSetQuery, setSetViewAutoCompleteOpen)}
                       >
-                        {card?.imageUrl ? (
-                          <img className="sri-thumb" src={card.imageUrl} alt={card?.name || 'Card'} loading="lazy" />
+                        {card?.setLogo ? (
+                          <img className="sri-thumb" src={card.setLogo} alt={card?.name || 'Card'} loading="lazy" />
                         ) : (
                           <div className="sri-thumb-ph">🃏</div>
                         )}

@@ -179,6 +179,7 @@ function normalizeCatalogCard(rawCard) {
     cardSetId: rawCard.cardSetId || rawCard.card_set_id || "",
     releaseDate: rawCard.releaseDate,
     artVariant: rawCard.artVariant || '',
+    setLogo: rawCard.setLogo || '',
     appearanceSetCode: rawCard.appearanceSetCode || rawCard.set_id || rawCard.setCode || '',
     originSetCode: rawCard.originSetCode || '',
     isReprint: Boolean(rawCard.isReprint),
@@ -228,6 +229,7 @@ function buildSetDoc(card, keys) {
     setCode: String(card.setCode || "").trim(),
     setName: String(card.set || "").trim(),
     releaseDate: card.releaseDate ? new Date(card.releaseDate) : undefined,
+    setLogo: String(card.setLogo || "").trim(),
     languageAvailability: keys.language ? [keys.language] : [],
     providerSetIds: compactObject({
       optcgSetId: keys.game === "onepiece" ? String(card.setCode || "").trim() : undefined,
@@ -404,6 +406,7 @@ function buildUpsertOperations(rawCard, writeCache = null) {
         setName: setDoc.setName,
         releaseDate: setDoc.releaseDate,
         providerSetIds: setDoc.providerSetIds,
+        ...(setDoc.setLogo ? { setLogo: setDoc.setLogo } : {}),
       }),
       $setOnInsert: { createdAt: new Date() },
       $addToSet: setDoc.languageAvailability?.length
