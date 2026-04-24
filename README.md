@@ -93,7 +93,51 @@ Free tier limits: 15 requests/minute. The server returns a clear message if rate
 ```powershell
 # Generate a device link code for a userId
 node scripts/generate-link-code.js <userId>
+
+# Backfill development catalog from provider APIs
+npm run fetch:catalog:dev
+
+# Sync development catalog (insert/update/skip unchanged)
+npm run sync:catalog:dev
+
+# Verify catalog integrity/coverage in development
+npm run verify:catalog:dev -- --limit=20
+
+# Verify catalog-backed search behavior
+npm run verify:search:catalog:dev
+
+# Verify modal grouping signals from search payloads
+npm run verify:modal:grouping:dev
+
+# Build public training/export dataset (optional)
+npm run dataset:build:public -- --games="MTG,Yu-Gi-Oh!,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=0 --max-cards-per-set=0
 ```
+
+### Catalog refresh order (development)
+
+Use this order when you want a clean refresh of the development catalog from provider APIs.
+
+```powershell
+# 1) Optional: quick smoke test without writes (safe)
+npm run sync:catalog:dev -- --games="MTG,Yu-Gi-Oh!,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=3 --max-cards-per-set=30 --dry-run
+
+# 2) Full sync (writes to catalog DB)
+npm run sync:catalog:dev -- --games="MTG,Yu-Gi-Oh!,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=0 --max-cards-per-set=0
+
+# 3) Integrity checks
+npm run verify:catalog:dev -- --limit=20
+npm run verify:search:catalog:dev
+npm run verify:modal:grouping:dev
+```
+
+`0` means unlimited for `--max-sets-per-game` and `--max-cards-per-set`.
+
+Notes:
+- `sync:catalog:dev` is the recommended refresh command because it upserts and reports inserted/updated/unchanged stats.
+- `fetch:catalog:dev` is still available for targeted backfill/testing runs.
+- `migrate:catalog:dev` is intended for legacy-to-catalog migration, not routine provider refreshes.
+- One Piece catalog ingest now preserves variant labels and reprint metadata. Variants are grouped by appearance set plus print code, so chase reprints (for example SP/TR cards printed in a later set) stay in the set they appear in while retaining their origin set as metadata.
+- For direct script calls, `collectOnePiece(0, 0)` returns zero rows because the helper treats `0` literally. The wrapper scripts convert `0` to unlimited before invoking collectors.
 
 ## Project structure
 

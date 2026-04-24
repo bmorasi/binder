@@ -58,7 +58,7 @@ function SearchTab({
   const [globalSearchHasMore, setGlobalSearchHasMore] = useState(false);
   const [globalSearchLoadingMore, setGlobalSearchLoadingMore] = useState(false);
   const [globalSearchViewOpen, setGlobalSearchViewOpen] = useState(false);
-  const [advancedSearch, setAdvancedSearch] = useState(false);
+  const [selectedSearchGame, setSelectedSearchGame] = useState('');
   const [cardAutoCompleteQuery, setCardAutoCompleteQuery] = useState('');
   const [cardAutoCompleteOpen, setCardAutoCompleteOpen] = useState(false);
   const [cardSuggestions, setCardSuggestions] = useState([]);
@@ -481,9 +481,26 @@ function SearchTab({
     setTargetList(value);
   }
 
-  function handleAdvancedSearchToggle(enabled) {
-    setAdvancedSearch(enabled);
-    if (!enabled) setSelectedSearchSet('');
+  function handleSelectSearchGame(game) {
+    const nextGame = String(game || '');
+    if (!nextGame) return;
+    setSelectedSearchGame(nextGame);
+    setGlobalSearchGame(nextGame);
+    if (nextGame !== searchGame) {
+      resetSearchViewForSourceChange();
+      setSearchGame(nextGame);
+    }
+    setSelectedSearchSet('');
+    setSearchSetFilter('');
+    setSearchSetQuery('');
+  }
+
+  function handleBackToTcgPicker() {
+    setSelectedSearchSet('');
+    setSelectedSearchGame('');
+    setSearchSetFilter('');
+    setSearchSetQuery('');
+    setSetAutoCompleteOpen(false);
   }
 
   function handleSetSuggestionSelect(set) {
@@ -536,76 +553,6 @@ function SearchTab({
 
   return (
     <>
-      <div className="toolbar">
-        <label className="search-toggle-inline" title="Enable to browse sets and filter within sets. Disable to use card name search.">
-          <span className="search-toggle-label">Advanced Search</span>
-          <span className="toggle">
-            <input type="checkbox" checked={advancedSearch} onChange={e => handleAdvancedSearchToggle(e.target.checked)} />
-            <span className="toggle-track"><span className="toggle-thumb" /></span>
-          </span>
-        </label>
-      </div>
-
-      {advancedSearch && !selectedSearchSet ? (
-        <div className="search-inline-filters">
-          <label className="search-inline-filter">
-            <span>Game</span>
-            <select value={searchGame} onChange={e => {
-              resetSearchViewForSourceChange();
-              setSearchGame(e.target.value);
-            }}>
-              {TCG_GAMES.map(g => <option key={g}>{g}</option>)}
-            </select>
-          </label>
-
-          <label className="search-inline-filter">
-            <span>Language</span>
-            <select value={searchSetLanguage} onChange={e => {
-              resetSearchViewForSourceChange();
-              setSearchSetLanguage(e.target.value);
-            }}>
-              {SET_LANGUAGES.map(lang => <option key={lang} value={lang}>{lang}</option>)}
-            </select>
-          </label>
-
-          <label className="search-inline-filter">
-            <span>Set Order</span>
-            <select value={searchSetsSort} onChange={e => setSearchSetsSort(e.target.value)}>
-              <option value="newest">Newest to Oldest</option>
-              <option value="oldest">Oldest to Newest</option>
-            </select>
-          </label>
-
-          <label className="search-inline-filter search-inline-filter-wide">
-            <span>Set Filter</span>
-            <div className="search-wrap">
-              <input
-                value={searchSetFilter}
-                onChange={e => setSearchSetFilter(e.target.value)}
-                onFocus={() => setSetAutoCompleteOpen(true)}
-                onBlur={() => setTimeout(() => setSetAutoCompleteOpen(false), 120)}
-                placeholder="Filter sets…"
-              />
-              {setAutoCompleteOpen && setSuggestions.length ? (
-                <div className="search-results">
-                  {setSuggestions.map((item, idx) => (
-                    <div
-                      key={`set-suggest-${idx}`}
-                      className="search-result-item"
-                      onMouseDown={() => handleSetSuggestionSelect(item.set)}
-                    >
-                      <div className="sri-info">
-                        <div className="sri-name">{item.label}</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          </label>
-        </div>
-      ) : null}
-
       {!selectedSearchSet ? (
       <div className="folder-block autocomplete-panel" style={{ marginBottom: 12 }}>
         <div className="folder-content">
@@ -727,45 +674,123 @@ function SearchTab({
       </div>
       ) : null}
 
-
-      {advancedSearch && !globalSearchViewOpen && !selectedSearchSet ? (
+      {!globalSearchViewOpen && !selectedSearchSet ? (
         <>
-          <div style={{ marginTop: 16 }}>
-            {searchSwitchingGame || searchLoadingSets || !searchSetsAreCurrent ? <div className="loading-ring" /> : (
-              filteredSearchSets.length === 0 ? (
-                <div className="empty"><div className="empty-icon">♣</div><h3>No sets found</h3><p>Try changing game, language, or your set filter.</p></div>
-              ) : (
-                <div className="set-picker-grid">
-                  {filteredSearchSets.map(set => (
-                    <button
-                      key={set.id}
-                      type="button"
-                      className={`set-picker-card${set.iconUrl ? ' has-logo' : ''}`}
-                      style={set.iconUrl ? { '--set-bg': `url(${set.iconUrl})` } : undefined}
-                      onClick={() => setSelectedSearchSet(set.id)}
-                    >
-                      <div className="set-picker-title">{set.name || 'Unnamed set'}</div>
-                      <div className="set-picker-meta">{set.code || set.id || 'No code'}</div>
-                      <div className="set-picker-meta">{set.releaseDate || 'Release date unknown'}</div>
-                      <div className="set-picker-count">Owned: {getOwnedCountForSet(set)}{set.totalCards ? ` / ${set.totalCards}` : ''}</div>
-                    </button>
-                  ))}
-                </div>
-              )
-            )}
-            {!searchSwitchingGame && !searchLoadingSets && searchSetsAreCurrent && totalSearchSetPages > 1 ? (
-              <div className="pagination-row">
-                <button className="btn-cancel" onClick={() => changeSetsPage(searchSetsPage - 1)} disabled={searchSetsPage <= 1}>Prev</button>
-                <span className="pagination-label">Sets page {searchSetsPage} / {totalSearchSetPages}</span>
-                <button className="btn-cancel" onClick={() => changeSetsPage(Math.min(totalSearchSetPages, searchSetsPage + 1))} disabled={searchSetsPage >= totalSearchSetPages}>Next</button>
-              </div>
+          <div className="search-inline-filters">
+            <label className="search-inline-filter">
+              <span>Language</span>
+              <select value={searchSetLanguage} onChange={e => {
+                resetSearchViewForSourceChange();
+                setSearchSetLanguage(e.target.value);
+                if (selectedSearchGame) setSearchGame(selectedSearchGame);
+              }}>
+                {SET_LANGUAGES.map(lang => <option key={lang} value={lang}>{lang}</option>)}
+              </select>
+            </label>
+
+            {selectedSearchGame ? (
+              <>
+                <label className="search-inline-filter">
+                  <span>Set Order</span>
+                  <select value={searchSetsSort} onChange={e => setSearchSetsSort(e.target.value)}>
+                    <option value="newest">Newest to Oldest</option>
+                    <option value="oldest">Oldest to Newest</option>
+                  </select>
+                </label>
+
+                <label className="search-inline-filter search-inline-filter-wide">
+                  <span>Set/Card Filter</span>
+                  <div className="search-wrap">
+                    <input
+                      value={searchSetFilter}
+                      onChange={e => setSearchSetFilter(e.target.value)}
+                      onFocus={() => setSetAutoCompleteOpen(true)}
+                      onBlur={() => setTimeout(() => setSetAutoCompleteOpen(false), 120)}
+                      placeholder="Filter set names or card names..."
+                    />
+                    {setAutoCompleteOpen && setSuggestions.length ? (
+                      <div className="search-results">
+                        {setSuggestions.map((item, idx) => (
+                          <div
+                            key={`set-suggest-${idx}`}
+                            className="search-result-item"
+                            onMouseDown={() => handleSetSuggestionSelect(item.set)}
+                          >
+                            <div className="sri-info">
+                              <div className="sri-name">{item.label}</div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                </label>
+              </>
             ) : null}
           </div>
+
+          <div style={{ marginTop: 16 }}>
+            {!selectedSearchGame ? (
+              <div className="set-picker-grid">
+                {TCG_GAMES.map(game => (
+                  <button
+                    key={`tcg-picker-${game}`}
+                    type="button"
+                    className={`tcg-picker-card${selectedSearchGame === game ? ' is-active' : ''}`}
+                    onClick={() => handleSelectSearchGame(game)}
+                  >
+                    <div className="set-picker-title">{game}</div>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <>
+                <div className="toolbar" style={{ alignItems:'center', marginBottom: 10 }}>
+                  <button className="btn-cancel" type="button" onClick={handleBackToTcgPicker}>← Back to TCGs</button>
+                  <div className="search-view-title">{selectedSearchGame} sets</div>
+                </div>
+
+                {searchSwitchingGame || searchLoadingSets || !searchSetsAreCurrent ? <div className="loading-ring" /> : (
+                  filteredSearchSets.length === 0 ? (
+                    <div className="empty"><div className="empty-icon">♣</div><h3>No sets found</h3><p>Try changing language or your set/card filter.</p></div>
+                  ) : (
+                    <div className="set-picker-grid">
+                      {filteredSearchSets.map(set => (
+                        <button
+                          key={set.id}
+                          type="button"
+                          className={`set-picker-card${set.iconUrl ? ' has-logo' : ''}`}
+                          style={set.iconUrl ? { '--set-bg': `url(${set.iconUrl})` } : undefined}
+                          onClick={() => setSelectedSearchSet(set.id)}
+                        >
+                          <div className="set-picker-title">{set.name || 'Unnamed set'}</div>
+                          <div className="set-picker-meta">{set.code || set.id || 'No code'}</div>
+                          <div className="set-picker-meta">{set.releaseDate || 'Release date unknown'}</div>
+                          <div className="set-picker-count">Owned: {getOwnedCountForSet(set)}{set.totalCards ? ` / ${set.totalCards}` : ''}</div>
+                        </button>
+                      ))}
+                    </div>
+                  )
+                )}
+
+                {!searchSwitchingGame && !searchLoadingSets && searchSetsAreCurrent && totalSearchSetPages > 1 ? (
+                  <div className="pagination-row">
+                    <button className="btn-cancel" onClick={() => changeSetsPage(searchSetsPage - 1)} disabled={searchSetsPage <= 1}>Prev</button>
+                    <span className="pagination-label">Sets page {searchSetsPage} / {totalSearchSetPages}</span>
+                    <button className="btn-cancel" onClick={() => changeSetsPage(Math.min(totalSearchSetPages, searchSetsPage + 1))} disabled={searchSetsPage >= totalSearchSetPages}>Next</button>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
         </>
-      ) : (advancedSearch && !globalSearchViewOpen ? (
+      ) : null}
+
+      {!globalSearchViewOpen && selectedSearchSet ? (
         <>
           <div className="toolbar" style={{ alignItems:'center' }}>
             <button className="add-btn" type="button" onClick={onBackToSets}>← Back to sets</button>
+            <button className="btn-cancel" type="button" onClick={handleBackToTcgPicker}>Back to TCGs</button>
             <div className="search-view-title">{selectedSearchSetObj?.name || 'Selected Set'} {selectedSearchSetObj?.code ? `(${selectedSearchSetObj.code})` : ''}</div>
             <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               {(() => {
@@ -856,7 +881,7 @@ function SearchTab({
             )}
           </div>
         </>
-      ) : null)}
+      ) : null}
 
     </>
   );

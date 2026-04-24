@@ -9,3 +9,4 @@ data/public-tcg-dataset/
 # User-uploaded runtime artifacts
 /public/uploads/*
 !/public/uploads/.gitkeep
+schema.json

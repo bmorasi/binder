@@ -83,7 +83,7 @@ io.on("connection", (socket) => {
 });
 
 // ─── Start ────────────────────────────────────────────────────────────────────
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 connectDB().then(() => {
   startChangeStream(io);
   server.listen(PORT, () => console.log(`\n  Babel  ->  http://localhost:${PORT}\n`));

@@ -53,6 +53,13 @@ function useSearchState({ cards, isWishlistCard }) {
     try {
       const cards = await API.getSetCards(game, setCode, lang, setName);
       if (requestId !== searchCardsRequestRef.current) return;
+      console.log('[set-cards] response JSON', {
+        game,
+        setCode,
+        setName,
+        lang,
+        payload: cards,
+      });
       const dir = cardsSortDir === 'desc' ? -1 : 1;
       const sortedCards = Array.isArray(cards)
         ? cards.sort((a, b) => {
