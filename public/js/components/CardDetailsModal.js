@@ -5,6 +5,16 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   const normalizeLang = (value) => String(value || 'EN').toUpperCase();
   const normalizeType = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const baseApiId = (value) => String(value || '').split('@')[0].split('|')[0];
+  const variantAwareApiId = (value) => {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    const [base, scoped = ''] = raw.split('@');
+    if (!scoped) return base;
+    const pipeIdx = scoped.indexOf('|');
+    if (pipeIdx === -1) return base;
+    const variantTag = scoped.slice(pipeIdx + 1).trim();
+    return variantTag ? `${base}|${variantTag}` : base;
+  };
   const normalizeName = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const resolveImageUrl = (candidate) => {
     if (!candidate) return '';
@@ -69,10 +79,10 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
     const explicit = String(c?.cardId || '').trim();
     if (explicit) return explicit;
     const raw = String(c?.apiId || '');
-    const base = raw.split('@')[0];
-    if (!base) return `${c?.name || ''}-${c?.setCode || c?.set || ''}`;
+    const variantScoped = variantAwareApiId(raw);
+    if (!variantScoped) return `${c?.name || ''}-${c?.setCode || c?.set || ''}`;
     const lang = String(c?.language || 'EN').toUpperCase();
-    return `${base}@${lang}`;
+    return `${variantScoped}@${lang}`;
   };
 
   // Compute sibling variants from the passed list (match by language-agnostic key,
@@ -85,19 +95,18 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   const baseCardNumber = String(card.number || card.localId || card.cardSetId || '').trim().toLowerCase();
   const requiresTypeMatch = String(card.game || '').toLowerCase() === 'one piece';
 
-  // Build a merged pool: collection entries first (they have _id/quantity), then
-  // any search-result variants not already represented. This ensures collection
-  // siblings are always visible even when infinite-scroll hasn't loaded them yet.
+  // Build a merged pool with search-result variants first so ordering remains
+  // stable while collection state updates after add/remove.
   // cardPoolKey normalizes @LANG so "sv3pt5-245" and "sv3pt5-245@EN" collapse to one.
   const seenPoolKeys = new Set();
   const siblingPool = [];
-  for (const c of (allCards || [])) {
-    const k = cardPoolKey(c);
-    if (!seenPoolKeys.has(k)) { seenPoolKeys.add(k); siblingPool.push(c); }
-  }
   for (const v of (variants || [])) {
     const k = cardPoolKey(v);
     if (!seenPoolKeys.has(k)) { seenPoolKeys.add(k); siblingPool.push(v); }
+  }
+  for (const c of (allCards || [])) {
+    const k = cardPoolKey(c);
+    if (!seenPoolKeys.has(k)) { seenPoolKeys.add(k); siblingPool.push(c); }
   }
 
   const siblings = siblingPool.filter(v => {
@@ -127,13 +136,13 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
       const byCardId = allCards.find(c => String(c.cardId || '').trim() === acCardId);
       if (byCardId) return byCardId;
     }
-    const acBase = String(ac.apiId || '').split('@')[0];
+    const acVariantScoped = variantAwareApiId(ac.apiId);
     const acLang = String(ac.language || 'EN').toUpperCase();
     return allCards.find(c => {
-      if (acBase && c.apiId) {
-        const cBase = String(c.apiId).split('@')[0];
+      if (acVariantScoped && c.apiId) {
+        const cVariantScoped = variantAwareApiId(c.apiId);
         const cLang = String(c.language || 'EN').toUpperCase();
-        return cBase === acBase && cLang === acLang;
+        return cVariantScoped === acVariantScoped && cLang === acLang;
       }
       return ac.name === c.name && (ac.set || ac.setCode) && (ac.set === c.set || ac.setCode === c.setCode) && ac.game === c.game;
     }) || null;
@@ -257,12 +266,12 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
         const results = await API.searchCards(query, activeCard?.game || 'MTG', false);
         console.log('[CardDetailsModal] enrichment search results', {
           query,
-          game: activeCard?.game || 'MTG',
-          activeCard,
+          game: displayCard?.game || 'MTG',
+          displayCard,
           results,
         });
         if (cancelled) return;
-        const best = chooseBestEnrichedCard(activeCard, results);
+        const best = chooseBestEnrichedCard(displayCard, results);
         setEnrichedCard(best || null);
       } catch {
         if (!cancelled) setEnrichedCard(null);
@@ -291,7 +300,44 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
     englishName: hasText(activeCard?.englishName) ? activeCard.englishName : (enrichedCard?.englishName || ''),
     cardmarketUrl: hasText(activeCard?.cardmarketUrl) ? activeCard.cardmarketUrl : (enrichedCard?.cardmarketUrl || ''),
     apiId: hasText(activeCard?.apiId) ? activeCard.apiId : (enrichedCard?.apiId || ''),
+    marketPrice: activeCard?.price ?? activeCard?.marketPrice ?? activeCard?.market_price ?? enrichedCard?.marketPrice ?? enrichedCard?.market_price ?? null,
+    marketPriceCurrency: activeCard?.marketPriceCurrency || activeCard?.market_price_currency || enrichedCard?.marketPriceCurrency || enrichedCard?.market_price_currency || '',
+    marketPriceSource: activeCard?.marketPriceSource || activeCard?.market_price_source || enrichedCard?.marketPriceSource || enrichedCard?.market_price_source || '',
   };
+
+  const marketPriceNumber = Number(displayCard.marketPrice);
+  const marketPriceDisplay = Number.isFinite(marketPriceNumber) && marketPriceNumber > 0
+    ? `${String(displayCard.marketPriceCurrency || '$').trim() || '$'}${marketPriceNumber.toFixed(2)}${displayCard.marketPriceSource ? ` (${displayCard.marketPriceSource})` : ''}`
+    : '';
+
+  async function handleListChange(nextListId) {
+    const newListId = String(nextListId || '');
+    if (newListId === selectedListId) return;
+
+    const previousListId = selectedListId;
+    setSelectedListId(newListId);
+
+    // Only move persisted owned cards automatically.
+    if (!newListId || !localId || quantity <= 0 || typeof onAddCard !== 'function') return;
+
+    setAdding(true);
+    try {
+      const cardForMove = { ...activeCard, _id: localId };
+      const saved = await onAddCard(cardForMove, newListId, {
+        quantity: String(quantity),
+        condition,
+        priority,
+      });
+      if (!saved) {
+        setSelectedListId(previousListId);
+        return;
+      }
+      if (saved?._id) setLocalId(saved._id);
+      if (saved?.listId) setSelectedListId(saved.listId);
+    } finally {
+      setAdding(false);
+    }
+  }
 
   async function handleStep(newQty) {
     if (!selectedListId) return;
@@ -315,13 +361,14 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   const isWishlistTarget = !!selectedList?.isWishlist || String(selectedList?.name || '').toLowerCase() === 'wishlist';
 
   const cardmarketGamePath = {
-    MTG: 'Magic',
-    'Pokémon': 'Pokemon',
-    'Yu-Gi-Oh!': 'Yugioh',
-    Lorcana: 'Lorcana',
-    Riftbound: 'riftbound',
-    'One Piece': 'OnePiece',
-  }[displayCard.game] || 'Pokemon';
+    MTG: 'Magic',         mtg: 'Magic',
+    'Pokémon': 'Pokemon', pokemon: 'Pokemon',
+    'Yu-Gi-Oh!': 'Yugioh', yugioh: 'Yugioh',
+    Lorcana: 'Lorcana',   lorcana: 'Lorcana',
+    Riftbound: 'Riftbound', riftbound: 'Riftbound',
+    'One Piece': 'OnePiece', onepiece: 'OnePiece',
+    }[displayCard.game] || 'Magic';
+
   const cardmarketQuery = [displayCard.name, displayCard.setCode || displayCard.set].filter(Boolean).join(' ').trim();
   const cardmarketUrl = displayCard.cardmarketUrl || `https://www.cardmarket.com/en/${cardmarketGamePath}/Products/Search?searchString=${encodeURIComponent(cardmarketQuery)}`;
 
@@ -463,7 +510,7 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
             <div className="field-row">
               <div className="field">
                 <label>List</label>
-                <select value={selectedListId} onChange={e => setSelectedListId(e.target.value)}>
+                <select value={selectedListId} onChange={e => handleListChange(e.target.value)}>
                   <option value="">Select a list…</option>
                   {lists.map(list => <option key={list.id} value={list.id}>{list.name}</option>)}
                 </select>

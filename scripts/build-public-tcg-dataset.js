@@ -289,6 +289,8 @@ function normalizeCard(raw, game, source, language = 'EN', fallback = {}) {
     number,
     localId,
     cardSetId: String(raw.cardSetId || raw.card_set_id || '').trim(),
+    inventoryPrice: firstNonEmpty(raw.inventoryPrice, raw.inventory_price),
+    marketPrice: firstNonEmpty(raw.marketPrice, raw.market_price),
     rarity: firstNonEmpty(raw.rarity, raw.set_rarity, raw.Rarity),
     typeLine: firstNonEmpty(raw.typeLine, raw.type_line, raw.card_type, raw.type, raw.Type, Array.isArray(raw.types) ? raw.types.join(' / ') : ''),
     description: firstNonEmpty(raw.description, raw.desc, raw.text, raw.effect, raw.oracle_text, raw.flavorText, raw.rules_text),
@@ -308,20 +310,23 @@ function normalizeCard(raw, game, source, language = 'EN', fallback = {}) {
   };
 }
 
-async function collectMtg(maxSets, maxCards) {
+async function collectMtg(maxSets, maxCards, config = {}) {
   const setsData = await fetchJson('https://api.scryfall.com/sets');
   const sets = (setsData.data || [])
     .filter((s) => (s.card_count || 0) > 0 && s.code)
     .slice(0, maxSets)
     .map((s) => ({ code: s.code, name: s.name, releaseDate: s.released_at, logoUrl: s.icon_svg_uri }));
   const perLocaleLimit = Number.isFinite(maxCards) && maxCards > 0 ? maxCards : Number.MAX_SAFE_INTEGER;
+  // Keep locale concurrency conservative (default 2) to respect Scryfall's rate limits.
+  const localeConcurrency = getConcurrency(config.localeConcurrency, 2);
 
   const cards = [];
   console.log(`[MTG] sets discovered: ${sets.length}`);
   for (let setIndex = 0; setIndex < sets.length; setIndex += 1) {
     const set = sets[setIndex];
     console.log(`[MTG] (${setIndex + 1}/${sets.length}) ${set.code || set.name}`);
-    for (const localeConfig of MTG_LOCALES) {
+    // Fetch all locales for this set concurrently instead of one at a time.
+    await processWithConcurrency(MTG_LOCALES, localeConcurrency, async (localeConfig) => {
       try {
         let url = `https://api.scryfall.com/cards/search?order=name&q=${encodeURIComponent(`set:${set.code} lang:${localeConfig.query}`)}&unique=prints`;
         let pageNumber = 0;
@@ -355,7 +360,7 @@ async function collectMtg(maxSets, maxCards) {
       } catch (err) {
         console.warn(`[MTG] ${set.code || set.name} ${localeConfig.language} unavailable: ${err.message}`);
       }
-    }
+    });
   }
   return { sets, cards };
 }
@@ -382,7 +387,7 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
             name: c.name,
             set: c.set?.name,
             setCode: c.set?.id,
-            image: `${c.image}/high.png`,
+            image: `${c.image}/high.webp`,
             types: c.types,
             rarity: c.rarity,
             localId: c.localId,
@@ -403,45 +408,32 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
   return { sets, cards };
 }
 
-async function collectYgo(maxSets, maxCards) {
+async function collectYgo(maxSets, maxCards, config = {}) {
   const setsData = await fetchJson('https://db.ygoprodeck.com/api/v7/cardsets.php');
   const sets = (setsData || []).slice(0, maxSets).map((s) => ({ code: s.set_code, name: s.set_name, releaseDate: s.tcg_date, logoUrl: s.set_image }));
   const perLocaleLimit = Number.isFinite(maxCards) && maxCards > 0 ? maxCards : Number.MAX_SAFE_INTEGER;
+  const setFetchConcurrency = getConcurrency(config.setFetchConcurrency, 4);
 
   const cards = [];
   console.log(`[Yu-Gi-Oh!] sets discovered: ${sets.length}`);
-  for (let i = 0; i < sets.length; i += 1) {
-    const set = sets[i];
-    console.log(`[Yu-Gi-Oh!] (${i + 1}/${sets.length}) ${set.code || set.name}`);
-    try {
-      const baseData = await fetchJson(`https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(set.name)}`);
-      const baseCards = (baseData.data || []).slice(0, perLocaleLimit);
-      for (const c of baseCards) {
-        const printing = (Array.isArray(c.card_sets) ? c.card_sets.find((p) => p.set_name === set.name) : null) || (c.card_sets || [])[0] || {};
-        cards.push(normalizeCard({
-          id: String(c.id),
-          name: c.name,
-          set: printing.set_name,
-          setCode: printing.set_code,
-          imageUrl: c.card_images?.[0]?.image_url || c.card_images?.[0]?.image_url_small || '',
-          type: c.type,
-          rarity: printing.set_rarity,
-          number: printing.set_code,
-          desc: c.desc,
-        }, 'Yu-Gi-Oh!', 'ygoprodeck', 'EN', { setCode: set.code, setName: set.name, setLogo: set.logoUrl, releaseDate: set.releaseDate }));
-      }
-      if (baseCards.length > 0) {
-        console.log(`[Yu-Gi-Oh!] ${set.code || set.name} EN: +${baseCards.length}; running total ${cards.length}`);
-      }
-    } catch (err) {
-      console.warn(`[Yu-Gi-Oh!] ${set.code || set.name} EN unavailable: ${err.message}`);
-    }
 
-    for (const localeConfig of YGO_LOCALES) {
+  // Process sets concurrently; within each set fetch EN + all locales in parallel.
+  await processWithConcurrency(sets.map((set, i) => ({ set, i })), setFetchConcurrency, async ({ set, i }) => {
+    console.log(`[Yu-Gi-Oh!] (${i + 1}/${sets.length}) ${set.code || set.name}`);
+
+    const allLocales = [
+      { query: null, language: 'EN' },
+      ...YGO_LOCALES,
+    ];
+
+    await Promise.allSettled(allLocales.map(async (localeConfig) => {
       try {
-        const data = await fetchJson(`https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(set.name)}&language=${encodeURIComponent(localeConfig.query)}`);
-        const before = cards.length;
+        const url = localeConfig.query
+          ? `https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(set.name)}&language=${encodeURIComponent(localeConfig.query)}`
+          : `https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(set.name)}`;
+        const data = await fetchJson(url);
         const localeCards = (data.data || []).slice(0, perLocaleLimit);
+        let added = 0;
         for (const c of localeCards) {
           const printing = (Array.isArray(c.card_sets) ? c.card_sets.find((p) => p.set_name === set.name) : null) || (c.card_sets || [])[0] || {};
           cards.push(normalizeCard({
@@ -455,16 +447,17 @@ async function collectYgo(maxSets, maxCards) {
             number: printing.set_code,
             desc: c.desc,
           }, 'Yu-Gi-Oh!', 'ygoprodeck', localeConfig.language, { setCode: set.code, setName: set.name, setLogo: set.logoUrl, releaseDate: set.releaseDate }));
+          added += 1;
         }
-        const added = cards.length - before;
         if (added > 0) {
           console.log(`[Yu-Gi-Oh!] ${set.code || set.name} ${localeConfig.language}: +${added}; running total ${cards.length}`);
         }
       } catch (err) {
         console.warn(`[Yu-Gi-Oh!] ${set.code || set.name} ${localeConfig.language} unavailable: ${err.message}`);
       }
-    }
-  }
+    }));
+  });
+
   return { sets, cards };
 }
 
@@ -516,6 +509,7 @@ async function collectLorcana(maxSets, maxCards) {
 async function collectOnePiece(maxSets, maxCards, config = {}) {
   const setsData = await fetchJson('https://optcgapi.com/api/allSets');
   const setList = Array.isArray(setsData) ? setsData : (setsData.data || []);
+
   const perSetLimit = Number.isFinite(maxCards) && maxCards > 0 ? maxCards : Number.MAX_SAFE_INTEGER;
   const setFetchConcurrency = getConcurrency(config.setFetchConcurrency, 4);
   const sets = setList.slice(0, maxSets).map((s) => ({
@@ -609,6 +603,9 @@ async function collectOnePiece(maxSets, maxCards, config = {}) {
           imageUrl: c.imageUrl,
           card_image: c.card_image,
           card_type: c.card_type,
+          pricing: parsed.pricing || c.inventory_price || c.market_price || c.price || '',
+          inventory_price: c.inventory_price,
+          market_price: c.market_price,
           type: c.type,
           language: c.language || c.lang,
           rarity: c.rarity,
@@ -636,18 +633,18 @@ async function collectOnePiece(maxSets, maxCards, config = {}) {
   return { sets, cards };
 }
 
-async function collectRiftbound(maxSets) {
+async function collectRiftbound(maxSets, maxCards, config = {}) {
   const setsData = await fetchJson('https://api.riftcodex.com/sets');
   const sets = (setsData.items || []).slice(0, maxSets).map((s) => ({ code: s.set_id, name: s.name, releaseDate: s.published_on }));
 
   const cards = [];
+  const setFetchConcurrency = getConcurrency(config.setFetchConcurrency, 4);
   console.log(`[Riftbound] sets discovered: ${sets.length}`);
-  for (let i = 0; i < sets.length; i += 1) {
-    const set = sets[i];
+  await processWithConcurrency(sets.map((set, i) => ({ set, i })), setFetchConcurrency, async ({ set, i }) => {
     console.log(`[Riftbound] (${i + 1}/${sets.length}) ${set.code || set.name}`);
     try {
       const data = await fetchJson(`https://api.riftcodex.com/cards?set_id=${encodeURIComponent(set.code)}`);
-      const before = cards.length;
+      let added = 0;
       for (const c of data.items || []) {
         cards.push(normalizeCard({
           id: c.id,
@@ -661,13 +658,13 @@ async function collectRiftbound(maxSets) {
           description: c.text || c.rules_text || c.description,
           releaseDate: c.published_on,
         }, 'Riftbound', 'riftcodex', 'EN', { setCode: set.code, setName: set.name }));
+        added += 1;
       }
-      const added = cards.length - before;
       console.log(`[Riftbound] Added ${added} cards from ${set.code || set.name}; running total ${cards.length}`);
     } catch (err) {
       console.warn(`[Riftbound] Skipping ${set.code || set.name}: ${err.message}`);
     }
-  }
+  });
   return { sets, cards };
 }
 

@@ -312,6 +312,22 @@ async function loadCatalogSetCards({ game = "", setCode = "", setName = "", lang
       const groupId = String(computedPrintKey || printing.printingKey || "").trim();
 
       const artVariantLabel = String(selectedVariant.artVariantLabel || "").trim();
+      const variantSources = selectedVariant.price?.sources || {};
+      let sourceMarket = null;
+      let sourceCurrency = "";
+      let sourceName = "";
+      for (const [candidateSource, payload] of Object.entries(variantSources)) {
+        const market = firstNumber(payload?.market, payload?.price, payload?.marketPrice);
+        if (market === null) continue;
+        sourceMarket = market;
+        sourceCurrency = String(payload?.currency || "").toUpperCase();
+        sourceName = String(candidateSource || "");
+        break;
+      }
+      const statusMarket = firstNumber(selectedVariant.priceStatus?.market);
+      const marketPrice = firstNumber(statusMarket, sourceMarket);
+      const marketPriceCurrency = String(selectedVariant.priceStatus?.currency || sourceCurrency || "").toUpperCase();
+      const marketPriceSource = String(selectedVariant.priceStatus?.source || sourceName || "");
 
       output.push({
         apiId: variantAwareApiId,
@@ -330,9 +346,9 @@ async function loadCatalogSetCards({ game = "", setCode = "", setName = "", lang
         rarity: String(selectedVariant.rarity || card.rarityHint || ""),
         number: String(printing.number || ""),
         description: String(localizedEffect || ""),
-        marketPrice: null,
-        marketPriceCurrency: "",
-        marketPriceSource: "",
+        marketPrice,
+        marketPriceCurrency,
+        marketPriceSource,
         cardmarketUrl: "",
         isReprint: Boolean(printing.metadata?.isReprint),
         appearanceSetCode: String(printing.metadata?.appearanceSetCode || fallbackSetCode || ""),
@@ -2096,6 +2112,7 @@ router.get("/api/set-cards", async (req, res) => {
       if (r.ok) {
         const data   = await r.json();
         const cardList = Array.isArray(data) ? data : (data.data || []);
+        console.log(c.price);
         cards = cardList.map(c => normalizeCardItem({
           id: c.id, card_id: c.card_id, card_set_id: c.card_set_id,
           name: c.name, card_name: c.card_name,

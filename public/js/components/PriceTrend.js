@@ -34,14 +34,28 @@ function PriceTrend({ card }) {
       .then(r => r.ok ? r.json() : { sources: [] })
       .then(d => {
         if (cancelled) return;
-        setData(d);
-        const first = d.sources?.[0] || null;
+        // If the API returned nothing useful, fall back to price data already
+        // on the card object (written by sync-prices-dev.js).
+        const resolved = (d.sources?.length ? d : null) || normalizeCardPriceData(card);
+        setData(resolved);
+        const first = resolved?.sources?.[0] || null;
         setSource(first);
-        if (first && d[first]?.variants) {
-          setVariant(Object.keys(d[first].variants)[0] || null);
+        if (first && resolved[first]?.variants) {
+          setVariant(Object.keys(resolved[first].variants)[0] || null);
         }
       })
-      .catch(() => { if (!cancelled) setData({ sources: [] }); })
+      .catch(() => {
+        if (!cancelled) {
+          const fallback = normalizeCardPriceData(card);
+          setData(fallback);
+          const first = fallback?.sources?.[0] || null;
+          setSource(first);
+          if (first && fallback?.[first]?.variants) {
+            setVariant(Object.keys(fallback[first].variants)[0] || null);
+          }
+          setLoading(false);
+        }
+      })
       .finally(() => { if (!cancelled) setLoading(false); });
 
     return () => { cancelled = true; };
@@ -56,11 +70,14 @@ function PriceTrend({ card }) {
     if (!canvasRef.current || !source || !variant || !data?.[source]?.variants?.[variant]) return;
     if (typeof Chart === 'undefined') return;
 
-    const vData = data[source].variants[variant];
-    const { labels, values, currency } = priceTrendBuildChartData(source, vData);
+    const vData = source === 'history'
+      ? sourceData.variants?.trend    // array of { recordedAt, market }
+      : data[source].variants[variant];
+    const { labels, values, currency: rawCurrency } = priceTrendBuildChartData(source, vData);
+    const currency = rawCurrency || (sourceData?.currency === 'EUR' ? '€' : sourceData?.currency === 'USD' ? '$' : '');
     if (!values.length) return;
 
-    const isLine = source === 'cardmarket';
+    const isLine = source === 'cardmarket' || source === 'history';
     const ctx = canvasRef.current.getContext('2d');
     chartRef.current = new Chart(ctx, {
       type: isLine ? 'line' : 'bar',
@@ -176,9 +193,95 @@ function PriceTrend({ card }) {
   );
 }
 
+// ── Card-level price normalizer ───────────────────────────────────────────────
+// Transforms price data already on the card object into the shape PriceTrend
+// expects from the API, so the chart renders even when /api/card-prices returns
+// nothing. Handles two formats:
+//
+// 1. Flat fields (current activeCard shape):
+//    { marketPrice: 0.02, marketPriceCurrency: 'EUR', marketPriceSource: 'tcgdex' }
+//
+// 2. Nested DB shape (written by sync-prices-dev.js):
+//    { price: { sources: { scryfall: { market, usd, ... } } } }
+//
+// Output shape PriceTrend expects:
+//   { sources: ['tcgdex'], tcgdex: { variants: { normal: { market: 0.02 } }, updatedAt, currency } }
+function normalizeCardPriceData(card) {
+  const history = Array.isArray(card?.priceHistory) ? card.priceHistory : [];
+
+  // ── History line chart (preferred when 2+ data points exist) ─────────────
+  if (history.length >= 2) {
+    const currency = history[history.length - 1]?.currency || '';
+    const source   = history[history.length - 1]?.source   || 'history';
+    return {
+      sources: ['history'],
+      history: {
+        variants: {
+          trend: history.map(h => ({
+            recordedAt: h.recordedAt,
+            market:     h.market,
+          })),
+        },
+        currency,
+        source,
+        updatedAt: history[history.length - 1]?.recordedAt || null,
+      },
+    };
+  }
+
+  // ── Format 1: flat marketPrice fields ────────────────────────────────────
+  const flatPrice    = typeof card?.marketPrice === 'number' ? card.marketPrice : null;
+  const flatCurrency = card?.marketPriceCurrency || '';
+  const flatSource   = card?.marketPriceSource   || '';
+
+  if (flatPrice > 0 && flatSource) {
+    return {
+      sources: [flatSource],
+      [flatSource]: {
+        variants: { normal: { market: flatPrice } },
+        updatedAt: null,
+        currency: flatCurrency,
+      },
+    };
+  }
+
+  // ── Format 2: nested card.price.sources ──────────────────────────────────
+  const raw = card?.price?.sources;
+  if (!raw || typeof raw !== 'object') return null;
+
+  const sourceNames = Object.keys(raw).filter(k => raw[k] && typeof raw[k] === 'object');
+  if (!sourceNames.length) return null;
+
+  const out = { sources: [] };
+  for (const src of sourceNames) {
+    const { updatedAt, currency, ...priceFields } = raw[src];
+    const variantData = Object.fromEntries(
+      Object.entries(priceFields).filter(([, v]) => typeof v === 'number' && v > 0)
+    );
+    if (!Object.keys(variantData).length) continue;
+    out[src] = {
+      variants: { normal: variantData },
+      updatedAt: updatedAt || card.price?.updatedAt || null,
+      currency: currency || (src === 'cardmarket' ? 'EUR' : 'USD'),
+    };
+    out.sources.push(src);
+  }
+
+  return out.sources.length ? out : null;
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function priceTrendBuildChartData(source, vData) {
+  // Time-series history — vData is an array of { recordedAt, market }
+  if (source === 'history') {
+    const pts = Array.isArray(vData) ? vData : [];
+    return {
+      labels: pts.map(p => priceTrendFormatDate(p.recordedAt)),
+      values: pts.map(p => p.market),
+      currency: '', // caller overlays currency from sourceData.currency
+    };
+  }
   if (source === 'cardmarket') {
     const pts = [
       { label: '30d avg', val: vData.avg30 },
@@ -197,12 +300,22 @@ function priceTrendBuildChartData(source, vData) {
     ].filter(p => p.val != null);
     return { labels: pts.map(p => p.label), values: pts.map(p => p.val), currency: '$' };
   }
-  // scryfall / ygoprodeck / generic
-  const entries = Object.entries(vData).filter(([, v]) => typeof v === 'number' && v != null);
-  const currency = source === 'scryfall'
-    ? (entries.some(([k]) => k.startsWith('EUR')) ? '€' : '$')
-    : '';
-  return { labels: entries.map(([k]) => k), values: entries.map(([, v]) => v), currency };
+  // scryfall / ygoprodeck / tcgdex / generic
+  const FIELD_LABELS = {
+    market: 'Market', usd: 'USD', usdFoil: 'Foil', eur: 'EUR', tix: 'Tix',
+    tcgplayerUsd: 'TCGplayer', cardmarketEur: 'Cardmarket',
+    ebayUsd: 'eBay', amazonUsd: 'Amazon', coolstuffincUsd: 'CSI',
+    cardmarketAvg7: '7d Avg', cardmarketAvg1: '1d Avg',
+    cardmarketAvg30: '30d Avg', cardmarketTrend: 'Trend',
+    tcgplayerMarketUsd: 'TCGplayer',
+  };
+  const entries = Object.entries(vData).filter(([, v]) => typeof v === 'number' && v > 0);
+  const currency = (source === 'scryfall' || source === 'tcgplayer' || source === 'ygoprodeck') ? '$' : source === 'tcgdex' ? '€' : '';
+  return {
+    labels: entries.map(([k]) => FIELD_LABELS[k] || priceTrendFormatVariant(k)),
+    values: entries.map(([, v]) => v),
+    currency,
+  };
 }
 
 function priceTrendBuildStats(source, vData) {

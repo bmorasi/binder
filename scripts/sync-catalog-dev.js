@@ -15,6 +15,8 @@ const {
 } = require("./build-public-tcg-dataset");
 const { buildCatalogKeysFromLegacyCard } = require("../lib/catalogKeys");
 
+const PRICE_LOOKUP_CACHE = new Map();
+
 function formatProgressBar(current, total, width = 28) {
   const safeTotal = Math.max(1, Number(total) || 1);
   const clampedCurrent = Math.min(Math.max(0, Number(current) || 0), safeTotal);
@@ -161,6 +163,200 @@ function compactUpdate(value) {
   return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined));
 }
 
+function getPriceCacheKey(card = {}) {
+  return [
+    String(card.game || "").trim(),
+    String(card.apiId || "").trim(),
+    String(card.name || "").trim().toLowerCase(),
+    String(card.setCode || "").trim().toLowerCase(),
+    String(card.number || "").trim(),
+  ].join("|");
+}
+
+function setPriceCacheValue(cacheKey, value) {
+  PRICE_LOOKUP_CACHE.set(cacheKey, value);
+  if (PRICE_LOOKUP_CACHE.size > 5000) {
+    const firstKey = PRICE_LOOKUP_CACHE.keys().next().value;
+    if (firstKey) PRICE_LOOKUP_CACHE.delete(firstKey);
+  }
+}
+
+function compactPriceObject(value) {
+  return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined && entry !== null));
+}
+
+function parsePositiveNumber(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return parsed;
+}
+
+function getBestValue(items = []) {
+  for (const item of items) {
+    const parsed = parsePositiveNumber(item);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+function buildPriceResult(source, currency, market, extra = {}) {
+  if (!parsePositiveNumber(market)) return null;
+  return {
+    source,
+    currency,
+    market: Number(market),
+    details: compactPriceObject(extra),
+  };
+}
+
+async function fetchMtgPrice(card) {
+  const apiId = String(card.apiId || "").trim();
+  if (!apiId) return null;
+
+  const response = await fetch(`https://api.scryfall.com/cards/${encodeURIComponent(apiId)}`);
+  if (!response.ok) return null;
+
+  const payload = await response.json();
+  const prices = payload?.prices || {};
+  const usd = parsePositiveNumber(prices.usd);
+  const usdFoil = parsePositiveNumber(prices.usd_foil);
+  const eur = parsePositiveNumber(prices.eur);
+  const tix = parsePositiveNumber(prices.tix);
+
+  return buildPriceResult(
+    "scryfall",
+    usd || usdFoil ? "USD" : eur ? "EUR" : "USD",
+    usd || usdFoil || eur,
+    {
+      usd,
+      usdFoil,
+      eur,
+      tix,
+    }
+  );
+}
+
+async function fetchPokemonPrice(card) {
+  const apiId = String(card.apiId || "").trim();
+  if (!apiId) return null;
+
+  const response = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(apiId)}`);
+  if (!response.ok) return null;
+
+  const payload = await response.json();
+  const pricing = payload?.pricing || {};
+  const cardmarket = pricing.cardmarket || {};
+  const tcgplayer = pricing.tcgplayer || {};
+
+  const cardmarketAvg7 = parsePositiveNumber(cardmarket.avg7);
+  const cardmarketAvg1 = parsePositiveNumber(cardmarket.avg1);
+  const cardmarketAvg30 = parsePositiveNumber(cardmarket.avg30);
+  const cardmarketTrend = parsePositiveNumber(cardmarket.trend);
+
+  const tcgMarket = getBestValue([
+    tcgplayer.normal?.marketPrice,
+    tcgplayer.holofoil?.marketPrice,
+    tcgplayer["reverse-holofoil"]?.marketPrice,
+  ]);
+
+  if (cardmarketAvg7 || cardmarketAvg1 || cardmarketAvg30 || cardmarketTrend) {
+    return buildPriceResult(
+      "tcgdex",
+      "EUR",
+      cardmarketAvg7 || cardmarketAvg1 || cardmarketTrend || cardmarketAvg30,
+      {
+        cardmarketAvg7,
+        cardmarketAvg1,
+        cardmarketAvg30,
+        cardmarketTrend,
+        tcgplayerMarketUsd: tcgMarket,
+      }
+    );
+  }
+
+  if (tcgMarket) {
+    return buildPriceResult(
+      "tcgdex",
+      "USD",
+      tcgMarket,
+      {
+        tcgplayerMarketUsd: tcgMarket,
+      }
+    );
+  }
+
+  return null;
+}
+
+async function fetchYugiohPrice(card) {
+  const apiId = String(card.apiId || "").trim();
+  if (!apiId) return null;
+
+  const response = await fetch(`https://db.ygoprodeck.com/api/v7/cardinfo.php?id=${encodeURIComponent(apiId)}`);
+  if (!response.ok) return null;
+
+  const payload = await response.json();
+  const row = payload?.data?.[0]?.card_prices?.[0] || {};
+  const usd = parsePositiveNumber(row.tcgplayer_price);
+  const eur = parsePositiveNumber(row.cardmarket_price);
+  const ebay = parsePositiveNumber(row.ebay_price);
+  const amazon = parsePositiveNumber(row.amazon_price);
+  const coolstuffinc = parsePositiveNumber(row.coolstuffinc_price);
+
+  return buildPriceResult(
+    "ygoprodeck",
+    usd ? "USD" : eur ? "EUR" : "USD",
+    usd || eur,
+    {
+      tcgplayerUsd: usd,
+      cardmarketEur: eur,
+      ebayUsd: ebay,
+      amazonUsd: amazon,
+      coolstuffincUsd: coolstuffinc,
+    }
+  );
+}
+
+async function fetchOnePiecePrice(card) {
+  const marketPrice = parsePositiveNumber(card.marketPrice);
+  const inventoryPrice = parsePositiveNumber(card.inventoryPrice);
+  const market = marketPrice || inventoryPrice;
+  if (!market) return null;
+
+  return buildPriceResult(
+    "optcgapi",
+    "USD",
+    market,
+    {
+      marketPrice,
+      inventoryPrice,
+    }
+  );
+}
+
+async function fetchPriceIfAvailable(card) {
+  const cacheKey = getPriceCacheKey(card);
+  if (PRICE_LOOKUP_CACHE.has(cacheKey)) return PRICE_LOOKUP_CACHE.get(cacheKey);
+
+  let result = null;
+  try {
+    if (card.game === "MTG") {
+      result = await fetchMtgPrice(card);
+    } else if (card.game === "Pokémon") {
+      result = await fetchPokemonPrice(card);
+    } else if (card.game === "Yu-Gi-Oh!") {
+      result = await fetchYugiohPrice(card);
+    } else if (card.game === "One Piece") {
+      result = await fetchOnePiecePrice(card);
+    }
+  } catch {
+    result = null;
+  }
+
+  setPriceCacheValue(cacheKey, result);
+  return result;
+}
+
 function normalizeCatalogCard(rawCard) {
   return {
     name: rawCard.name,
@@ -177,6 +373,8 @@ function normalizeCatalogCard(rawCard) {
     number: rawCard.number,
     localId: rawCard.localId || rawCard.card_set_id || "",
     cardSetId: rawCard.cardSetId || rawCard.card_set_id || "",
+    inventoryPrice: rawCard.inventoryPrice || rawCard.inventory_price || null,
+    marketPrice: rawCard.marketPrice || rawCard.market_price || null,
     releaseDate: rawCard.releaseDate,
     artVariant: rawCard.artVariant || '',
     setLogo: rawCard.setLogo || '',
@@ -294,6 +492,36 @@ function buildPriceSnapshot() {
   };
 }
 
+function applyPriceToVariantDoc(variantDoc, priceResult) {
+  if (!priceResult?.source || !parsePositiveNumber(priceResult.market)) return variantDoc;
+
+  const nowIso = new Date().toISOString();
+  const mergedSources = {
+    ...(variantDoc.price?.sources || {}),
+    [priceResult.source]: compactPriceObject({
+      market: Number(priceResult.market),
+      currency: String(priceResult.currency || "USD").toUpperCase(),
+      ...priceResult.details,
+      updatedAt: nowIso,
+    }),
+  };
+
+  return {
+    ...variantDoc,
+    price: {
+      sources: mergedSources,
+      updatedAt: nowIso,
+    },
+    priceStatus: {
+      status: "available",
+      source: priceResult.source,
+      currency: String(priceResult.currency || "USD").toUpperCase(),
+      market: Number(priceResult.market),
+      updatedAt: nowIso,
+    },
+  };
+}
+
 function buildVariantDoc(card, keys) {
   return compactObject({
     game: keys.game,
@@ -379,14 +607,18 @@ function bumpBulkWrite(stats, game, collectionName, totalOps, result, errorCount
   gameStats[collectionName].unchanged += unchanged;
 }
 
-function buildUpsertOperations(rawCard, writeCache = null) {
+async function buildUpsertOperations(rawCard, writeCache = null) {
   const card = normalizeCatalogCard(rawCard);
   const keys = buildCatalogKeysFromLegacyCard(card);
   const game = card.game || "unknown";
   const setDoc = buildSetDoc(card, keys);
   const cardDoc = buildCardDoc(card, keys);
   const printingDoc = buildPrintingDoc(card, keys, setDoc);
-  const variantDoc = buildVariantDoc(card, keys);
+  let variantDoc = buildVariantDoc(card, keys);
+  const priceResult = await fetchPriceIfAvailable(card);
+  if (priceResult) {
+    variantDoc = applyPriceToVariantDoc(variantDoc, priceResult);
+  }
 
   const operations = {
     game,
@@ -603,6 +835,21 @@ async function run() {
 
       if (config.dryRun) continue;
 
+      // Pre-fetch all prices concurrently to populate the in-memory cache before
+      // building ops. After this step every fetchPriceIfAvailable call is a cache
+      // hit, so the op-building loop below can run in parallel without hammering
+      // price APIs serially.
+      const priceProgress = createProgressReporter(`  -> pre-fetching prices for ${game}:`, cardsToProcess.length);
+      let priceFetched = 0;
+      priceProgress.render(0);
+      await processWithConcurrency(cardsToProcess, config.concurrency, async (rawCard) => {
+        const card = normalizeCatalogCard(rawCard);
+        await fetchPriceIfAvailable(card);
+        priceFetched += 1;
+        priceProgress.render(priceFetched);
+      });
+      priceProgress.done();
+
       const progress = createProgressReporter(`  -> upserting ${game}:`, cardsToProcess.length);
       let processedForGame = 0;
       progress.render(0);
@@ -612,9 +859,12 @@ async function run() {
       const printingOps = [];
       const variantOps = [];
 
-      for (const rawCard of cardsToProcess) {
+      // Build ops concurrently — prices are now cache hits so each worker is fast.
+      // JS is single-threaded so Set reads/writes and array pushes are race-free
+      // across async workers even without an explicit lock.
+      await processWithConcurrency(cardsToProcess, config.concurrency, async (rawCard) => {
         try {
-          const ops = buildUpsertOperations(rawCard, writeCache);
+          const ops = await buildUpsertOperations(rawCard, writeCache);
           if (ops.setOp) setOps.push(ops.setOp);
           if (ops.cardOp) cardOps.push(ops.cardOp);
           if (ops.printingOp) printingOps.push(ops.printingOp);
@@ -629,12 +879,15 @@ async function run() {
           processedForGame += 1;
           progress.render(processedForGame);
         }
-      }
+      });
 
-      await executeBulkCollection(targetDb, "catalog_sets", setOps, config, stats, game);
-      await executeBulkCollection(targetDb, "catalog_cards", cardOps, config, stats, game);
-      await executeBulkCollection(targetDb, "catalog_printings", printingOps, config, stats, game);
-      await executeBulkCollection(targetDb, "catalog_variants", variantOps, config, stats, game);
+      // Write all four collections concurrently — no cross-collection dependencies.
+      await Promise.all([
+        executeBulkCollection(targetDb, "catalog_sets", setOps, config, stats, game),
+        executeBulkCollection(targetDb, "catalog_cards", cardOps, config, stats, game),
+        executeBulkCollection(targetDb, "catalog_printings", printingOps, config, stats, game),
+        executeBulkCollection(targetDb, "catalog_variants", variantOps, config, stats, game),
+      ]);
 
       stats.processed += processedForGame;
       gameStats.processed += processedForGame;
