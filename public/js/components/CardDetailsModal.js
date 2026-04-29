@@ -234,11 +234,19 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
       if (targetNumber && candNumber && targetNumber === candNumber) score += 14;
       if (hasText(candidate?.typeLine)) score += 3;
       if (hasText(candidate?.description)) score += 3;
-      return { candidate, score };
+      const strongIdentityMatch =
+        (targetApiBase && candApiBase && targetApiBase === candApiBase)
+        || (targetPrintKey && candPrintKey && targetPrintKey === candPrintKey)
+        || (
+          targetSetCode && candSetCode && targetSetCode === candSetCode
+          && targetNumber && candNumber && targetNumber === candNumber
+          && (!targetLang || !candLang || targetLang === candLang)
+        );
+      return { candidate, score, strongIdentityMatch };
     });
 
     scored.sort((a, b) => b.score - a.score);
-    return scored[0]?.score > 0 ? scored[0].candidate : null;
+    return scored[0]?.strongIdentityMatch && scored[0]?.score > 0 ? scored[0].candidate : null;
   }
 
   // Fill sparse collection cards with catalog/search metadata for display only.
@@ -254,24 +262,34 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
       || !hasText(resolveImageUrl(activeCard));
     if (!needsEnrichment || typeof API?.searchCards !== 'function') return;
 
-    const query = [activeCard?.name, activeCard?.setCode || activeCard?.set, activeCard?.number]
+    const preciseQuery = [activeCard?.setCode || activeCard?.set, activeCard?.number]
       .filter(Boolean)
       .join(' ')
       .trim();
+    const fallbackQuery = [activeCard?.englishName || activeCard?.name, activeCard?.setCode || activeCard?.set, activeCard?.number]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    const query = preciseQuery || fallbackQuery;
     if (!query) return;
 
     (async () => {
       setEnriching(true);
       try {
-        const results = await API.searchCards(query, activeCard?.game || 'MTG', false);
+        let results = await API.searchCards(query, activeCard?.game || 'MTG', false);
+        let best = chooseBestEnrichedCard(displayCard, results);
+        if (!best && fallbackQuery && fallbackQuery !== query) {
+          results = await API.searchCards(fallbackQuery, activeCard?.game || 'MTG', false);
+          best = chooseBestEnrichedCard(displayCard, results);
+        }
         console.log('[CardDetailsModal] enrichment search results', {
           query,
+          fallbackQuery,
           game: displayCard?.game || 'MTG',
           displayCard,
           results,
         });
         if (cancelled) return;
-        const best = chooseBestEnrichedCard(displayCard, results);
         setEnrichedCard(best || null);
       } catch {
         if (!cancelled) setEnrichedCard(null);
@@ -288,18 +306,18 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   const displayCard = {
     ...enrichedCard,
     ...activeCard,
-    name: stripVariantSuffix(hasText(activeCard?.name) ? activeCard.name : (enrichedCard?.name || '')),
-    set: hasText(activeCard?.set) ? activeCard.set : (enrichedCard?.set || ''),
-    setCode: hasText(activeCard?.setCode) ? activeCard.setCode : (enrichedCard?.setCode || ''),
-    number: hasText(activeCard?.number) ? activeCard.number : (enrichedCard?.number || ''),
-    rarity: hasText(activeCard?.rarity) ? activeCard.rarity : (enrichedCard?.rarity || ''),
-    typeLine: hasText(activeCard?.typeLine) ? activeCard.typeLine : (enrichedCard?.typeLine || ''),
-    description: hasText(activeCard?.description) ? activeCard.description : (enrichedCard?.description || ''),
-    imageUrl: resolveImageUrl(activeCard) || resolveImageUrl(enrichedCard),
-    printKey: hasText(activeCard?.printKey) ? activeCard.printKey : (enrichedCard?.printKey || ''),
-    englishName: hasText(activeCard?.englishName) ? activeCard.englishName : (enrichedCard?.englishName || ''),
-    cardmarketUrl: hasText(activeCard?.cardmarketUrl) ? activeCard.cardmarketUrl : (enrichedCard?.cardmarketUrl || ''),
-    apiId: hasText(activeCard?.apiId) ? activeCard.apiId : (enrichedCard?.apiId || ''),
+    name: stripVariantSuffix(hasText(enrichedCard?.name) ? enrichedCard.name : (activeCard?.name || '')),
+    set: hasText(enrichedCard?.set) ? enrichedCard.set : (activeCard?.set || ''),
+    setCode: hasText(enrichedCard?.setCode) ? enrichedCard.setCode : (activeCard?.setCode || ''),
+    number: hasText(enrichedCard?.number) ? enrichedCard.number : (activeCard?.number || ''),
+    rarity: hasText(enrichedCard?.rarity) ? enrichedCard.rarity : (activeCard?.rarity || ''),
+    typeLine: hasText(enrichedCard?.typeLine) ? enrichedCard.typeLine : (activeCard?.typeLine || ''),
+    description: hasText(enrichedCard?.description) ? enrichedCard.description : (activeCard?.description || ''),
+    imageUrl: resolveImageUrl(enrichedCard) || resolveImageUrl(activeCard),
+    printKey: hasText(enrichedCard?.printKey) ? enrichedCard.printKey : (activeCard?.printKey || ''),
+    englishName: hasText(enrichedCard?.englishName) ? enrichedCard.englishName : (activeCard?.englishName || ''),
+    cardmarketUrl: hasText(enrichedCard?.cardmarketUrl) ? enrichedCard.cardmarketUrl : (activeCard?.cardmarketUrl || ''),
+    apiId: hasText(enrichedCard?.apiId) ? enrichedCard.apiId : (activeCard?.apiId || ''),
     marketPrice: activeCard?.price ?? activeCard?.marketPrice ?? activeCard?.market_price ?? enrichedCard?.marketPrice ?? enrichedCard?.market_price ?? null,
     marketPriceCurrency: activeCard?.marketPriceCurrency || activeCard?.market_price_currency || enrichedCard?.marketPriceCurrency || enrichedCard?.market_price_currency || '',
     marketPriceSource: activeCard?.marketPriceSource || activeCard?.market_price_source || enrichedCard?.marketPriceSource || enrichedCard?.market_price_source || '',

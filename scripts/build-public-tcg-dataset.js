@@ -440,7 +440,7 @@ async function collectYgo(maxSets, maxCards, config = {}) {
             id: String(c.id),
             name: c.name,
             set: printing.set_name,
-            setCode: printing.set_code,
+            setCode: set.code,
             imageUrl: c.card_images?.[0]?.image_url || c.card_images?.[0]?.image_url_small || '',
             type: c.type,
             rarity: printing.set_rarity,

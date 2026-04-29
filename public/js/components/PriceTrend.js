@@ -1,8 +1,9 @@
 // ─── PriceTrend ───────────────────────────────────────────────────────────────
 // Fetches price data from /api/card-prices and renders a Chart.js line/bar
 // chart + stat pills. Only rendered when data is actually available.
-// Sources: cardmarket (line chart: avg30→avg7→avg1→trend), tcgplayer (bar:
-// low/mid/market/high per variant), scryfall, ygoprodeck (bar of prices).
+// Sources: cardmarket (line chart: avg30→avg7→avg1→today), tcgplayer (bar:
+// low/mid/market/high per variant), plus legacy provider-named sources from
+// older synced rows.
 
 function PriceTrend({ card }) {
   const [data, setData]       = React.useState(null);
@@ -77,7 +78,8 @@ function PriceTrend({ card }) {
     const currency = rawCurrency || (sourceData?.currency === 'EUR' ? '€' : sourceData?.currency === 'USD' ? '$' : '');
     if (!values.length) return;
 
-    const isLine = source === 'cardmarket' || source === 'history';
+    const isLine = source === 'history' || priceTrendIsLineSource(source, vData);
+    const yTickStepSize = isLine ? priceTrendGetLineStepSize(values) : undefined;
     const ctx = canvasRef.current.getContext('2d');
     chartRef.current = new Chart(ctx, {
       type: isLine ? 'line' : 'bar',
@@ -108,7 +110,15 @@ function PriceTrend({ card }) {
         },
         scales: {
           y: {
-            beginAtZero: false,
+            beginAtZero: isLine,
+            ...(yTickStepSize ? { afterBuildTicks: (axis) => {
+              const maxValue = Math.max(0, ...values);
+              const safeMax = Math.max(maxValue, yTickStepSize);
+              const tickCount = Math.max(1, Math.ceil(safeMax / yTickStepSize));
+              axis.ticks = Array.from({ length: tickCount + 1 }, (_, index) => ({
+                value: Number((index * yTickStepSize).toFixed(6)),
+              }));
+            } } : {}),
             ticks: { color: '#999', callback: v => `${currency}${Number(v).toFixed(2)}` },
             grid: { color: 'rgba(255,255,255,0.06)' },
           },
@@ -199,13 +209,13 @@ function PriceTrend({ card }) {
 // nothing. Handles two formats:
 //
 // 1. Flat fields (current activeCard shape):
-//    { marketPrice: 0.02, marketPriceCurrency: 'EUR', marketPriceSource: 'tcgdex' }
+//    { marketPrice: 0.02, marketPriceCurrency: 'EUR', marketPriceSource: 'cardmarket' }
 //
 // 2. Nested DB shape (written by sync-prices-dev.js):
-//    { price: { sources: { scryfall: { market, usd, ... } } } }
+//    { price: { sources: { cardmarket: { market, avg7, ... } } } }
 //
 // Output shape PriceTrend expects:
-//   { sources: ['tcgdex'], tcgdex: { variants: { normal: { market: 0.02 } }, updatedAt, currency } }
+//   { sources: ['cardmarket'], cardmarket: { variants: { normal: { market: 0.02 } }, updatedAt, currency } }
 function normalizeCardPriceData(card) {
   const history = Array.isArray(card?.priceHistory) ? card.priceHistory : [];
 
@@ -287,7 +297,16 @@ function priceTrendBuildChartData(source, vData) {
       { label: '30d avg', val: vData.avg30 },
       { label: '7d avg',  val: vData.avg7  },
       { label: '1d avg',  val: vData.avg1  },
-      { label: 'Trend',   val: vData.trend },
+      { label: 'Today',   val: vData.trend },
+    ].filter(p => p.val != null);
+    return { labels: pts.map(p => p.label), values: pts.map(p => p.val), currency: '€' };
+  }
+  if ((source === 'tcgdex' || source === 'cardmarket') && priceTrendHasCardmarketAggregates(vData)) {
+    const pts = [
+      { label: '30d avg', val: vData.cardmarketAvg30 },
+      { label: '7d avg',  val: vData.cardmarketAvg7  },
+      { label: '1d avg',  val: vData.cardmarketAvg1  },
+      { label: 'Today',   val: vData.cardmarketTrend },
     ].filter(p => p.val != null);
     return { labels: pts.map(p => p.label), values: pts.map(p => p.val), currency: '€' };
   }
@@ -300,17 +319,17 @@ function priceTrendBuildChartData(source, vData) {
     ].filter(p => p.val != null);
     return { labels: pts.map(p => p.label), values: pts.map(p => p.val), currency: '$' };
   }
-  // scryfall / ygoprodeck / tcgdex / generic
+  // legacy provider-named sources and generic snapshots
   const FIELD_LABELS = {
     market: 'Market', usd: 'USD', usdFoil: 'Foil', eur: 'EUR', tix: 'Tix',
     tcgplayerUsd: 'TCGplayer', cardmarketEur: 'Cardmarket',
     ebayUsd: 'eBay', amazonUsd: 'Amazon', coolstuffincUsd: 'CSI',
     cardmarketAvg7: '7d Avg', cardmarketAvg1: '1d Avg',
-    cardmarketAvg30: '30d Avg', cardmarketTrend: 'Trend',
+    cardmarketAvg30: '30d Avg', cardmarketTrend: 'Today',
     tcgplayerMarketUsd: 'TCGplayer',
   };
   const entries = Object.entries(vData).filter(([, v]) => typeof v === 'number' && v > 0);
-  const currency = (source === 'scryfall' || source === 'tcgplayer' || source === 'ygoprodeck') ? '$' : source === 'tcgdex' ? '€' : '';
+  const currency = (source === 'tcgplayer' || source === 'scryfall' || source === 'ygoprodeck') ? '$' : (source === 'cardmarket' || source === 'tcgdex') ? '€' : '';
   return {
     labels: entries.map(([k]) => FIELD_LABELS[k] || priceTrendFormatVariant(k)),
     values: entries.map(([, v]) => v),
@@ -323,10 +342,17 @@ function priceTrendBuildStats(source, vData) {
   if (source === 'cardmarket') {
     if (vData.averageSell != null) stats.push({ label: 'Avg Sell', value: `€${Number(vData.averageSell).toFixed(2)}` });
     if (vData.low        != null) stats.push({ label: 'Low',      value: `€${Number(vData.low).toFixed(2)}` });
-    if (vData.trend      != null) stats.push({ label: 'Trend',    value: `€${Number(vData.trend).toFixed(2)}` });
+    if (vData.trend      != null) stats.push({ label: 'Today',    value: `€${Number(vData.trend).toFixed(2)}` });
     if (vData.avg1       != null) stats.push({ label: '1d Avg',   value: `€${Number(vData.avg1).toFixed(2)}` });
     if (vData.avg7       != null) stats.push({ label: '7d Avg',   value: `€${Number(vData.avg7).toFixed(2)}` });
     if (vData.avg30      != null) stats.push({ label: '30d Avg',  value: `€${Number(vData.avg30).toFixed(2)}` });
+  } else if ((source === 'tcgdex' || source === 'cardmarket') && priceTrendHasCardmarketAggregates(vData)) {
+    if (vData.market             != null) stats.push({ label: 'Market',   value: `€${Number(vData.market).toFixed(2)}` });
+    if (vData.cardmarketAvg30    != null) stats.push({ label: '30d Avg',  value: `€${Number(vData.cardmarketAvg30).toFixed(2)}` });
+    if (vData.cardmarketAvg7     != null) stats.push({ label: '7d Avg',   value: `€${Number(vData.cardmarketAvg7).toFixed(2)}` });
+    if (vData.cardmarketAvg1     != null) stats.push({ label: '1d Avg',   value: `€${Number(vData.cardmarketAvg1).toFixed(2)}` });
+    if (vData.cardmarketTrend    != null) stats.push({ label: 'Today',    value: `€${Number(vData.cardmarketTrend).toFixed(2)}` });
+    if (vData.tcgplayerMarketUsd != null) stats.push({ label: 'TCGplayer', value: `$${Number(vData.tcgplayerMarketUsd).toFixed(2)}` });
   } else if (source === 'tcgplayer') {
     if (vData.market    != null) stats.push({ label: 'Market',     value: `$${Number(vData.market).toFixed(2)}` });
     if (vData.low       != null) stats.push({ label: 'Low',        value: `$${Number(vData.low).toFixed(2)}` });
@@ -341,8 +367,38 @@ function priceTrendBuildStats(source, vData) {
   return stats;
 }
 
+function priceTrendHasCardmarketAggregates(vData) {
+  return [
+    vData?.cardmarketAvg30,
+    vData?.cardmarketAvg7,
+    vData?.cardmarketAvg1,
+    vData?.cardmarketTrend,
+  ].some(value => typeof value === 'number' && value > 0);
+}
+
+function priceTrendIsLineSource(source, vData) {
+  if (source === 'cardmarket') return true;
+  if (source === 'tcgdex' && priceTrendHasCardmarketAggregates(vData)) return true;
+  return false;
+}
+
+function priceTrendGetLineStepSize(values = []) {
+  const numericValues = (values || []).filter(value => typeof value === 'number' && Number.isFinite(value));
+  if (!numericValues.length) return 0.01;
+
+  const min = Math.min(...numericValues);
+  const max = Math.max(...numericValues);
+  const range = Math.max(0, max - min);
+
+  if (range <= 0.05) return 0.01;
+  if (range <= 0.1) return 0.02;
+  if (range <= 0.25) return 0.05;
+  if (range <= 0.5) return 0.1;
+  return Math.max(0.01, Number((range / 5).toFixed(2)));
+}
+
 function priceTrendSourceLabel(s) {
-  return { cardmarket: 'Cardmarket', tcgplayer: 'TCGplayer', scryfall: 'Scryfall', ygoprodeck: 'YGOProDeck' }[s] || s;
+  return { cardmarket: 'Cardmarket', tcgplayer: 'TCGplayer', scryfall: 'TCGplayer', ygoprodeck: 'TCGplayer', tcgdex: 'Cardmarket' }[s] || s;
 }
 
 function priceTrendFormatDate(raw) {
@@ -363,6 +419,13 @@ function priceTrendFormatDate(raw) {
 }
 
 function priceTrendFormatVariant(v) {
+  const text = String(v || "");
+  const numberedMatch = text.match(/^(.+)-([a-z]{1,4}\d[\w-]*)$/i);
+  if (numberedMatch) {
+    const base = priceTrendFormatVariant(numberedMatch[1]);
+    const suffix = numberedMatch[2].toUpperCase();
+    return `${base} ${suffix}`;
+  }
   return String(v)
     .replace(/-/g, ' ')
     .replace(/([A-Z])/g, ' $1')

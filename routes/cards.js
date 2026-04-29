@@ -1,7 +1,7 @@
 // ─── Routes: Card CRUD, Stats, pHash ─────────────────────────────────────────
 
 const { Router } = require("express");
-const { Card, ListModel, CardImageHash } = require("../lib/db");
+const { Card, ListModel, CardImageHash, CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = require("../lib/db");
 const { dhash: computeDhash, hammingDistance, THRESHOLD } = require("../lib/phash");
 
 const router = Router();
@@ -16,6 +16,178 @@ function compactIdentityPart(value) {
 
 function baseApiId(value) {
   return String(value || "").trim().split("@")[0].split("|")[0];
+}
+
+function toCatalogGameKey(game = "") {
+  const normalized = String(game || "").trim().toLowerCase();
+  if (normalized === "mtg") return "mtg";
+  if (normalized === "pokémon" || normalized === "pokemon") return "pokemon";
+  if (normalized === "yu-gi-oh!" || normalized === "yugioh" || normalized === "ygo") return "yugioh";
+  if (normalized === "lorcana") return "lorcana";
+  if (normalized === "one piece" || normalized === "onepiece") return "onepiece";
+  if (normalized === "riftbound") return "riftbound";
+  return normalized || "other";
+}
+
+function getLocalizedText(value, language = "en") {
+  if (!value) return "";
+  if (typeof value === "string") return value;
+  const lang = String(language || "en").toLowerCase();
+  return String(
+    value[lang]
+    || value.en
+    || value[lang.toUpperCase()]
+    || value.EN
+    || Object.values(value)[0]
+    || ""
+  );
+}
+
+function resolveCatalogProviderApiId({ card = {}, printing = {} } = {}) {
+  return String(
+    printing.providerPrintIds?.optcgCardId
+    || printing.providerPrintIds?.externalId
+    || printing.providerPrintIds?.apiId
+    || printing.providerPrintIds?.scryfallId
+    || printing.providerPrintIds?.cardId
+    || card.providerIds?.optcgId
+    || card.providerIds?.externalId
+    || ""
+  );
+}
+
+async function enrichOwnedCards(cards = []) {
+  const list = Array.isArray(cards) ? cards : [];
+  if (!list.length) return list;
+
+  const byGame = new Map();
+  for (const card of list) {
+    const gameKey = toCatalogGameKey(card?.game || "");
+    if (!byGame.has(gameKey)) byGame.set(gameKey, []);
+    byGame.get(gameKey).push(card);
+  }
+
+  const enrichedByKey = new Map();
+
+  for (const [gameKey, gameCards] of byGame.entries()) {
+    const apiBases = Array.from(new Set(gameCards.map((card) => baseApiId(card?.apiId)).filter(Boolean)));
+    const setCodes = Array.from(new Set(gameCards.map((card) => String(card?.setCode || "").trim()).filter(Boolean)));
+
+    const printingOr = [];
+    if (apiBases.length) {
+      printingOr.push({ printingKey: { $in: apiBases } });
+      printingOr.push({ "providerPrintIds.externalId": { $in: apiBases } });
+      printingOr.push({ "providerPrintIds.apiId": { $in: apiBases } });
+      printingOr.push({ "providerPrintIds.scryfallId": { $in: apiBases } });
+      printingOr.push({ "providerPrintIds.cardId": { $in: apiBases } });
+      printingOr.push({ "providerPrintIds.optcgCardId": { $in: apiBases } });
+    }
+
+    let setDocs = [];
+    if (setCodes.length) {
+      setDocs = await CatalogSet.find({
+        game: gameKey,
+        $or: [
+          { setCode: { $in: setCodes } },
+          { setCode: { $in: setCodes.map((value) => value.toUpperCase()) } },
+          { setCode: { $in: setCodes.map((value) => value.toLowerCase()) } },
+        ],
+      }).lean();
+      const setKeys = setDocs.map((setDoc) => String(setDoc.setKey || "")).filter(Boolean);
+      if (setKeys.length) printingOr.push({ setKey: { $in: setKeys } });
+    }
+
+    if (!printingOr.length) continue;
+
+    const printings = await CatalogPrinting.find({
+      game: gameKey,
+      $or: printingOr,
+    }).lean();
+    if (!printings.length) continue;
+
+    const printingByKey = new Map(printings.map((printing) => [String(printing.printingKey || ""), printing]));
+    const printingKeys = Array.from(printingByKey.keys());
+    const oracleKeys = Array.from(new Set(printings.map((printing) => String(printing.oracleKey || "")).filter(Boolean)));
+    const setByKey = new Map(setDocs.map((setDoc) => [String(setDoc.setKey || ""), setDoc]));
+
+    const [variants, catalogCards] = await Promise.all([
+      CatalogVariant.find({ printingKey: { $in: printingKeys } }).lean(),
+      CatalogCard.find({ oracleKey: { $in: oracleKeys } }).lean(),
+    ]);
+
+    const cardByOracle = new Map(catalogCards.map((card) => [String(card.oracleKey || ""), card]));
+    const exactApiMap = new Map();
+    const fallbackMap = new Map();
+
+    for (const variant of variants) {
+      const printing = printingByKey.get(String(variant.printingKey || ""));
+      const catalogCard = cardByOracle.get(String(printing?.oracleKey || ""));
+      if (!printing || !catalogCard) continue;
+
+      const language = String(variant.language || "en").toUpperCase();
+      const providerApiId = resolveCatalogProviderApiId({ card: catalogCard, printing });
+      const variantTag = [variant.finish, variant.rarity, variant.edition, variant.artVersion]
+        .map((value) => String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""))
+        .filter(Boolean)
+        .join("-");
+      const publicApiId = variant.variantKey
+        ? `${providerApiId}@${language}${variantTag ? `|${variantTag}` : ""}`
+        : providerApiId;
+
+      const setDoc = setByKey.get(String(printing.setKey || ""));
+      const enriched = {
+        name: getLocalizedText(catalogCard.names, language.toLowerCase()) || catalogCard.canonicalName || "",
+        set: String(setDoc?.setName || ""),
+        setCode: String(setDoc?.setCode || ""),
+        number: String(printing.number || printing.metadata?.localId || ""),
+        imageUrl: String(
+          variant.imageOverride?.normal
+          || variant.imageOverride?.large
+          || printing.images?.normal
+          || getLocalizedText(catalogCard.imageUrls, language.toLowerCase())
+          || getLocalizedText(catalogCard.imageUrls, "en")
+          || ""
+        ),
+        typeLine: String(printing.metadata?.typeLine || catalogCard.cardType || ""),
+        rarity: String(variant.rarity || catalogCard.rarityHint || ""),
+        description: getLocalizedText(catalogCard.effects, language.toLowerCase()) || "",
+        englishName: getLocalizedText(catalogCard.names, "en") || catalogCard.canonicalName || "",
+        apiId: publicApiId || providerApiId || "",
+      };
+
+      if (publicApiId) exactApiMap.set(publicApiId, enriched);
+
+      const fallbackKey = [
+        gameKey,
+        String(setDoc?.setCode || "").trim().toLowerCase(),
+        String(printing.number || printing.metadata?.localId || "").trim().toLowerCase(),
+        language,
+      ].join("|");
+      if (!fallbackMap.has(fallbackKey)) fallbackMap.set(fallbackKey, enriched);
+    }
+
+    for (const card of gameCards) {
+      const exact = exactApiMap.get(String(card?.apiId || "").trim());
+      if (exact) {
+        enrichedByKey.set(String(card?._id || card?.cardId || ""), exact);
+        continue;
+      }
+
+      const fallbackKey = [
+        gameKey,
+        String(card?.setCode || "").trim().toLowerCase(),
+        String(card?.number || card?.localId || card?.cardSetId || "").trim().toLowerCase(),
+        String(card?.language || "EN").toUpperCase(),
+      ].join("|");
+      const fallback = fallbackMap.get(fallbackKey);
+      if (fallback) enrichedByKey.set(String(card?._id || card?.cardId || ""), fallback);
+    }
+  }
+
+  return list.map((card) => {
+    const enriched = enrichedByKey.get(String(card?._id || card?.cardId || ""));
+    return enriched ? { ...card.toObject?.() || card, ...enriched } : card;
+  });
 }
 
 function deriveCardId(input = {}) {
@@ -72,7 +244,8 @@ router.get("/api/cards", async (req, res) => {
     if (req.query.listId) filter.listId = req.query.listId;
     else if (req.query.list) filter.list = req.query.list;
     const cards = await Card.find(filter).sort({ createdAt: -1 });
-    res.json(cards);
+    const enrichedCards = await enrichOwnedCards(cards);
+    res.json(enrichedCards);
   } catch (err) {
     console.error("[cards] GET error:", err.message);
     res.status(500).json({ error: err.message });

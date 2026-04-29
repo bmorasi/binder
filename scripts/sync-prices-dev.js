@@ -15,6 +15,7 @@
 
 require('dotenv').config();
 const mongoose = require('mongoose');
+const { parseCard: parseOnePieceCard, slugifyVariant } = require('../lib/onePieceVariants');
 
 // ── Tiny utilities ────────────────────────────────────────────────────────────
 
@@ -44,6 +45,19 @@ function getConcurrency(value, fallback = 16) {
 function getBulkBatchSize(value, fallback = 500) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? Math.max(25, Math.floor(n)) : fallback;
+}
+
+function shouldStoreHistory(prev, next) {
+  if (!prev) return true;
+
+  const prevVal = Number(prev.market);
+  const nextVal = Number(next.market);
+
+  if (!Number.isFinite(prevVal) || !Number.isFinite(nextVal)) return true;
+  if (prevVal === 0) return true;
+
+  const diff = Math.abs(prevVal - nextVal) / prevVal;
+  return diff >= 0.01;
 }
 
 async function processWithConcurrency(items, concurrency, worker) {
@@ -168,7 +182,7 @@ async function buildMtgPriceMap() {
     const market  = usd || usdFoil || eur;
     if (!market) continue;
     priceMap.set(card.id, {
-      source: 'scryfall',
+      source: (usd || usdFoil) ? 'tcgplayer' : 'cardmarket',
       currency: (usd || usdFoil) ? 'USD' : 'EUR',
       market,
       details: compactObject({ usd, usdFoil, eur, tix }),
@@ -195,7 +209,7 @@ async function buildYgoPriceMap() {
     const market = usd || eur;
     if (!market) continue;
     priceMap.set(String(card.id), {
-      source: 'ygoprodeck',
+      source: usd ? 'tcgplayer' : 'cardmarket',
       currency: usd ? 'USD' : 'EUR',
       market,
       details: compactObject({
@@ -245,7 +259,7 @@ async function buildPokemonPriceMap(printings, concurrency) {
 
           if (market) {
             priceMap.set(apiId, {
-              source: 'tcgdex',
+              source: isCardmarket ? 'cardmarket' : 'tcgplayer',
               currency: isCardmarket ? 'EUR' : 'USD',
               market,
               details: compactObject({
@@ -277,6 +291,87 @@ async function buildPokemonPriceMap(printings, concurrency) {
  * falls back gracefully.  When --debug is set, logs the sample document and
  * the chosen path so mismatches are immediately visible.
  */
+function resolveOnePieceSetCode(printing = {}) {
+  const explicit = String(printing?.metadata?.appearanceSetCode || '').trim().toUpperCase();
+  if (explicit) return explicit;
+
+  const externalId = String(printing?.apiId || '').trim().toUpperCase();
+  const match = externalId.match(/^[A-Z]+-?\d+/);
+  return match ? match[0] : '';
+}
+
+function getOnePiecePriceKeys(card = {}) {
+  const parsed = parseOnePieceCard(card);
+  const baseId = String(card.id || card.card_id || card.card_set_id || '').trim();
+  const variantSlug = parsed.variant_slug || slugifyVariant(parsed.variant_suffix || '');
+  const uniqueId = variantSlug && baseId ? `${baseId}|${variantSlug}` : '';
+  const cardId = String(card.card_id || '').trim();
+  const cardSetId = String(card.card_set_id || '').trim();
+
+  return Array.from(new Set([uniqueId, baseId, cardId, cardSetId].filter(Boolean)));
+}
+
+async function fetchOnePieceSetCards(setCode) {
+  const urls = [
+    `https://www.optcgapi.com/api/sets/filtered/?set_id=${encodeURIComponent(setCode)}`,
+    `https://optcgapi.com/api/sets/filtered/?set_id=${encodeURIComponent(setCode)}`,
+    `https://www.optcgapi.com/api/sets/filtered?set_id=${encodeURIComponent(setCode)}`,
+    `https://optcgapi.com/api/sets/filtered?set_id=${encodeURIComponent(setCode)}`,
+  ];
+
+  for (const url of urls) {
+    try {
+      const payload = await fetchJson(url, 1);
+      const cards = Array.isArray(payload) ? payload : (payload?.data || payload?.cards || payload?.items || payload?.results || []);
+      if (Array.isArray(cards) && cards.length) return cards;
+    } catch {
+      // try the next URL variation
+    }
+  }
+
+  return [];
+}
+
+async function buildOnePiecePriceMap(printings, concurrency) {
+  const priceMap = new Map();
+  const setCodes = Array.from(new Set(printings.map(resolveOnePieceSetCode).filter(Boolean)));
+  let done = 0;
+  const progress = createProgressReporter('[onepiece] Fetching prices:', setCodes.length);
+  progress.render(0);
+
+  await processWithConcurrency(setCodes, Math.min(getConcurrency(concurrency, 8), 8), async (setCode) => {
+    const cards = await fetchOnePieceSetCards(setCode);
+
+    for (const card of cards) {
+      const marketPrice = parsePositiveNumber(card.market_price ?? card.marketPrice);
+      const inventoryPrice = parsePositiveNumber(card.inventory_price ?? card.inventoryPrice);
+      const market = marketPrice || inventoryPrice;
+      if (!market) continue;
+
+      const result = {
+        source: 'tcgplayer',
+        currency: 'USD',
+        market,
+        details: compactObject({
+          marketPrice,
+          inventoryPrice,
+        }),
+      };
+
+      for (const key of getOnePiecePriceKeys(card)) {
+        if (!priceMap.has(key)) priceMap.set(key, result);
+      }
+    }
+
+    done++;
+    progress.render(done);
+  });
+
+  progress.done();
+  console.log(`[onepiece] Price map: ${priceMap.size} keys across ${setCodes.length} sets`);
+  return priceMap;
+}
+
 function resolveApiIdExtractor(samplePrinting, game, debug) {
   if (!samplePrinting) return () => '';
 
@@ -334,7 +429,7 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
 
   // Load all variants for the game.
   const variants = await db.collection('catalog_variants')
-    .find({ game }, { projection: { variantKey: 1, printingKey: 1 } })
+    .find({ game }, { projection: { variantKey: 1, printingKey: 1, priceStatus: 1 } })
     .toArray();
 
   if (config.debug) {
@@ -353,7 +448,8 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
     console.log(`  [${game}] Sample keys in priceMap:     `, samplePriceKeys);
   }
 
-  const now = new Date().toISOString();
+  const nowDate = new Date();
+  const now = nowDate.toISOString();
   const ops = [];
   let priced = 0;
   let noPrice = 0;
@@ -367,31 +463,48 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
       continue;
     }
 
+    const historyEntry = {
+      source: String(result.source || ''),
+      market: Number(result.market),
+      currency: String(result.currency || '').toUpperCase(),
+      recordedAt: nowDate,
+    };
+    const update = {
+      $set: {
+        price: {
+          sources: {
+            [result.source]: compactObject({
+              market:    Number(result.market),
+              currency:  result.currency,
+              ...result.details,
+              updatedAt: now,
+            }),
+          },
+          updatedAt: now,
+        },
+        priceStatus: {
+          status:   'available',
+          source:   result.source,
+          currency: result.currency,
+          market:   Number(result.market),
+          updatedAt: now,
+        },
+      },
+    };
+
+    if (shouldStoreHistory(variant.priceStatus, historyEntry)) {
+      update.$push = {
+        priceHistory: {
+          $each: [historyEntry],
+          $slice: -100,
+        },
+      };
+    }
+
     ops.push({
       updateOne: {
         filter: { variantKey: variant.variantKey },
-        update: {
-          $set: {
-            price: {
-              sources: {
-                [result.source]: compactObject({
-                  market:    Number(result.market),
-                  currency:  result.currency,
-                  ...result.details,
-                  updatedAt: now,
-                }),
-              },
-              updatedAt: now,
-            },
-            priceStatus: {
-              status:   'available',
-              source:   result.source,
-              currency: result.currency,
-              market:   Number(result.market),
-              updatedAt: now,
-            },
-          },
-        },
+        update,
       },
     });
     priced++;
@@ -506,6 +619,21 @@ async function run() {
         }
       } else {
         console.log(`[${game}] No price source configured — skipping price fetch.`);
+      }
+
+      if (game === 'onepiece' && !config.dryRun) {
+        const rows = await db.collection('catalog_printings')
+          .find(
+            { game: 'onepiece' },
+            { projection: { printingKey: 1, providerPrintIds: 1, metadata: 1 } },
+          )
+          .toArray();
+        const printings = rows.map(p => ({
+          apiId: p.providerPrintIds?.externalId || p.providerPrintIds?.optcgCardId || '',
+          printingKey: p.printingKey,
+          metadata: p.metadata || {},
+        }));
+        priceMap = await buildOnePiecePriceMap(printings, config.concurrency);
       }
 
       if (!config.dryRun) {

@@ -554,27 +554,27 @@ function extractText(value, depth = 0) {
 function extractMarketPrice(raw = {}, game = "") {
   if (game === "MTG") {
     const usd = firstNumber(raw.prices?.usd, raw.prices?.usd_foil, raw.prices?.usd_etched);
-    if (usd !== null) return { price: usd, currency: "USD", source: "Scryfall" };
+    if (usd !== null) return { price: usd, currency: "USD", source: "TCGplayer" };
     const eur = firstNumber(raw.prices?.eur, raw.prices?.eur_foil);
-    if (eur !== null) return { price: eur, currency: "EUR", source: "Scryfall" };
+    if (eur !== null) return { price: eur, currency: "EUR", source: "Cardmarket" };
   }
   if (game === "Pokémon") {
     const cardmarket = firstNumber(raw.cardmarket?.prices?.trendPrice, raw.cardmarket?.prices?.averageSellPrice);
-    if (cardmarket !== null) return { price: cardmarket, currency: "EUR", source: "PokemonTCG/Cardmarket" };
+    if (cardmarket !== null) return { price: cardmarket, currency: "EUR", source: "Cardmarket" };
     const tcgMarket = firstNumber(
       raw.tcgplayer?.prices?.holofoil?.market, raw.tcgplayer?.prices?.normal?.market,
       raw.tcgplayer?.prices?.reverseHolofoil?.market, raw.tcgplayer?.prices?.firstEditionHolofoil?.market,
       raw.tcgplayer?.prices?.firstEditionNormal?.market, raw.tcgplayer?.prices?.unlimitedHolofoil?.market,
       raw.tcgplayer?.prices?.unlimitedNormal?.market
     );
-    if (tcgMarket !== null) return { price: tcgMarket, currency: "USD", source: "PokemonTCG/TCGplayer" };
+    if (tcgMarket !== null) return { price: tcgMarket, currency: "USD", source: "TCGplayer" };
   }
   if (game === "Yu-Gi-Oh!") {
     const cp = raw.card_prices?.[0] || {};
     const tcg = firstNumber(cp.tcgplayer_price);
-    if (tcg !== null) return { price: tcg, currency: "USD", source: "YGOProDeck/TCGplayer" };
+    if (tcg !== null) return { price: tcg, currency: "USD", source: "TCGplayer" };
     const cardmarket = firstNumber(cp.cardmarket_price);
-    if (cardmarket !== null) return { price: cardmarket, currency: "EUR", source: "YGOProDeck/Cardmarket" };
+    if (cardmarket !== null) return { price: cardmarket, currency: "EUR", source: "Cardmarket" };
   }
   const generic = firstNumber(raw.market_price, raw.marketPrice, raw.price, raw.prices?.market, raw.prices?.usd, raw.prices?.eur);
   if (generic !== null) return { price: generic, currency: raw.prices?.eur ? "EUR" : "USD", source: game || "unknown" };
@@ -647,6 +647,274 @@ const buildOptcgCardmarketUrl = (c) => {
   }
   return `https://www.cardmarket.com/en/OnePiece/Products/Singles/${setSlug}/${cardSlug}-${cardSetId}-${version}`;
 };
+
+function normalizeCardPriceName(value = "") {
+  return String(value || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function slugifyCardPriceVariant(value = "") {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function buildCardPriceVariantName(variant = {}, existing = {}) {
+  const compactLabel = String(variant.variantLabel || "").replace(/^[A-Z]{2}\s+/, "").trim();
+  const base =
+    slugifyCardPriceVariant(
+      compactLabel
+      || variant.artVariantLabel
+      || variant.finish
+      || variant.variantKey
+      || "normal"
+    )
+    || "normal";
+
+  if (!existing[base]) return base;
+
+  const disambiguator = slugifyCardPriceVariant(
+    variant.printingNumber
+    || variant.localId
+    || variant.cardSetId
+    || variant.printingKey
+    || ""
+  );
+  if (disambiguator) {
+    const candidate = `${base}-${disambiguator}`;
+    if (!existing[candidate]) return candidate;
+  }
+
+  let index = 2;
+  let key = `${base}-${index}`;
+  while (existing[key]) {
+    index += 1;
+    key = `${base}-${index}`;
+  }
+  return key;
+}
+
+function normalizePriceFields(raw = {}) {
+  const out = {};
+  for (const [key, value] of Object.entries(raw || {})) {
+    const parsed = toFiniteNumber(value);
+    if (parsed !== null) out[key] = parsed;
+  }
+  return out;
+}
+
+function assignLatestTimestamp(currentValue, nextValue) {
+  const currentTime = currentValue ? new Date(currentValue).getTime() : 0;
+  const nextTime = nextValue ? new Date(nextValue).getTime() : 0;
+  return nextTime > currentTime ? nextValue : currentValue;
+}
+
+function buildCardPriceHistorySource(variants = []) {
+  const history = { variants: {}, currency: "", updatedAt: null };
+
+  for (const variant of variants) {
+    const rawHistory = Array.isArray(variant.priceHistory) ? variant.priceHistory : [];
+    const points = rawHistory
+      .map((entry) => {
+        const market = toFiniteNumber(entry?.market);
+        const recordedAt = entry?.recordedAt ? new Date(entry.recordedAt).toISOString() : "";
+        if (market === null || !recordedAt) return null;
+        return { recordedAt, market };
+      })
+      .filter(Boolean)
+      .sort((a, b) => new Date(a.recordedAt).getTime() - new Date(b.recordedAt).getTime())
+      .slice(-100);
+
+    if (points.length < 2) continue;
+
+    const variantName = buildCardPriceVariantName(variant, history.variants);
+    history.variants[variantName] = points;
+
+    const latestEntry = rawHistory
+      .map((entry) => ({
+        currency: String(entry?.currency || "").toUpperCase(),
+        recordedAt: entry?.recordedAt ? new Date(entry.recordedAt).toISOString() : "",
+      }))
+      .filter((entry) => entry.recordedAt)
+      .sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime())[0];
+
+    if (latestEntry?.currency && !history.currency) history.currency = latestEntry.currency;
+    history.updatedAt = assignLatestTimestamp(history.updatedAt, latestEntry?.recordedAt || points[points.length - 1]?.recordedAt || null);
+  }
+
+  return Object.keys(history.variants).length ? history : null;
+}
+
+function buildCardPriceSnapshotSources(variants = []) {
+  const sources = {};
+
+  for (const variant of variants) {
+    const sourcePayloads = variant?.price?.sources;
+    if (!sourcePayloads || typeof sourcePayloads !== "object") continue;
+
+    for (const [sourceName, payload] of Object.entries(sourcePayloads)) {
+      if (!payload || typeof payload !== "object") continue;
+
+      const numericFields = normalizePriceFields(payload);
+      if (!Object.keys(numericFields).length) continue;
+
+      if (!sources[sourceName]) {
+        sources[sourceName] = { variants: {}, currency: "", updatedAt: null };
+      }
+
+      const variantName = buildCardPriceVariantName(variant, sources[sourceName].variants);
+      sources[sourceName].variants[variantName] = numericFields;
+
+      const currency = String(payload.currency || "").toUpperCase();
+      if (currency && !sources[sourceName].currency) sources[sourceName].currency = currency;
+      sources[sourceName].updatedAt = assignLatestTimestamp(
+        sources[sourceName].updatedAt,
+        payload.updatedAt ? new Date(payload.updatedAt).toISOString() : variant?.price?.updatedAt ? new Date(variant.price.updatedAt).toISOString() : null
+      );
+    }
+  }
+
+  return Object.fromEntries(
+    Object.entries(sources).filter(([, value]) => Object.keys(value.variants || {}).length)
+  );
+}
+
+async function loadCardPriceVariants({ game = "", name = "", apiId = "", setCode = "" } = {}) {
+  const gameKey = toCatalogGameKey(game);
+  const fullApiId = String(apiId || "").trim();
+  const cleanApiId = fullApiId.split("@")[0].trim();
+  const cleanName = String(name || "").trim();
+  const cleanSetCode = String(setCode || "").trim();
+
+  let printings = [];
+
+  if (cleanApiId) {
+    printings = await CatalogPrinting.find({
+      game: gameKey,
+      $or: [
+        { printingKey: cleanApiId },
+        { "providerPrintIds.externalId": cleanApiId },
+        { "providerPrintIds.apiId": cleanApiId },
+        { "providerPrintIds.scryfallId": cleanApiId },
+        { "providerPrintIds.cardId": cleanApiId },
+        { "providerPrintIds.optcgCardId": cleanApiId },
+      ],
+    }, {
+      printingKey: 1,
+      oracleKey: 1,
+    }).lean();
+  }
+
+  if (!printings.length && cleanName && cleanSetCode) {
+    const setDoc = await CatalogSet.findOne({
+      game: gameKey,
+      $or: [
+        { setCode: cleanSetCode },
+        { setCode: cleanSetCode.toUpperCase() },
+        { setCode: cleanSetCode.toLowerCase() },
+        { setKey: `${gameKey}:${cleanSetCode.toLowerCase()}` },
+      ],
+    }, {
+      setKey: 1,
+    }).lean();
+
+    if (!setDoc?.setKey) return [];
+
+    const normalizedName = normalizeCardPriceName(cleanName);
+    const nameRegex = new RegExp(`^${escapeRegex(cleanName)}$`, "i");
+    const alias = cleanName.replace(/\s+/g, ".");
+
+    const cards = await CatalogCard.find({
+      game: gameKey,
+      $or: [
+        { normalizedName },
+        { canonicalName: nameRegex },
+        { aliases: alias },
+      ],
+    }, {
+      oracleKey: 1,
+    }).lean();
+
+    const oracleKeys = Array.from(new Set(cards.map((card) => String(card.oracleKey || "")).filter(Boolean)));
+    if (!oracleKeys.length) return [];
+
+    printings = await CatalogPrinting.find({
+      game: gameKey,
+      setKey: setDoc.setKey,
+      oracleKey: { $in: oracleKeys },
+    }, {
+      printingKey: 1,
+    }).lean();
+  }
+
+  const printingKeys = Array.from(new Set(printings.map((printing) => String(printing.printingKey || "")).filter(Boolean)));
+  if (!printingKeys.length) return [];
+
+  const printingByKey = new Map(
+    printings.map((printing) => [String(printing.printingKey || ""), printing])
+  );
+
+  const variants = await CatalogVariant.find({
+    printingKey: { $in: printingKeys },
+  }, {
+    variantKey: 1,
+    variantLabel: 1,
+    artVariantLabel: 1,
+    finish: 1,
+    language: 1,
+    edition: 1,
+    artVersion: 1,
+    printingKey: 1,
+    providerVariantIds: 1,
+    price: 1,
+    priceStatus: 1,
+    priceHistory: 1,
+    displayOrder: 1,
+  }).sort({
+    displayOrder: 1,
+    language: 1,
+    finish: 1,
+    edition: 1,
+    artVersion: 1,
+  }).lean();
+
+  const hydratedVariants = variants.map((variant) => {
+    const printing = printingByKey.get(String(variant.printingKey || "")) || {};
+    const providerApiId = String(
+      printing.providerPrintIds?.optcgCardId
+      || printing.providerPrintIds?.externalId
+      || printing.providerPrintIds?.apiId
+      || printing.providerPrintIds?.scryfallId
+      || printing.providerPrintIds?.cardId
+      || printing.printingKey
+      || ""
+    ).trim();
+    const cardLanguage = String(variant.language || "en").toUpperCase();
+    const variantTag = [variant.finish, variant.rarity, variant.edition, variant.artVersion]
+      .map((value) => String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""))
+      .filter(Boolean)
+      .join("-");
+    const publicApiId = variant.variantKey
+      ? `${providerApiId}@${cardLanguage}${variantTag ? `|${variantTag}` : ""}`
+      : providerApiId;
+
+    return {
+      ...variant,
+      publicApiId,
+      printingNumber: String(printing.number || printing.metadata?.localId || "").trim(),
+      localId: String(printing.metadata?.localId || "").trim(),
+      cardSetId: String(printing.metadata?.cardSetId || "").trim(),
+    };
+  });
+
+  if (fullApiId.includes("@")) {
+    const exactMatch = hydratedVariants.filter((variant) => String(variant.publicApiId || "") === fullApiId);
+    if (exactMatch.length) return exactMatch;
+  }
+
+  return hydratedVariants;
+}
 
 const getTcgdexLocale = (value) => {
   const n = String(value || "EN").toUpperCase();
@@ -1531,7 +1799,7 @@ async function searchCardsByGame(q, game = "MTG") {
           return normalizeCardItem({
             id: String(c.id), konami_id: c.misc_info?.[0]?.konami_id || c.id,
             password: c.id, oracleId: String(c.misc_info?.[0]?.konami_id || c.id),
-            name: c.name, set: printing.set_name, setCode: printing.set_code,
+            name: c.name, set: printing.set_name, setCode: String(c.set || "").toUpperCase(),
             number: printing.set_number, card_prices: c.card_prices,
             imageUrl: c.card_images?.[0]?.image_url_small || c.card_images?.[0]?.image_url || "",
             type: c.type, rarity: printing.set_rarity, desc: c.desc,
@@ -2089,7 +2357,7 @@ router.get("/api/set-cards", async (req, res) => {
         cards = (data.data || []).map(c => {
           const printing = normalizeYgoPrinting(c, setName || setRef) || {};
           return normalizeCardItem({
-            id: String(c.id), name: c.name, set: printing.set_name, setCode: printing.set_code,
+            id: String(c.id), name: c.name, set: printing.set_name, setCode: setRef,
             card_prices: c.card_prices, imageUrl: c.card_images?.[0]?.image_url_small || c.card_images?.[0]?.image_url || "",
             type: c.type, rarity: printing.set_rarity, number: printing.set_code, desc: c.desc,
           }, game, "EN", { setCode: setRef, setName: setName || setRef, requestedLanguage: langUpper, imageLanguage: "EN" });
@@ -2131,6 +2399,41 @@ router.get("/api/set-cards", async (req, res) => {
   } catch (err) {
     console.error(`[set-cards] error game=${game} setCode=${setRef}:`, err.message);
     res.status(502).json({ error: "Failed to load set cards", detail: err.message });
+  }
+});
+
+router.get("/api/card-prices", async (req, res, next) => {
+  const game = String(req.query.game || "").trim();
+  const name = String(req.query.name || "").trim();
+  const setCode = String(req.query.setCode || "").trim();
+  const apiId = String(req.query.apiId || "").trim();
+
+  if (!game || (!apiId && !name)) {
+    return res.status(400).json({ error: "Missing game and identifier" });
+  }
+
+  try {
+    const variants = await loadCardPriceVariants({ game, name, apiId, setCode });
+    if (!variants.length) return next();
+
+    const historySource = buildCardPriceHistorySource(variants);
+    const snapshotSources = buildCardPriceSnapshotSources(variants);
+    const response = { sources: [] };
+
+    if (historySource) {
+      response.sources.push("history");
+      response.history = historySource;
+    }
+
+    for (const [sourceName, payload] of Object.entries(snapshotSources)) {
+      response.sources.push(sourceName);
+      response[sourceName] = payload;
+    }
+
+    return res.json(response.sources.length ? response : { sources: [] });
+  } catch (err) {
+    console.error(`[card-prices] error game=${game} name="${name}" apiId="${apiId}" setCode="${setCode}":`, err.message);
+    return res.json({ sources: [] });
   }
 });
 
@@ -2210,7 +2513,9 @@ router.get("/api/card-prices", async (req, res) => {
       if (p.eur != null)       variants["EUR"]       = { market: parseFloat(p.eur) };
       if (p.eur_foil != null)  variants["EUR Foil"]  = { market: parseFloat(p.eur_foil) };
       if (!Object.keys(variants).length) return res.json({ sources: [] });
-      return res.json({ sources: ["scryfall"], scryfall: { variants } });
+      const preferredSource = (p.usd != null || p.usd_foil != null || p.usd_etched != null) ? "tcgplayer" : "cardmarket";
+      const currency = preferredSource === "tcgplayer" ? "USD" : "EUR";
+      return res.json({ sources: [preferredSource], [preferredSource]: { variants, currency } });
     }
 
     if (game === "Yu-Gi-Oh!" && apiId) {
@@ -2226,7 +2531,9 @@ router.get("/api/card-prices", async (req, res) => {
       if (p.ebay_price)       variants["eBay"]       = { market: parseFloat(p.ebay_price) };
       if (p.amazon_price)     variants["Amazon"]     = { market: parseFloat(p.amazon_price) };
       if (!Object.keys(variants).length) return res.json({ sources: [] });
-      return res.json({ sources: ["ygoprodeck"], ygoprodeck: { variants } });
+      const preferredSource = p.tcgplayer_price ? "tcgplayer" : "cardmarket";
+      const currency = preferredSource === "tcgplayer" ? "USD" : "EUR";
+      return res.json({ sources: [preferredSource], [preferredSource]: { variants, currency } });
     }
 
     return res.json({ sources: [] });
