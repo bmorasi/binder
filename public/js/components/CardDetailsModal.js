@@ -288,13 +288,6 @@ function chooseBestEnrichedCard(target, results) {
           results = await API.searchCards(fallbackQuery, activeCard?.game || 'MTG', false);
           best = chooseBestEnrichedCard(displayCard, results);
         }
-        console.log('[CardDetailsModal] enrichment search results', {
-          query,
-          fallbackQuery,
-          game: displayCard?.game || 'MTG',
-          displayCard,
-          results,
-        });
         if (cancelled) return;
         setEnrichedCard(best || null);
       } catch {
@@ -378,12 +371,7 @@ function chooseBestEnrichedCard(target, results) {
         setLocalId(null);
       } else {
         const cardForAdd = localId ? { ...activeCard, _id: localId } : { ...activeCard, _id: undefined };
-        console.log('[CardDetailsModal] adding cardForAdd:', {
-          name: cardForAdd.name,
-          apiId: cardForAdd.apiId,
-          cardId: cardForAdd.cardId,
-          variantType: cardForAdd.variantType,
-        });
+
         const saved = typeof onAddCard === 'function' ? await onAddCard(cardForAdd, selectedListId, { quantity: String(newQty), condition, priority }) : null;
         if (saved?._id) setLocalId(saved._id);
       }

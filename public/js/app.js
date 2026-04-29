@@ -189,7 +189,7 @@ function App() {
   });
   const [exchangeRates, setExchangeRates] = useState(() => {
     try {
-      const cached = JSON.parse(localStorage.getItem('tcgvault.exchangeRates') || 'null');
+      const cached = JSON.parse(localStorage.getItem('loot.exchangeRates') || 'null');
       if (cached && Date.now() - cached.fetchedAt < 6 * 60 * 60 * 1000) return cached.rates;
     } catch {}
     return null;
@@ -224,7 +224,7 @@ function App() {
   const [previewCard, setPreviewCard] = useState(null);
   const [previewVariants, setPreviewVariants] = useState([]);
   const openPreview = (card, variants) => { setPreviewCard(card); setPreviewVariants(Array.isArray(variants) ? variants : []); };
-  const [tutorialOpen, setTutorialOpen] = useState(() => !localStorage.getItem('tcgvault.tutorialDone'));
+  const [tutorialOpen, setTutorialOpen] = useState(() => !localStorage.getItem('loot.tutorialDone'));
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
   const [filterGame, setFilterGame] = useState('');
@@ -364,7 +364,7 @@ function App() {
 
   // Fetch exchange rates from Frankfurter (free, no key). Rates are relative to 1 EUR.
   useEffect(() => {
-    const RATES_KEY = 'tcgvault.exchangeRates';
+    const RATES_KEY = 'loot.exchangeRates';
     const TTL = 6 * 60 * 60 * 1000; // 6 hours
     const cached = (() => { try { return JSON.parse(localStorage.getItem(RATES_KEY) || 'null'); } catch { return null; } })();
     if (cached && Date.now() - cached.fetchedAt < TTL) { setExchangeRates(cached.rates); return; }
@@ -441,15 +441,15 @@ function App() {
     let cancelled = false;
     async function refresh() {
       try {
-        const sincePosts = localStorage.getItem('tcgvault.lastSeenPosts') || new Date(Date.now() - 7 * 86400000).toISOString();
-        const sinceFriends = localStorage.getItem('tcgvault.lastSeenFriends') || new Date(Date.now() - 7 * 86400000).toISOString();
+        const sincePosts = localStorage.getItem('loot.lastSeenPosts') || new Date(Date.now() - 7 * 86400000).toISOString();
+        const sinceFriends = localStorage.getItem('loot.lastSeenFriends') || new Date(Date.now() - 7 * 86400000).toISOString();
         const n = await API.getNotifications({ sincePosts, sinceFriends });
         if (cancelled || !n || n.error) return;
         setFriendRequestCount(Number(n.incomingRequests) || 0);
         setNewPostsCount(Number(n.newPosts) || 0);
         const newFriends = Array.isArray(n.newFriends) ? n.newFriends : [];
         // Toast for each brand-new accepted friend (once per session).
-        const seenKey = 'tcgvault.seenNewFriendIds';
+        const seenKey = 'loot.seenNewFriendIds';
         const seen = new Set(JSON.parse(sessionStorage.getItem(seenKey) || '[]'));
         for (const f of newFriends) {
           if (!seen.has(f.userId)) {
@@ -459,17 +459,17 @@ function App() {
         }
         sessionStorage.setItem(seenKey, JSON.stringify(Array.from(seen)));
         // Toast on new incoming request count rising.
-        const prevIncoming = Number(sessionStorage.getItem('tcgvault.lastIncoming') || '0');
+        const prevIncoming = Number(sessionStorage.getItem('loot.lastIncoming') || '0');
         if (n.incomingRequests > prevIncoming) {
           showToast(`♦ You have ${n.incomingRequests} friend request${n.incomingRequests === 1 ? '' : 's'}.`);
         }
-        sessionStorage.setItem('tcgvault.lastIncoming', String(n.incomingRequests));
+        sessionStorage.setItem('loot.lastIncoming', String(n.incomingRequests));
         // Toast on new posts count rising.
-        const prevPosts = Number(sessionStorage.getItem('tcgvault.lastNewPosts') || '0');
+        const prevPosts = Number(sessionStorage.getItem('loot.lastNewPosts') || '0');
         if (n.newPosts > prevPosts && n.newPosts > 0) {
           showToast(`✦ ${n.newPosts} new post${n.newPosts === 1 ? '' : 's'} from your friends.`);
         }
-        sessionStorage.setItem('tcgvault.lastNewPosts', String(n.newPosts));
+        sessionStorage.setItem('loot.lastNewPosts', String(n.newPosts));
       } catch {}
     }
     refresh();
@@ -622,15 +622,6 @@ function App() {
       ? (['high', 'medium', 'low'].includes(String(options?.priority || '')) ? String(options.priority) : 'medium')
       : undefined;
     const identifiedCard = withIdentity(card);
-    console.log('[addCardToList] received card:', {
-      name: card.name,
-      apiId: card.apiId,
-    });
-    console.log('[addCardToList] identifiedCard:', {
-      name: identifiedCard.name,
-      cardId: identifiedCard.cardId,
-      apiId: identifiedCard.apiId,
-    });
     const payload = {
       ...identifiedCard,
       list: list.name,
@@ -1036,12 +1027,12 @@ function App() {
           onPreviewCard={setPreviewCard}
           newPostsCount={newPostsCount}
           onFeedViewed={() => {
-            localStorage.setItem('tcgvault.lastSeenPosts', new Date().toISOString());
-            sessionStorage.setItem('tcgvault.lastNewPosts', '0');
+            localStorage.setItem('loot.lastSeenPosts', new Date().toISOString());
+            sessionStorage.setItem('loot.lastNewPosts', '0');
             setNewPostsCount(0);
           }}
           onFriendsViewed={() => {
-            localStorage.setItem('tcgvault.lastSeenFriends', new Date().toISOString());
+            localStorage.setItem('loot.lastSeenFriends', new Date().toISOString());
           }}
         />
       )}
@@ -1065,7 +1056,7 @@ function App() {
           setCustomTheme={setCustomTheme}
           themePresets={THEME_PRESETS}
           onOpenProfileShare={() => setProfileShareOpen(true)}
-          onRedoTutorial={() => { localStorage.removeItem('tcgvault.tutorialDone'); setTutorialOpen(true); }}
+          onRedoTutorial={() => { localStorage.removeItem('loot.tutorialDone'); setTutorialOpen(true); }}
         />
       )}
 

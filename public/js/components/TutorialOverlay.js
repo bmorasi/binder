@@ -41,7 +41,7 @@ const TUTORIAL_STEPS = [
   },
 ];
 
-const TUTORIAL_KEY = 'tcgvault.tutorialDone';
+const TUTORIAL_KEY = 'loot.tutorialDone';
 
 function TutorialOverlay({ onClose, onNavigate }) {
   const [step, setStep] = React.useState(0);

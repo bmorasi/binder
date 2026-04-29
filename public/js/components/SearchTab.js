@@ -2,7 +2,7 @@
 // SearchTab.js – Full updated version with Pokédex grid mode for Pokémon
 // ────────────────────────────────────────────────────────────────────────────
 
-const POKEMON_LIST_CACHE_KEY = 'tcgvault.pokedex.list';
+const POKEMON_LIST_CACHE_KEY = 'loot.pokedex.list';
 const POKEMON_LIST_TTL = 86400000; // 24 hours
 
 async function fetchPokedexList() {
@@ -88,10 +88,6 @@ async function fetchPokedexList() {
     const uniqueList = Array.from(unique.values());
     
     localStorage.setItem(POKEMON_LIST_CACHE_KEY, JSON.stringify({ list: uniqueList, fetchedAt: Date.now() }));
-    
-    console.log(`✅ Fetched ${uniqueList.length} species (including regionals)`);
-    const regionalsCount = uniqueList.filter(p => p.name.includes('Alolan') || p.name.includes('Galarian') || p.name.includes('Hisuian') || p.name.includes('Paldean')).length;
-    console.log(`🌍 Found ${regionalsCount} regional forms`);
     return uniqueList;
   } catch (err) {
     console.error('Failed to fetch Pokédex list:', err);
