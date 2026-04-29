@@ -4,8 +4,8 @@
 // updates only the price + priceStatus fields.  Card data, sets, and printings
 // are left untouched.
 //
-// MTG  : one bulk download from Scryfall (replaces thousands of per-card calls)
-// YGO  : one bulk fetch from ygoprodeck  (replaces thousands of per-card calls)
+// MTG  : streaming bulk download (no pagination)
+// YGO  : one bulk fetch from ygoprodeck
 // Pokémon: still per-card (no bulk price endpoint), but fully parallelised
 //
 // Usage examples:
@@ -15,10 +15,14 @@
 
 require('dotenv').config();
 const mongoose = require('mongoose');
+const { createWriteStream, createReadStream } = require('fs');
+const path = require('path');
+const { pipeline } = require('stream/promises');
+const { Readable } = require('stream');
+const JSONStream = require('JSONStream');
 const { parseCard: parseOnePieceCard, slugifyVariant } = require('../lib/onePieceVariants');
 
 // ── Tiny utilities ────────────────────────────────────────────────────────────
-
 function parsePositiveNumber(value) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed <= 0) return null;
@@ -47,17 +51,15 @@ function getBulkBatchSize(value, fallback = 500) {
   return Number.isFinite(n) && n > 0 ? Math.max(25, Math.floor(n)) : fallback;
 }
 
-function shouldStoreHistory(prev, next) {
-  if (!prev) return true;
-
-  const prevVal = Number(prev.market);
-  const nextVal = Number(next.market);
-
-  if (!Number.isFinite(prevVal) || !Number.isFinite(nextVal)) return true;
-  if (prevVal === 0) return true;
-
-  const diff = Math.abs(prevVal - nextVal) / prevVal;
-  return diff >= 0.01;
+function shouldStoreDailySnapshot(variant, todayDate) {
+  const history = Array.isArray(variant.priceHistory) ? variant.priceHistory : [];
+  if (!history.length) return true;
+  const lastEntry = history[history.length - 1];
+  const lastDate = lastEntry.recordedAt ? new Date(lastEntry.recordedAt) : null;
+  if (!lastDate || isNaN(lastDate)) return true;
+  const lastDateStr = lastDate.toISOString().slice(0, 10);
+  const todayStr = todayDate.toISOString().slice(0, 10);
+  return lastDateStr !== todayStr;
 }
 
 async function processWithConcurrency(items, concurrency, worker) {
@@ -74,7 +76,6 @@ async function processWithConcurrency(items, concurrency, worker) {
 }
 
 // ── Progress bar ──────────────────────────────────────────────────────────────
-
 function createProgressReporter(label, total) {
   const tty = Boolean(process.stdout?.isTTY);
   let lastLen = 0;
@@ -95,7 +96,6 @@ function createProgressReporter(label, total) {
 }
 
 // ── Argument parsing ──────────────────────────────────────────────────────────
-
 const SUPPORTED_GAMES = ['mtg', 'pokemon', 'yugioh', 'onepiece', 'lorcana', 'riftbound'];
 
 function parseArgs(argv) {
@@ -128,7 +128,6 @@ function parseArgs(argv) {
 }
 
 // ── HTTP fetch with retry ─────────────────────────────────────────────────────
-
 async function fetchJson(url, retries = 3) {
   let lastErr;
   for (let i = 0; i <= retries; i++) {
@@ -153,54 +152,64 @@ async function fetchJson(url, retries = 3) {
 
 // ── Price map builders ────────────────────────────────────────────────────────
 
-/**
- * MTG — one bulk download from Scryfall's default_cards file.
- * Contains every printing with current market prices.
- * Replaces N individual /cards/:id calls with a single download.
- */
 async function buildMtgPriceMap() {
   console.log('[mtg] Fetching Scryfall bulk-data index...');
   const index = await fetchJson('https://api.scryfall.com/bulk-data');
   const entry = (index.data || []).find(e => e.type === 'default_cards');
-  if (!entry?.download_uri) throw new Error('[mtg] default_cards bulk entry not found in Scryfall index');
+  if (!entry?.download_uri) throw new Error('[mtg] default_cards bulk entry not found');
 
-  const sizeMb = Math.round((entry.size || 0) / 1024 / 1024);
-  console.log(`[mtg] Downloading bulk card file (~${sizeMb} MB)...`);
+  const tmpFile = path.join(__dirname, '../data/scryfall-prices-bulk.json');
+  console.log(`[mtg] Downloading bulk card file to ${tmpFile}...`);
   const res = await fetch(entry.download_uri);
   if (!res.ok) throw new Error(`[mtg] Bulk download failed: HTTP ${res.status}`);
 
-  const allCards = await res.json();
-  const priceMap = new Map(); // scryfall UUID → priceResult
+  const writeStream = createWriteStream(tmpFile);
+  const nodeReadable = Readable.fromWeb(res.body);
+  await pipeline(nodeReadable, writeStream);
+  console.log('[mtg] Download complete.');
 
-  for (const card of allCards) {
-    if (!card.id) continue;
-    const p = card.prices || {};
-    const usd     = parsePositiveNumber(p.usd);
-    const usdFoil = parsePositiveNumber(p.usd_foil);
-    const eur     = parsePositiveNumber(p.eur);
-    const tix     = parsePositiveNumber(p.tix);
-    const market  = usd || usdFoil || eur;
-    if (!market) continue;
-    priceMap.set(card.id, {
-      source: (usd || usdFoil) ? 'tcgplayer' : 'cardmarket',
-      currency: (usd || usdFoil) ? 'USD' : 'EUR',
-      market,
-      details: compactObject({ usd, usdFoil, eur, tix }),
+  console.log('[mtg] Streaming bulk file to build price map...');
+  const priceMap = new Map();
+  let total = 0, priced = 0;
+
+  await new Promise((resolve, reject) => {
+    const readStream = createReadStream(tmpFile);
+    const parser = JSONStream.parse('*');
+    readStream.pipe(parser);
+    parser.on('data', card => {
+      total++;
+      if (!card.id) return;
+      const p = card.prices || {};
+      const usd = parsePositiveNumber(p.usd);
+      const usdFoil = parsePositiveNumber(p.usd_foil);
+      const eur = parsePositiveNumber(p.eur);
+      const tix = parsePositiveNumber(p.tix);
+      const market = usd || usdFoil || eur;
+      if (!market) return;
+      priceMap.set(card.id, {
+        source: (usd || usdFoil) ? 'tcgplayer' : 'cardmarket',
+        currency: (usd || usdFoil) ? 'USD' : 'EUR',
+        market,
+        details: compactObject({ usd, usdFoil, eur, tix }),
+      });
+      priced++;
     });
-  }
+    parser.on('end', () => {
+      console.log(`[mtg] Price map: ${priced} / ${total} cards have prices`);
+      resolve();
+    });
+    parser.on('error', reject);
+    readStream.on('error', reject);
+  });
 
-  console.log(`[mtg] Price map: ${priceMap.size} / ${allCards.length} cards have prices`);
+  await require('fs/promises').unlink(tmpFile).catch(() => {});
   return priceMap;
 }
 
-/**
- * Yu-Gi-Oh! — one request to ygoprodeck returns all cards with prices when
- * no filters are applied. Replaces N individual /cardinfo.php?id=X calls.
- */
 async function buildYgoPriceMap() {
   console.log('[yugioh] Fetching all cards from ygoprodeck...');
   const data = await fetchJson('https://db.ygoprodeck.com/api/v7/cardinfo.php?misc=yes');
-  const priceMap = new Map(); // stringified card ID → priceResult
+  const priceMap = new Map();
 
   for (const card of data.data || []) {
     const row = card.card_prices?.[0] || {};
@@ -213,11 +222,11 @@ async function buildYgoPriceMap() {
       currency: usd ? 'USD' : 'EUR',
       market,
       details: compactObject({
-        tcgplayerUsd:     usd,
-        cardmarketEur:    eur,
-        ebayUsd:          parsePositiveNumber(row.ebay_price),
-        amazonUsd:        parsePositiveNumber(row.amazon_price),
-        coolstuffincUsd:  parsePositiveNumber(row.coolstuffinc_price),
+        tcgplayerUsd: usd,
+        cardmarketEur: eur,
+        ebayUsd: parsePositiveNumber(row.ebay_price),
+        amazonUsd: parsePositiveNumber(row.amazon_price),
+        coolstuffincUsd: parsePositiveNumber(row.coolstuffinc_price),
       }),
     });
   }
@@ -226,54 +235,48 @@ async function buildYgoPriceMap() {
   return priceMap;
 }
 
-/**
- * Pokémon — tcgdex has no bulk price endpoint, so we still fetch per-card.
- * Runs all requests in parallel, keyed by apiId.
- * `printings` is an array of { apiId, printingKey } loaded from catalog_printings.
- */
 async function buildPokemonPriceMap(printings, concurrency) {
-  const priceMap = new Map(); // apiId → priceResult
+  const priceMap = new Map();
   let done = 0;
   const progress = createProgressReporter('[pokemon] Fetching prices:', printings.length);
   progress.render(0);
 
   await processWithConcurrency(printings, concurrency, async ({ apiId }) => {
-    if (apiId) {
-      try {
-        const res = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(apiId)}`);
-        if (res.ok) {
-          const payload = await res.json();
-          const cm  = payload?.pricing?.cardmarket || {};
-          const tcp = payload?.pricing?.tcgplayer  || {};
+    if (!apiId) return;
+    try {
+      const res = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(apiId)}`);
+      if (res.ok) {
+        const payload = await res.json();
+        const cm  = payload?.pricing?.cardmarket || {};
+        const tcp = payload?.pricing?.tcgplayer  || {};
 
-          const cmAvg7   = parsePositiveNumber(cm.avg7);
-          const cmAvg1   = parsePositiveNumber(cm.avg1);
-          const cmTrend  = parsePositiveNumber(cm.trend);
-          const cmAvg30  = parsePositiveNumber(cm.avg30);
-          const tcgMkt   = parsePositiveNumber(tcp.normal?.marketPrice)
-                        || parsePositiveNumber(tcp.holofoil?.marketPrice)
-                        || parsePositiveNumber(tcp['reverse-holofoil']?.marketPrice);
+        const cmAvg7   = parsePositiveNumber(cm.avg7);
+        const cmAvg1   = parsePositiveNumber(cm.avg1);
+        const cmTrend  = parsePositiveNumber(cm.trend);
+        const cmAvg30  = parsePositiveNumber(cm.avg30);
+        const tcgMkt   = parsePositiveNumber(tcp.normal?.marketPrice)
+                      || parsePositiveNumber(tcp.holofoil?.marketPrice)
+                      || parsePositiveNumber(tcp['reverse-holofoil']?.marketPrice);
 
-          const isCardmarket = Boolean(cmAvg7 || cmAvg1 || cmTrend || cmAvg30);
-          const market = cmAvg7 || cmAvg1 || cmTrend || cmAvg30 || tcgMkt;
+        const isCardmarket = Boolean(cmAvg7 || cmAvg1 || cmTrend || cmAvg30);
+        const market = cmAvg7 || cmAvg1 || cmTrend || cmAvg30 || tcgMkt;
 
-          if (market) {
-            priceMap.set(apiId, {
-              source: isCardmarket ? 'cardmarket' : 'tcgplayer',
-              currency: isCardmarket ? 'EUR' : 'USD',
-              market,
-              details: compactObject({
-                cardmarketAvg7:     cmAvg7,
-                cardmarketAvg1:     cmAvg1,
-                cardmarketAvg30:    cmAvg30,
-                cardmarketTrend:    cmTrend,
-                tcgplayerMarketUsd: tcgMkt,
-              }),
-            });
-          }
+        if (market) {
+          priceMap.set(apiId, {
+            source: isCardmarket ? 'cardmarket' : 'tcgplayer',
+            currency: isCardmarket ? 'EUR' : 'USD',
+            market,
+            details: compactObject({
+              cardmarketAvg7:     cmAvg7,
+              cardmarketAvg1:     cmAvg1,
+              cardmarketAvg30:    cmAvg30,
+              cardmarketTrend:    cmTrend,
+              tcgplayerMarketUsd: tcgMkt,
+            }),
+          });
         }
-      } catch { /* skip — unavailable cards are not an error */ }
-    }
+      }
+    } catch {}
     done++;
     progress.render(done);
   });
@@ -283,18 +286,10 @@ async function buildPokemonPriceMap(printings, concurrency) {
   return priceMap;
 }
 
-// ── DB write ──────────────────────────────────────────────────────────────────
-
-/**
- * Inspect a sample printing document and return a function that extracts the
- * apiId from any printing document.  Tries common field paths in order and
- * falls back gracefully.  When --debug is set, logs the sample document and
- * the chosen path so mismatches are immediately visible.
- */
+// ── One Piece helpers ─────────────────────────────────────────────────────────
 function resolveOnePieceSetCode(printing = {}) {
   const explicit = String(printing?.metadata?.appearanceSetCode || '').trim().toUpperCase();
   if (explicit) return explicit;
-
   const externalId = String(printing?.apiId || '').trim().toUpperCase();
   const match = externalId.match(/^[A-Z]+-?\d+/);
   return match ? match[0] : '';
@@ -307,7 +302,6 @@ function getOnePiecePriceKeys(card = {}) {
   const uniqueId = variantSlug && baseId ? `${baseId}|${variantSlug}` : '';
   const cardId = String(card.card_id || '').trim();
   const cardSetId = String(card.card_set_id || '').trim();
-
   return Array.from(new Set([uniqueId, baseId, cardId, cardSetId].filter(Boolean)));
 }
 
@@ -324,11 +318,8 @@ async function fetchOnePieceSetCards(setCode) {
       const payload = await fetchJson(url, 1);
       const cards = Array.isArray(payload) ? payload : (payload?.data || payload?.cards || payload?.items || payload?.results || []);
       if (Array.isArray(cards) && cards.length) return cards;
-    } catch {
-      // try the next URL variation
-    }
+    } catch {}
   }
-
   return [];
 }
 
@@ -341,7 +332,6 @@ async function buildOnePiecePriceMap(printings, concurrency) {
 
   await processWithConcurrency(setCodes, Math.min(getConcurrency(concurrency, 8), 8), async (setCode) => {
     const cards = await fetchOnePieceSetCards(setCode);
-
     for (const card of cards) {
       const marketPrice = parsePositiveNumber(card.market_price ?? card.marketPrice);
       const inventoryPrice = parsePositiveNumber(card.inventory_price ?? card.inventoryPrice);
@@ -352,17 +342,13 @@ async function buildOnePiecePriceMap(printings, concurrency) {
         source: 'tcgplayer',
         currency: 'USD',
         market,
-        details: compactObject({
-          marketPrice,
-          inventoryPrice,
-        }),
+        details: compactObject({ marketPrice, inventoryPrice }),
       };
 
       for (const key of getOnePiecePriceKeys(card)) {
         if (!priceMap.has(key)) priceMap.set(key, result);
       }
     }
-
     done++;
     progress.render(done);
   });
@@ -374,94 +360,71 @@ async function buildOnePiecePriceMap(printings, concurrency) {
 
 function resolveApiIdExtractor(samplePrinting, game, debug) {
   if (!samplePrinting) return () => '';
-
-  // Candidates in priority order — add new paths here if the schema changes.
   const candidates = [
-    { label: 'providerPrintIds.externalId',  fn: p => p.providerPrintIds?.externalId },
-    { label: 'providerPrintIds.apiId',        fn: p => p.providerPrintIds?.apiId },
-    { label: 'providerPrintIds.scryfallId',   fn: p => p.providerPrintIds?.scryfallId },
-    { label: 'providerPrintIds.cardId',       fn: p => p.providerPrintIds?.cardId },
-    { label: 'apiId (top-level)',             fn: p => p.apiId },
-    { label: 'externalId (top-level)',        fn: p => p.externalId },
+    { label: 'providerPrintIds.externalId', fn: p => p.providerPrintIds?.externalId },
+    { label: 'providerPrintIds.apiId', fn: p => p.providerPrintIds?.apiId },
+    { label: 'providerPrintIds.scryfallId', fn: p => p.providerPrintIds?.scryfallId },
+    { label: 'providerPrintIds.cardId', fn: p => p.providerPrintIds?.cardId },
+    { label: 'apiId (top-level)', fn: p => p.apiId },
+    { label: 'externalId (top-level)', fn: p => p.externalId },
   ];
-
-  if (debug) {
-    console.log(`\n  [${game}] Sample catalog_printings doc:`);
-    console.log('  ', JSON.stringify(samplePrinting, null, 2).split('\n').join('\n  '));
-  }
-
   for (const { label, fn } of candidates) {
     if (fn(samplePrinting)) {
       console.log(`  [${game}] Using apiId path: ${label}`);
       return fn;
     }
   }
-
-  // Nothing matched — log what providerPrintIds actually contains to help diagnose.
-  console.warn(`  [${game}] WARNING: Could not find apiId in printing doc. providerPrintIds keys: ${Object.keys(samplePrinting.providerPrintIds || {}).join(', ') || '(none)'}`);
-  console.warn(`  [${game}] Top-level keys: ${Object.keys(samplePrinting).join(', ')}`);
-  console.warn(`  [${game}] Run with --debug to see the full document.`);
+  console.warn(`  [${game}] WARNING: Could not find apiId.`);
   return () => '';
 }
 
-/**
- * Given a pre-built priceMap (apiId → priceResult), load all variants for
- * the game from the DB, match them to prices via catalog_printings, and write
- * back only the price + priceStatus fields.
- */
+// ── Core price sync ──────────────────────────────────────────────────────────
 async function syncGamePrices(db, game, priceMap, config, stats) {
-  // Resolve apiId for each printing in this game.
   const printings = await db.collection('catalog_printings')
     .find({ game }, { projection: { printingKey: 1, providerPrintIds: 1, apiId: 1, externalId: 1 } })
     .toArray();
 
-  if (config.debug) {
-    console.log(`\n  [${game}] catalog_printings count: ${printings.length}`);
-  }
-
   const extractApiId = resolveApiIdExtractor(printings[0], game, config.debug);
-
   const apiIdByPrintingKey = new Map();
   for (const p of printings) {
     const apiId = String(extractApiId(p) || '').trim();
     if (apiId) apiIdByPrintingKey.set(p.printingKey, apiId);
   }
 
-  // Load all variants for the game.
   const variants = await db.collection('catalog_variants')
-    .find({ game }, { projection: { variantKey: 1, printingKey: 1, priceStatus: 1 } })
+    .find({ game }, { projection: { variantKey: 1, printingKey: 1, priceStatus: 1, artVersion: 1, variantLabel: 1, priceHistory: 1 } })
     .toArray();
 
-  if (config.debug) {
-    console.log(`  [${game}] catalog_variants count: ${variants.length}`);
-    if (variants[0]) {
-      console.log(`  [${game}] Sample catalog_variants doc:`);
-      console.log('  ', JSON.stringify(variants[0], null, 2).split('\n').join('\n  '));
-    }
-    // Cross-check: how many printingKeys from variants exist in our apiId map?
-    const matched = variants.filter(v => apiIdByPrintingKey.has(v.printingKey)).length;
-    console.log(`  [${game}] printingKey cross-match: ${matched} / ${variants.length} variants matched to a printing apiId`);
-    // Sample a few priceMap keys vs apiIds to check for format mismatches
-    const sampleApiIds = [...apiIdByPrintingKey.values()].slice(0, 3);
-    console.log(`  [${game}] Sample apiIds from printings:`, sampleApiIds);
-    const samplePriceKeys = [...priceMap.keys()].slice(0, 3);
-    console.log(`  [${game}] Sample keys in priceMap:     `, samplePriceKeys);
+  function variantPriceLookupKey(apiId, variant) {
+    const raw = String(variant.artVersion || '').trim().toLowerCase();
+    if (!raw || raw === 'v1') return '';
+    const slug = raw.replace(/[^a-z0-9-]/g, '');
+    return slug ? `${apiId}|${slug}` : '';
   }
 
   const nowDate = new Date();
   const now = nowDate.toISOString();
   const ops = [];
-  let priced = 0;
-  let noPrice = 0;
+  let priced = 0, noPrice = 0;
 
   for (const variant of variants) {
     const apiId = apiIdByPrintingKey.get(variant.printingKey);
-    const result = apiId ? priceMap.get(apiId) : null;
+    if (!apiId) { noPrice++; continue; }
 
-    if (!result) {
-      noPrice++;
-      continue;
+    const specificKey = variantPriceLookupKey(apiId, variant);
+    let result = null;
+
+    if (game === 'onepiece') {
+      if (specificKey) {
+        result = priceMap.get(specificKey) || null;
+      } else {
+        result = priceMap.get(apiId) || null;
+      }
+    } else {
+      result = (specificKey && priceMap.get(specificKey)) || priceMap.get(apiId) || null;
     }
+
+    if (!result) { noPrice++; continue; }
 
     const historyEntry = {
       source: String(result.source || ''),
@@ -469,13 +432,14 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
       currency: String(result.currency || '').toUpperCase(),
       recordedAt: nowDate,
     };
+
     const update = {
       $set: {
         price: {
           sources: {
             [result.source]: compactObject({
-              market:    Number(result.market),
-              currency:  result.currency,
+              market: Number(result.market),
+              currency: result.currency,
               ...result.details,
               updatedAt: now,
             }),
@@ -483,36 +447,24 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
           updatedAt: now,
         },
         priceStatus: {
-          status:   'available',
-          source:   result.source,
+          status: 'available',
+          source: result.source,
           currency: result.currency,
-          market:   Number(result.market),
+          market: Number(result.market),
           updatedAt: now,
         },
       },
     };
 
-    if (shouldStoreHistory(variant.priceStatus, historyEntry)) {
-      update.$push = {
-        priceHistory: {
-          $each: [historyEntry],
-          $slice: -100,
-        },
-      };
+    if (shouldStoreDailySnapshot(variant, nowDate)) {
+      update.$push = { priceHistory: { $each: [historyEntry], $slice: -100 } };
     }
 
-    ops.push({
-      updateOne: {
-        filter: { variantKey: variant.variantKey },
-        update,
-      },
-    });
+    ops.push({ updateOne: { filter: { variantKey: variant.variantKey }, update } });
     priced++;
   }
 
-  console.log(
-    `[${game}] ${variants.length} variants — ${priced} to update, ${noPrice} no price data`,
-  );
+  console.log(`[${game}] ${variants.length} variants — ${priced} to update, ${noPrice} no price data`);
   stats.games[game] = { total: variants.length, updated: priced, skipped: noPrice };
   stats.updated += priced;
   stats.skipped += noPrice;
@@ -524,7 +476,6 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
   let written = 0;
   progress.render(0);
 
-  // All chunks for one game can be written concurrently — no ordering needed.
   await Promise.all(chunks.map(async (chunk) => {
     try {
       await db.collection('catalog_variants').bulkWrite(chunk, { ordered: false });
@@ -541,10 +492,8 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
 }
 
 // ── Entry point ───────────────────────────────────────────────────────────────
-
 async function run() {
   const config = parseArgs(process.argv);
-
   if (!config.uri && !config.dryRun) {
     console.error('\nError: no MongoDB URI. Set MONGODB_URI_DEV_CATALOG or pass --uri=<uri>\n');
     process.exit(1);
@@ -560,44 +509,21 @@ async function run() {
   console.log('─────────────────────────────────────────────────────────\n');
 
   const stats = { updated: 0, skipped: 0, errors: 0, games: {} };
-
-  // Mongoose's createConnection().db gives the native driver Db instance, but
-  // only after the connection is fully open.  Calling .asPromise() ensures that.
-  // We also explicitly grab the db by name from the URI so the wrong default db
-  // is never used (e.g. 'admin' or 'test').
-  let conn = null;
-  let db = null;
+  let conn = null, db = null;
   if (!config.dryRun) {
     conn = await mongoose.createConnection(config.uri).asPromise();
-    // conn.db is the native driver Db for the database named in the URI.
-    // If for any reason it is undefined, fall back to conn.useDb().
     db = conn.db ?? conn.useDb(new URL(config.uri.replace('mongodb+srv://', 'https://')).pathname.slice(1)).db;
-    if (config.debug) {
-      console.log('  [DB] connected, db name:', db.databaseName);
-      const allCollections = await db.listCollections().toArray();
-      console.log('  [DB] collections in this database:');
-      for (const col of allCollections) console.log(`    - ${col.name}`);
-
-      // Sample the distinct game values actually stored so we can confirm the
-      // filter strings used by this script match what's in the documents.
-      const distinctGamesVariants  = await db.collection('catalog_variants').distinct('game');
-      const distinctGamesPrintings = await db.collection('catalog_printings').distinct('game');
-      console.log('  [DB] distinct game values in catalog_variants: ', distinctGamesVariants);
-      console.log('  [DB] distinct game values in catalog_printings:', distinctGamesPrintings);
-      console.log('  [DB] games this script will query for:         ', SUPPORTED_GAMES);
-      console.log('');
-    }
   }
 
   try {
-    for (const game of config.games) {
+    for (const rawGame of config.games) {
+      const game = String(rawGame || '').trim().toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
       if (!SUPPORTED_GAMES.includes(game)) {
-        console.warn(`Skipping unsupported game for price sync: ${game}`);
+        console.warn(`Skipping unsupported game for price sync: ${rawGame}`);
         continue;
       }
 
       console.log(`\nProcessing ${game}...`);
-
       let priceMap = new Map();
 
       if (game === 'mtg') {
@@ -605,28 +531,18 @@ async function run() {
       } else if (game === 'yugioh') {
         priceMap = await buildYgoPriceMap();
       } else if (game === 'pokemon') {
-        if (config.dryRun) {
-          console.log('[pokemon] Skipping per-card price fetch in dry-run mode');
-        } else {
+        if (!config.dryRun) {
           const rows = await db.collection('catalog_printings')
             .find({ game: 'pokemon' }, { projection: { printingKey: 1, providerPrintIds: 1 } })
             .toArray();
-          const printings = rows.map(p => ({
-            apiId:       p.providerPrintIds?.externalId || '',
-            printingKey: p.printingKey,
-          }));
+          const printings = rows.map(p => ({ apiId: p.providerPrintIds?.externalId || '', printingKey: p.printingKey }));
           priceMap = await buildPokemonPriceMap(printings, config.concurrency);
         }
-      } else {
-        console.log(`[${game}] No price source configured — skipping price fetch.`);
       }
 
       if (game === 'onepiece' && !config.dryRun) {
         const rows = await db.collection('catalog_printings')
-          .find(
-            { game: 'onepiece' },
-            { projection: { printingKey: 1, providerPrintIds: 1, metadata: 1 } },
-          )
+          .find({ game: 'onepiece' }, { projection: { printingKey: 1, providerPrintIds: 1, metadata: 1 } })
           .toArray();
         const printings = rows.map(p => ({
           apiId: p.providerPrintIds?.externalId || p.providerPrintIds?.optcgCardId || '',
@@ -655,11 +571,7 @@ async function run() {
     }
   }
   console.log('─────────────────────────────────────────────────────────\n');
-
-  if (stats.errors > 0) {
-    console.log('  Completed with errors.\n');
-    process.exit(1);
-  }
+  if (stats.errors > 0) { console.log('  Completed with errors.\n'); process.exit(1); }
   console.log('  Price sync complete.\n');
 }
 

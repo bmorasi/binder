@@ -205,47 +205,53 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
     setLinkReported(false);
   }
 
-  function chooseBestEnrichedCard(target, results) {
-    if (!Array.isArray(results) || !results.length) return null;
-    const targetApiBase = baseApiId(target?.apiId);
-    const targetPrintKey = String(target?.printKey || '').trim();
-    const targetLang = normalizeLang(target?.language);
-    const targetName = normalizeName(target?.name || target?.englishName);
-    const targetSetCode = String(target?.setCode || '').trim().toLowerCase();
-    const targetSet = String(target?.set || '').trim().toLowerCase();
-    const targetNumber = String(target?.number || '').trim().toLowerCase();
+function chooseBestEnrichedCard(target, results) {
+  if (!Array.isArray(results) || !results.length) return null;
+  const targetApiId = String(target?.apiId || "").trim();
+  const targetPrintKey = String(target?.printKey || "").trim();
+  const targetLang = normalizeLang(target?.language);
+  const targetName = normalizeName(target?.name || target?.englishName);
+  const targetSetCode = String(target?.setCode || "").trim().toLowerCase();
+  const targetSet = String(target?.set || "").trim().toLowerCase();
+  const targetNumber = String(target?.number || "").trim().toLowerCase();
 
-    const scored = results.map((candidate) => {
-      let score = 0;
-      const candApiBase = baseApiId(candidate?.apiId);
-      const candLang = normalizeLang(candidate?.language);
-      const candName = normalizeName(candidate?.name || candidate?.englishName);
-      const candSetCode = String(candidate?.setCode || '').trim().toLowerCase();
-      const candSet = String(candidate?.set || '').trim().toLowerCase();
-      const candNumber = String(candidate?.number || '').trim().toLowerCase();
-      const candPrintKey = String(candidate?.printKey || '').trim();
+  const scored = results.map((candidate) => {
+    let score = 0;
+    const candApiId = String(candidate?.apiId || "").trim();
+    const candLang = normalizeLang(candidate?.language);
+    const candName = normalizeName(candidate?.name || candidate?.englishName);
+    const candSetCode = String(candidate?.setCode || "").trim().toLowerCase();
+    const candSet = String(candidate?.set || "").trim().toLowerCase();
+    const candNumber = String(candidate?.number || "").trim().toLowerCase();
+    const candPrintKey = String(candidate?.printKey || "").trim();
 
-      if (targetApiBase && candApiBase && targetApiBase === candApiBase) score += 120;
-      if (targetPrintKey && candPrintKey && targetPrintKey === candPrintKey) score += 100;
-      if (targetLang && candLang && targetLang === candLang) score += 20;
-      if (targetName && candName && targetName === candName) score += 40;
-      if (targetSetCode && candSetCode && targetSetCode === candSetCode) score += 18;
-      if (!targetSetCode && targetSet && candSet && targetSet === candSet) score += 12;
-      if (targetNumber && candNumber && targetNumber === candNumber) score += 14;
-      if (hasText(candidate?.typeLine)) score += 3;
-      if (hasText(candidate?.description)) score += 3;
-      const strongIdentityMatch =
-        (targetApiBase && candApiBase && targetApiBase === candApiBase)
-        || (targetPrintKey && candPrintKey && targetPrintKey === candPrintKey)
-        || (
-          targetSetCode && candSetCode && targetSetCode === candSetCode
-          && targetNumber && candNumber && targetNumber === candNumber
-          && (!targetLang || !candLang || targetLang === candLang)
-        );
-      return { candidate, score, strongIdentityMatch };
-    });
+    // Exact variant match (apiId identical) → huge bonus
+    if (targetApiId && candApiId && targetApiId === candApiId) score += 500;
+    else if (targetApiId && candApiId) {
+      // Base match (same base id) → 120
+      if (baseApiId(targetApiId) === baseApiId(candApiId)) score += 120;
+    }
+    if (targetPrintKey && candPrintKey && targetPrintKey === candPrintKey) score += 100;
+    if (targetLang && candLang && targetLang === candLang) score += 20;
+    if (targetName && candName && targetName === candName) score += 40;
+    if (targetSetCode && candSetCode && targetSetCode === candSetCode) score += 18;
+    if (!targetSetCode && targetSet && candSet && targetSet === candSet) score += 12;
+    if (targetNumber && candNumber && targetNumber === candNumber) score += 14;
+    if (hasText(candidate?.typeLine)) score += 3;
+    if (hasText(candidate?.description)) score += 3;
+    const strongIdentityMatch =
+      (targetApiId && candApiId && targetApiId === candApiId) ||
+      (targetPrintKey && candPrintKey && targetPrintKey === candPrintKey) ||
+      (
+        targetSetCode && candSetCode && targetSetCode === candSetCode &&
+        targetNumber && candNumber && targetNumber === candNumber &&
+        (!targetLang || !candLang || targetLang === candLang)
+      );
+    return { candidate, score, strongIdentityMatch };
+  });
 
-    scored.sort((a, b) => b.score - a.score);
+  scored.sort((a, b) => b.score - a.score);
+    // Only accept if the best has a strong identity match and a positive score
     return scored[0]?.strongIdentityMatch && scored[0]?.score > 0 ? scored[0].candidate : null;
   }
 
@@ -313,7 +319,7 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
     rarity: hasText(enrichedCard?.rarity) ? enrichedCard.rarity : (activeCard?.rarity || ''),
     typeLine: hasText(enrichedCard?.typeLine) ? enrichedCard.typeLine : (activeCard?.typeLine || ''),
     description: hasText(enrichedCard?.description) ? enrichedCard.description : (activeCard?.description || ''),
-    imageUrl: resolveImageUrl(enrichedCard) || resolveImageUrl(activeCard),
+    imageUrl: (enrichedCard && String(enrichedCard.apiId || "") === String(activeCard.apiId || "") ? resolveImageUrl(enrichedCard) : resolveImageUrl(activeCard)),
     printKey: hasText(enrichedCard?.printKey) ? enrichedCard.printKey : (activeCard?.printKey || ''),
     englishName: hasText(enrichedCard?.englishName) ? enrichedCard.englishName : (activeCard?.englishName || ''),
     cardmarketUrl: hasText(enrichedCard?.cardmarketUrl) ? enrichedCard.cardmarketUrl : (activeCard?.cardmarketUrl || ''),
@@ -321,6 +327,10 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
     marketPrice: activeCard?.price ?? activeCard?.marketPrice ?? activeCard?.market_price ?? enrichedCard?.marketPrice ?? enrichedCard?.market_price ?? null,
     marketPriceCurrency: activeCard?.marketPriceCurrency || activeCard?.market_price_currency || enrichedCard?.marketPriceCurrency || enrichedCard?.market_price_currency || '',
     marketPriceSource: activeCard?.marketPriceSource || activeCard?.market_price_source || enrichedCard?.marketPriceSource || enrichedCard?.market_price_source || '',
+    // Pass priceHistory through so PriceTrend can render a time-series line chart.
+    // activeCard owns this — enrichedCard is a search result and won't have it.
+    priceHistory: activeCard?.priceHistory || null,
+    price: activeCard?.price || null,
   };
 
   const marketPriceNumber = Number(displayCard.marketPrice);
@@ -368,6 +378,12 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
         setLocalId(null);
       } else {
         const cardForAdd = localId ? { ...activeCard, _id: localId } : { ...activeCard, _id: undefined };
+        console.log('[CardDetailsModal] adding cardForAdd:', {
+          name: cardForAdd.name,
+          apiId: cardForAdd.apiId,
+          cardId: cardForAdd.cardId,
+          variantType: cardForAdd.variantType,
+        });
         const saved = typeof onAddCard === 'function' ? await onAddCard(cardForAdd, selectedListId, { quantity: String(newQty), condition, priority }) : null;
         if (saved?._id) setLocalId(saved._id);
       }

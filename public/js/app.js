@@ -277,6 +277,7 @@ function App() {
 
   const manualListById = new Map(manualLists.map(item => [item.id, item]));
 
+  // Build listMap from cards and manualLists
   const listMap = new Map();
   cards.forEach(c => {
     const id = getCardListId(c);
@@ -296,6 +297,7 @@ function App() {
   })).sort((a,b) => a.name.localeCompare(b.name));
   const wishlistListIds = new Set(lists.filter(list => list.isWishlist).map(list => list.id));
 
+  // ── isWishlistCard must be defined before ownedPokemonSet ───────────
   function isWishlistCard(card) {
     const listId = getCardListId(card);
     if (wishlistListIds.has(listId)) return true;
@@ -304,6 +306,17 @@ function App() {
     return !!manualListByName.get(listName)?.isWishlist;
   }
 
+  // ── Owned Pokémon set (needs isWishlistCard) ───────────────────────
+  const ownedPokemonSet = React.useMemo(() => {
+    const set = new Set();
+    for (const card of cards) {
+      if (card.game === 'Pokémon' && !isWishlistCard(card)) {
+        const name = card.name?.toLowerCase().trim();
+        if (name) set.add(name);
+      }
+    }
+    return set;
+  }, [cards, isWishlistCard]);
   const wishlistCount = cards.filter(isWishlistCard).length;
 
   const {
@@ -595,7 +608,8 @@ function App() {
   }
 
   function findExistingCard(card, listId) {
-    return cards.find(item => getCardListId(item) === listId && cardMatches(item, card));
+    const match = cards.find(item => getCardListId(item) === listId && cardMatches(item, card));
+    return match;
   }
 
   async function addCardToList(card, listId, options = {}) {
@@ -608,6 +622,15 @@ function App() {
       ? (['high', 'medium', 'low'].includes(String(options?.priority || '')) ? String(options.priority) : 'medium')
       : undefined;
     const identifiedCard = withIdentity(card);
+    console.log('[addCardToList] received card:', {
+      name: card.name,
+      apiId: card.apiId,
+    });
+    console.log('[addCardToList] identifiedCard:', {
+      name: identifiedCard.name,
+      cardId: identifiedCard.cardId,
+      apiId: identifiedCard.apiId,
+    });
     const payload = {
       ...identifiedCard,
       list: list.name,
@@ -903,7 +926,7 @@ function App() {
       <BackToTop />
 
       {tab === 'search' && (
-        <SearchTab
+        <SearchTab ownedPokemonSet={ownedPokemonSet}
           searchGame={searchGame}
           setSearchGame={setSearchGame}
           searchSetLanguage={searchSetLanguage}

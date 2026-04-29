@@ -153,34 +153,56 @@ async function enrichOwnedCards(cards = []) {
         description: getLocalizedText(catalogCard.effects, language.toLowerCase()) || "",
         englishName: getLocalizedText(catalogCard.names, "en") || catalogCard.canonicalName || "",
         apiId: publicApiId || providerApiId || "",
+        variantLabel: String(variant.variantLabel || ""),
+        artVariantLabel: String(variant.artVariantLabel || ""),
+        variantType: String(variant.artVersion || ""),
+        price: variant.price,
+        priceHistory: variant.priceHistory,
+        marketPrice: variant.priceStatus?.market ?? null,
+        marketPriceCurrency: variant.priceStatus?.currency ?? "",
+        marketPriceSource: variant.priceStatus?.source ?? "",
       };
 
+      // Store exact match by publicApiId (variant‑aware)
       if (publicApiId) exactApiMap.set(publicApiId, enriched);
 
+      // Fallback key (setCode + number + language) – this is generic and could be shared by variants.
+      // We'll still store it, but only use it if no exact match exists.
       const fallbackKey = [
         gameKey,
         String(setDoc?.setCode || "").trim().toLowerCase(),
         String(printing.number || printing.metadata?.localId || "").trim().toLowerCase(),
         language,
       ].join("|");
-      if (!fallbackMap.has(fallbackKey)) fallbackMap.set(fallbackKey, enriched);
+      if (!fallbackMap.has(fallbackKey)) fallbackMap.set(fallbackKey, []);
+      fallbackMap.get(fallbackKey).push(enriched);
     }
 
     for (const card of gameCards) {
-      const exact = exactApiMap.get(String(card?.apiId || "").trim());
+      // 1) Exact match by full publicApiId
+      const cardApiId = String(card?.apiId || "").trim();
+      const exact = exactApiMap.get(cardApiId);
       if (exact) {
         enrichedByKey.set(String(card?._id || card?.cardId || ""), exact);
         continue;
       }
 
-      const fallbackKey = [
-        gameKey,
-        String(card?.setCode || "").trim().toLowerCase(),
-        String(card?.number || card?.localId || card?.cardSetId || "").trim().toLowerCase(),
-        String(card?.language || "EN").toUpperCase(),
-      ].join("|");
-      const fallback = fallbackMap.get(fallbackKey);
-      if (fallback) enrichedByKey.set(String(card?._id || card?.cardId || ""), fallback);
+      // 2) For games that do not use variant‑specific apiIds (MTG, Pokémon, YGO, Lorcana, Riftbound),
+      //    we allow the generic fallback.  For One Piece, the apiId contains the variant, so if
+      //    we didn't find an exact match we keep the card as‑is to avoid mixing up variants.
+      if (gameKey !== "onepiece") {
+        const fallbackKey = [
+          gameKey,
+          String(card?.setCode || "").trim().toLowerCase(),
+          String(card?.number || card?.localId || card?.cardSetId || "").trim().toLowerCase(),
+          String(card?.language || "EN").toUpperCase(),
+        ].join("|");
+        const fallbacks = fallbackMap.get(fallbackKey);
+        if (fallbacks && fallbacks.length) {
+          enrichedByKey.set(String(card?._id || card?.cardId || ""), fallbacks[0]);
+        }
+      }
+      // For One Piece, fallback is intentionally skipped → the card keeps its original data.
     }
   }
 

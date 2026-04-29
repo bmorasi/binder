@@ -155,4 +155,21 @@ router.post("/api/list-logo", listLogoUpload.single("logo"), async (req, res) =>
   }
 });
 
+// PUT /api/admin/users/:userId/plan
+router.put("/api/admin/users/:userId/plan", async (req, res) => {
+  const authKey = String(req.headers["x-admin-key"] || "").trim();
+  if (!ADMIN_KEY || authKey !== ADMIN_KEY) return res.status(403).json({ error: "Forbidden" });
+
+  const { userId } = req.params;
+  const { plan } = req.body;
+  if (!['free', 'premium'].includes(plan)) return res.status(400).json({ error: "Invalid plan" });
+
+  const user = await User.findOneAndUpdate(
+    { userId },
+    { $set: { plan } },
+    { new: true, upsert: true }
+  ).lean();
+  res.json(user);
+});
+
 module.exports = router;

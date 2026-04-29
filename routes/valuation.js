@@ -1,14 +1,19 @@
 // ─── Routes: Collection valuation & exchange rates ────────────────────────────
 
 const { Router } = require("express");
-const { Card, ListModel, CollectionSnapshot } = require("../lib/db");
+const {
+  Card,
+  ListModel,
+  CollectionSnapshot,
+  CatalogPrinting,
+  CatalogVariant,
+} = require("../lib/db");
 const { findTcgplayerMarketPrice } = require("../lib/tcgplayer");
 
 const router = Router();
 
 // ── Concurrency helper ─────────────────────────────────────────────────────────
-
-async function pLimit(tasks, limit = 5) {
+async function pLimit(tasks, limit = 10) {
   const results = [];
   let idx = 0;
   async function worker() {
@@ -21,73 +26,90 @@ async function pLimit(tasks, limit = 5) {
   return results;
 }
 
-// ── Card price lookup ──────────────────────────────────────────────────────────
+// ── Game key mapping (must match toCatalogGameKey in catalog.js) ──────────────
+function toCatalogGameKey(game = "") {
+  const normalized = String(game || "").trim().toLowerCase().replace(/\s+/g, "");
+  if (normalized === "mtg") return "mtg";
+  if (normalized === "pokémon" || normalized === "pokemon") return "pokemon";
+  if (normalized === "yu-gi-oh!" || normalized === "yugioh" || normalized === "ygo") return "yugioh";
+  if (normalized === "lorcana") return "lorcana";
+  if (normalized === "one piece" || normalized === "onepiece") return "onepiece";
+  if (normalized === "riftbound") return "riftbound";
+  return normalized || "other";
+}
 
-async function lookupCardPrice(game, apiId, name) {
+// ── Database price lookup ─────────────────────────────────────────────────────
+async function lookupCatalogVariantPrice(card) {
   try {
-    if (game === "MTG" && apiId) {
-      const r = await fetch(`https://api.scryfall.com/cards/${encodeURIComponent(apiId)}`);
-      if (!r.ok) return null;
-      const card = await r.json();
-      const usd = parseFloat(card.prices?.usd);
-      if (Number.isFinite(usd) && usd > 0) return { price: usd, currency: "USD" };
-      const eur = parseFloat(card.prices?.eur);
-      if (Number.isFinite(eur) && eur > 0) return { price: eur, currency: "EUR" };
-    } else if (game === "Pokémon") {
-      const lookupId = apiId || "";
-      if (!lookupId) return null;
-      // Primary — TCGdex
-      try {
-        const r = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(lookupId)}`);
-        if (r.ok) {
-          const card = await r.json();
-          const p = card.pricing || {};
-          const eur = parseFloat(p.cardmarket?.avg7 ?? p.cardmarket?.avg ?? p.cardmarket?.trend);
-          if (Number.isFinite(eur) && eur > 0) return { price: eur, currency: "EUR" };
-          const tcgVariants = p.tcgplayer || {};
-          for (const key of ["normal", "holofoil", "reverse-holofoil"]) {
-            const usd = parseFloat(tcgVariants[key]?.marketPrice);
-            if (Number.isFinite(usd) && usd > 0) return { price: usd, currency: "USD" };
-          }
-        }
-      } catch {}
-      // Fallback — pokemontcg.io
-      try {
-        const headers = process.env.POKEMONTCG_IO_API_KEY
-          ? { "X-Api-Key": process.env.POKEMONTCG_IO_API_KEY }
-          : {};
-        const pr = await fetch(
-          `https://api.pokemontcg.io/v2/cards/${encodeURIComponent(lookupId)}`,
-          { headers }
-        );
-        if (pr.ok) {
-          const pj = await pr.json();
-          const card = pj.data;
-          if (card) {
-            const cmPrices = card.cardmarket?.prices || {};
-            const eurP = parseFloat(cmPrices.avg7 ?? cmPrices.averageSellPrice ?? cmPrices.trendPrice);
-            if (Number.isFinite(eurP) && eurP > 0) return { price: eurP, currency: "EUR" };
-            const tcp = card.tcgplayer?.prices || {};
-            for (const key of ["normal", "holofoil", "reverseHolofoil", "1stEditionHolofoil", "1stEdition", "unlimited", "unlimitedHolofoil"]) {
-              const usd = parseFloat(tcp[key]?.market);
-              if (Number.isFinite(usd) && usd > 0) return { price: usd, currency: "USD" };
-            }
-          }
-        }
-      } catch {}
-    } else if (game === "Yu-Gi-Oh!" && apiId) {
-      const r = await fetch(`https://db.ygoprodeck.com/api/v7/cardinfo.php?id=${encodeURIComponent(apiId)}`);
-      if (!r.ok) return null;
-      const data = await r.json();
-      const cp = data.data?.[0]?.card_prices?.[0];
-      if (!cp) return null;
-      const usd = parseFloat(cp.tcgplayer_price);
-      if (Number.isFinite(usd) && usd > 0) return { price: usd, currency: "USD" };
-      const eur = parseFloat(cp.cardmarket_price);
-      if (Number.isFinite(eur) && eur > 0) return { price: eur, currency: "EUR" };
+    const game = toCatalogGameKey(card.game);   // now always matches the catalog
+    const apiId = String(card.apiId || "").trim();
+    const setCode = String(card.setCode || "").trim();
+    const number = String(card.number || card.localId || "").trim();
+    const language = String(card.language || "EN").toUpperCase();
+    const foil = !!card.foil;
+
+    const providerIdCandidates = [];
+    if (apiId) {
+      providerIdCandidates.push(apiId);
+      const base = apiId.split("@")[0].split("|")[0];
+      if (base !== apiId) providerIdCandidates.push(base);
     }
-  } catch {}
-  return null;
+    if (setCode && number) {
+      providerIdCandidates.push(`${setCode}-${number}`);
+    }
+
+    if (!providerIdCandidates.length) return null;
+
+    const orConditions = [];
+    for (const candidate of providerIdCandidates) {
+      orConditions.push(
+        { "providerPrintIds.externalId": candidate },
+        { "providerPrintIds.optcgCardId": candidate },
+        { "providerPrintIds.apiId": candidate },
+        { "providerPrintIds.scryfallId": candidate },
+        { "providerPrintIds.cardId": candidate }
+      );
+    }
+
+    let printingDoc = await CatalogPrinting.findOne({
+      game: game,
+      $or: orConditions,
+    }).lean();
+
+    if (!printingDoc && setCode && number) {
+      printingDoc = await CatalogPrinting.findOne({
+        game: game,
+        setKey: `${game}:${setCode.toLowerCase()}`,
+        number: number,
+      }).lean();
+    }
+
+    if (!printingDoc) return null;
+
+    const variant = await CatalogVariant.findOne({
+      printingKey: printingDoc.printingKey,
+      language: language,
+      finish: foil ? "foil" : "normal",
+    }).lean();
+
+    if (!variant) return null;
+
+    if (variant.priceStatus?.market != null && variant.priceStatus?.currency) {
+      return { price: variant.priceStatus.market, currency: variant.priceStatus.currency };
+    }
+    const sources = variant.price?.sources;
+    if (sources) {
+      for (const [, payload] of Object.entries(sources)) {
+        if (payload?.market != null && payload?.currency) {
+          return { price: payload.market, currency: payload.currency };
+        }
+      }
+    }
+    return null;
+  } catch (err) {
+    console.error("[lookupCatalogVariantPrice] error:", err.message);
+    return null;
+  }
 }
 
 // ── Collection value ───────────────────────────────────────────────────────────
@@ -113,24 +135,23 @@ router.get("/api/collection-value", async (req, res) => {
       collectionCards = allCards.filter((c) => !wishlistIds.has(c.listId));
     }
 
-    const uniqueKeys = new Map();
+    // Unique cards for price lookup
+    const uniqueCards = new Map();
     for (const card of collectionCards) {
       const key = `${card.game}|${card.apiId || card.name}`;
-      if (!uniqueKeys.has(key)) {
-        uniqueKeys.set(key, { game: String(card.game || ""), apiId: String(card.apiId || ""), name: String(card.name || "") });
-      }
+      if (!uniqueCards.has(key)) uniqueCards.set(key, card);
     }
 
-    const uniqueList = Array.from(uniqueKeys.entries()).slice(0, 500);
-    const priceTasks = uniqueList.map(([key, { game, apiId, name }]) => async () => {
-      const result = await lookupCardPrice(game, apiId, name);
-      return { key, result };
+    const uniqueList = Array.from(uniqueCards.values()).slice(0, 500);
+    const priceTasks = uniqueList.map(card => async () => {
+      const result = await lookupCatalogVariantPrice(card);
+      return { key: `${card.game}|${card.apiId || card.name}`, result };
     });
-    const priceResults = await pLimit(priceTasks, 5);
+    const priceResults = await pLimit(priceTasks, 10);
 
     const priceMap = new Map();
     for (const r of priceResults) {
-      if (r && r.result) priceMap.set(r.key, r.result);
+      if (r?.result) priceMap.set(r.key, r.result);
     }
 
     let totalUSD = 0;
@@ -148,10 +169,10 @@ router.get("/api/collection-value", async (req, res) => {
         if (!perGame[card.game]) perGame[card.game] = { usd: 0, eur: 0 };
         if (priceData.currency === "EUR") {
           totalEUR += lineValue;
-          perGame[card.game].eur = (perGame[card.game].eur || 0) + lineValue;
+          perGame[card.game].eur += lineValue;
         } else {
           totalUSD += lineValue;
-          perGame[card.game].usd = (perGame[card.game].usd || 0) + lineValue;
+          perGame[card.game].usd += lineValue;
         }
         pricedCount++;
         breakdown.push({
@@ -180,6 +201,8 @@ router.get("/api/collection-value", async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// ── Snapshot ───────────────────────────────────────────────────────────────────
 
 router.post("/api/collection-value/snapshot", async (req, res) => {
   try {

@@ -170,6 +170,7 @@ function getPriceCacheKey(card = {}) {
     String(card.name || "").trim().toLowerCase(),
     String(card.setCode || "").trim().toLowerCase(),
     String(card.number || "").trim(),
+    String(card.cardImageId || "").trim(),   // <-- NEW
   ].join("|");
 }
 
@@ -360,6 +361,7 @@ async function fetchPriceIfAvailable(card) {
 function normalizeCatalogCard(rawCard) {
   return {
     name: rawCard.name,
+    canonicalName: rawCard.canonicalName || rawCard.name,
     set: rawCard.setName,
     setCode: rawCard.setCode,
     game: rawCard.game,
@@ -373,6 +375,8 @@ function normalizeCatalogCard(rawCard) {
     number: rawCard.number,
     localId: rawCard.localId || rawCard.card_set_id || "",
     cardSetId: rawCard.cardSetId || rawCard.card_set_id || "",
+    // NEW: carry the per-variant image ID
+    cardImageId: rawCard.cardImageId || rawCard.card_image_id || "",
     inventoryPrice: rawCard.inventoryPrice || rawCard.inventory_price || null,
     marketPrice: rawCard.marketPrice || rawCard.market_price || null,
     releaseDate: rawCard.releaseDate,
@@ -436,25 +440,27 @@ function buildSetDoc(card, keys) {
 }
 
 function buildCardDoc(card, keys) {
+  const langKey = String(keys.language || "en").toLowerCase();   // ← lowercase
   return compactObject({
     game: keys.game,
     oracleKey: keys.oracleKey,
     canonicalCode: String(card.apiId || "").trim(),
-    canonicalName: String(card.name || "").trim(),
-    normalizedName: String(card.name || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(),
+    canonicalName: String(card.canonicalName || card.name || "").trim(),
+    normalizedName: String(card.canonicalName || card.name || "").trim()
+      .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(),
     rarityHint: String(card.rarity || "").trim(),
     cardType: String(card.typeLine || "").trim(),
-    names: keys.language ? { [keys.language]: String(card.name || "").trim() } : {},
-    effects: keys.language ? { [keys.language]: String(card.description || "").trim() } : {},
-    imageUrls: keys.language && card.imageUrl ? { [keys.language]: String(card.imageUrl).trim() } : {},
+    names: { [langKey]: String(card.name || "").trim() },
+    effects: { [langKey]: String(card.description || "").trim() },
+    imageUrls: card.imageUrl ? { [langKey]: String(card.imageUrl).trim() } : {},
     providerIds: compactObject({
       externalId: String(card.apiId || "").trim() || undefined,
       optcgId: keys.game === "onepiece" ? String(card.apiId || "").trim() : undefined,
     }),
-    aliases: Array.from(new Set([String(card.name || "").replace(/\s+/g, ".")].filter(Boolean))),
+    aliases: Array.from(new Set([String(card.canonicalName || card.name || "").replace(/\s+/g, ".")].filter(Boolean))),
     searchTokens: Array.from(new Set([
       String(card.apiId || "").toLowerCase(),
-      String(card.name || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(),
+      String(card.canonicalName || card.name || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(),
       String(card.setCode || "").toLowerCase(),
     ].filter(Boolean))),
   });
@@ -523,17 +529,19 @@ function applyPriceToVariantDoc(variantDoc, priceResult) {
 }
 
 function buildVariantDoc(card, keys) {
+  const langUpper = String(keys.language || "en").toUpperCase();  // still use uppercase for display if needed
+  const langKey = String(keys.language || "en").toLowerCase();    // lowercase for data keys
   return compactObject({
     game: keys.game,
     variantKey: keys.variantKey,
     printingKey: keys.printingKey,
-    language: keys.language,
+    language: langUpper,          // keep the display field uppercase (API lowercases for lookup)
     finish: card.foil ? "foil" : "normal",
     rarity: String(card.rarity || "").trim() || "unknown",
     edition: "standard",
     artVersion: card.artVariant ? card.artVariant.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") : "v1",
     artVariantLabel: String(card.artVariant || "").trim(),
-    variantLabel: [String(keys.language || "en").toUpperCase(), card.foil ? "Foil" : "Normal", card.artVariant || ""].filter(Boolean).join(" "),
+    variantLabel: [langUpper, card.foil ? "Foil" : "Normal", card.artVariant || ""].filter(Boolean).join(" "),
     displayOrder: 10,
     links: {},
     imageOverride: card.imageUrl ? { normal: String(card.imageUrl).trim() } : {},
@@ -826,73 +834,82 @@ async function run() {
       console.log(`Collecting ${game}...`);
       const { cards } = await collector(getSetCap(config), getGameCardCap(config));
       const cardsToProcess = dedupeCatalogInputCards(cards);
+
+      // Separate English from non‑English
+      const enCards = [];
+      const nonEnCards = [];
+      for (const card of cardsToProcess) {
+        if (String(card.language || '').toLowerCase() === 'en') enCards.push(card);
+        else nonEnCards.push(card);
+      }
+
       gameStats.fetched += cards.length;
       stats.fetched += cards.length;
-      console.log(`  -> fetched ${cards.length} records for ${game}, processing ${cardsToProcess.length}`);
+      console.log(`  -> fetched ${cards.length} records for ${game}, ${enCards.length} EN + ${nonEnCards.length} non‑EN`);
       if (cardsToProcess.length !== cards.length) {
         console.warn(`  -> skipped ${cards.length - cardsToProcess.length} duplicate input rows for ${game}`);
       }
 
       if (config.dryRun) continue;
 
-      // Pre-fetch all prices concurrently to populate the in-memory cache before
-      // building ops. After this step every fetchPriceIfAvailable call is a cache
-      // hit, so the op-building loop below can run in parallel without hammering
-      // price APIs serially.
-      const priceProgress = createProgressReporter(`  -> pre-fetching prices for ${game}:`, cardsToProcess.length);
-      let priceFetched = 0;
-      priceProgress.render(0);
-      await processWithConcurrency(cardsToProcess, config.concurrency, async (rawCard) => {
-        const card = normalizeCatalogCard(rawCard);
-        await fetchPriceIfAvailable(card);
-        priceFetched += 1;
-        priceProgress.render(priceFetched);
-      });
-      priceProgress.done();
+      // Reusable batch processor
+      async function processBatch(batch, batchLabel) {
+        if (!batch.length) return;
 
-      const progress = createProgressReporter(`  -> upserting ${game}:`, cardsToProcess.length);
-      let processedForGame = 0;
-      progress.render(0);
+        const priceProgress = createProgressReporter(`  -> pre-fetching prices for ${game} ${batchLabel}:`, batch.length);
+        let priceFetched = 0;
+        priceProgress.render(0);
+        await processWithConcurrency(batch, config.concurrency, async (rawCard) => {
+          const card = normalizeCatalogCard(rawCard);
+          await fetchPriceIfAvailable(card);
+          priceFetched += 1;
+          priceProgress.render(priceFetched);
+        });
+        priceProgress.done();
 
-      const setOps = [];
-      const cardOps = [];
-      const printingOps = [];
-      const variantOps = [];
+        const progress = createProgressReporter(`  -> upserting ${game} ${batchLabel}:`, batch.length);
+        let processedForBatch = 0;
+        progress.render(0);
 
-      // Build ops concurrently — prices are now cache hits so each worker is fast.
-      // JS is single-threaded so Set reads/writes and array pushes are race-free
-      // across async workers even without an explicit lock.
-      await processWithConcurrency(cardsToProcess, config.concurrency, async (rawCard) => {
-        try {
-          const ops = await buildUpsertOperations(rawCard, writeCache);
-          if (ops.setOp) setOps.push(ops.setOp);
-          if (ops.cardOp) cardOps.push(ops.cardOp);
-          if (ops.printingOp) printingOps.push(ops.printingOp);
-          if (ops.variantOp) variantOps.push(ops.variantOp);
-        } catch (err) {
-          stats.errors += 1;
-          gameStats.errors += 1;
-          const msg = err?.message || String(err);
-          console.warn(`  ! op-build failed game=${game} apiId=${rawCard?.apiId || rawCard?.cardId || "unknown"} error=${msg}`);
-          if (!config.continueOnError) throw err;
-        } finally {
-          processedForGame += 1;
-          progress.render(processedForGame);
-        }
-      });
+        const setOps = [];
+        const cardOps = [];
+        const printingOps = [];
+        const variantOps = [];
 
-      // Write all four collections concurrently — no cross-collection dependencies.
-      await Promise.all([
-        executeBulkCollection(targetDb, "catalog_sets", setOps, config, stats, game),
-        executeBulkCollection(targetDb, "catalog_cards", cardOps, config, stats, game),
-        executeBulkCollection(targetDb, "catalog_printings", printingOps, config, stats, game),
-        executeBulkCollection(targetDb, "catalog_variants", variantOps, config, stats, game),
-      ]);
+        await processWithConcurrency(batch, config.concurrency, async (rawCard) => {
+          try {
+            const ops = await buildUpsertOperations(rawCard, writeCache);
+            if (ops.setOp) setOps.push(ops.setOp);
+            if (ops.cardOp) cardOps.push(ops.cardOp);
+            if (ops.printingOp) printingOps.push(ops.printingOp);
+            if (ops.variantOp) variantOps.push(ops.variantOp);
+          } catch (err) {
+            stats.errors += 1;
+            gameStats.errors += 1;
+            const msg = err?.message || String(err);
+            console.warn(`  ! op-build failed game=${game} apiId=${rawCard?.apiId || rawCard?.cardId || "unknown"} error=${msg}`);
+            if (!config.continueOnError) throw err;
+          } finally {
+            processedForBatch += 1;
+            progress.render(processedForBatch);
+          }
+        });
 
-      stats.processed += processedForGame;
-      gameStats.processed += processedForGame;
+        await Promise.all([
+          executeBulkCollection(targetDb, "catalog_sets", setOps, config, stats, game),
+          executeBulkCollection(targetDb, "catalog_cards", cardOps, config, stats, game),
+          executeBulkCollection(targetDb, "catalog_printings", printingOps, config, stats, game),
+          executeBulkCollection(targetDb, "catalog_variants", variantOps, config, stats, game),
+        ]);
 
-      progress.done();
+        stats.processed += processedForBatch;
+        gameStats.processed += processedForBatch;
+        progress.done();
+      }
+
+      // English first, then other languages
+      await processBatch(enCards, 'EN');
+      await processBatch(nonEnCards, 'non‑EN');
     }
   } finally {
     if (targetConn) await targetConn.close();
