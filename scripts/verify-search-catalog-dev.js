@@ -51,7 +51,6 @@ function catalogGameKey(gameLabel) {
   const normalized = String(gameLabel || "").trim().toLowerCase();
   if (normalized === "one piece" || normalized === "onepiece") return "onepiece";
   if (normalized === "pokémon" || normalized === "pokemon") return "pokemon";
-  if (normalized === "yu-gi-oh!" || normalized === "yugioh" || normalized === "ygo") return "yugioh";
   return normalized || "other";
 }
 

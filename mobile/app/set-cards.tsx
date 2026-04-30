@@ -54,7 +54,6 @@ export default function SetCardsScreen() {
     const gamePrefix = {
       MTG: 'magic-the-gathering',
       'Pokémon': 'pokemon',
-      'Yu-Gi-Oh!': 'yugioh',
       Lorcana: 'lorcana',
       'One Piece': 'one-piece',
       Riftbound: 'riftbound',

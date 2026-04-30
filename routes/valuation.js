@@ -31,7 +31,6 @@ function toCatalogGameKey(game = "") {
   const normalized = String(game || "").trim().toLowerCase().replace(/\s+/g, "");
   if (normalized === "mtg") return "mtg";
   if (normalized === "pokémon" || normalized === "pokemon") return "pokemon";
-  if (normalized === "yu-gi-oh!" || normalized === "yugioh" || normalized === "ygo") return "yugioh";
   if (normalized === "lorcana") return "lorcana";
   if (normalized === "one piece" || normalized === "onepiece") return "onepiece";
   if (normalized === "riftbound") return "riftbound";

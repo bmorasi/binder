@@ -2,7 +2,7 @@
 
 // Usage examples:
 //   node scripts/sync-catalog-dev.js --games="Pokémon,One Piece" --max-sets-per-game=3 --max-cards-per-set=0 --dry-run
-//   node scripts/sync-catalog-dev.js --games="MTG,Yu-Gi-Oh!,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=50 --max-cards-per-set=500
+//   node scripts/sync-catalog-dev.js --games="MTG,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=50 --max-cards-per-set=500
 //   npm run sync:catalog:dev -- --games="Pokémon,One Piece" --max-sets-per-game=3 --max-cards-per-set=0
 
 require("dotenv").config();
@@ -289,35 +289,6 @@ async function fetchPokemonPrice(card) {
   return null;
 }
 
-async function fetchYugiohPrice(card) {
-  const apiId = String(card.apiId || "").trim();
-  if (!apiId) return null;
-
-  const response = await fetch(`https://db.ygoprodeck.com/api/v7/cardinfo.php?id=${encodeURIComponent(apiId)}`);
-  if (!response.ok) return null;
-
-  const payload = await response.json();
-  const row = payload?.data?.[0]?.card_prices?.[0] || {};
-  const usd = parsePositiveNumber(row.tcgplayer_price);
-  const eur = parsePositiveNumber(row.cardmarket_price);
-  const ebay = parsePositiveNumber(row.ebay_price);
-  const amazon = parsePositiveNumber(row.amazon_price);
-  const coolstuffinc = parsePositiveNumber(row.coolstuffinc_price);
-
-  return buildPriceResult(
-    "ygoprodeck",
-    usd ? "USD" : eur ? "EUR" : "USD",
-    usd || eur,
-    {
-      tcgplayerUsd: usd,
-      cardmarketEur: eur,
-      ebayUsd: ebay,
-      amazonUsd: amazon,
-      coolstuffincUsd: coolstuffinc,
-    }
-  );
-}
-
 async function fetchOnePiecePrice(card) {
   const marketPrice = parsePositiveNumber(card.marketPrice);
   const inventoryPrice = parsePositiveNumber(card.inventoryPrice);
@@ -345,8 +316,6 @@ async function fetchPriceIfAvailable(card) {
       result = await fetchMtgPrice(card);
     } else if (card.game === "Pokémon") {
       result = await fetchPokemonPrice(card);
-    } else if (card.game === "Yu-Gi-Oh!") {
-      result = await fetchYugiohPrice(card);
     } else if (card.game === "One Piece") {
       result = await fetchOnePiecePrice(card);
     }

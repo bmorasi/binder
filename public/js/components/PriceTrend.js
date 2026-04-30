@@ -364,7 +364,7 @@ function priceTrendBuildChartData(source, vData) {
     if (k === 'marketPrice' && marketVal2 != null && Math.abs(v - marketVal2) < 0.001) return false;
     return true;
   });
-  const currency = (source === 'tcgplayer' || source === 'scryfall' || source === 'ygoprodeck' || source === 'optcgapi') ? '$' : (source === 'cardmarket' || source === 'tcgdex') ? '€' : '';
+  const currency = (source === 'tcgplayer' || source === 'scryfall' || source === 'optcgapi') ? '$' : (source === 'cardmarket' || source === 'tcgdex') ? '€' : '';
   return {
     labels: entries.map(([k]) => FIELD_LABELS[k] || priceTrendFormatVariant(k)),
     values: entries.map(([, v]) => v),

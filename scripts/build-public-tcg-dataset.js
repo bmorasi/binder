@@ -1,6 +1,6 @@
 // Usage examples:
 //   node scripts/build-public-tcg-dataset.js --games="Pokémon,One Piece" --max-sets-per-game=3 --max-cards-per-set=0
-//   node scripts/build-public-tcg-dataset.js --games="MTG,Yu-Gi-Oh!,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=50 --max-cards-per-set=500
+//   node scripts/build-public-tcg-dataset.js --games="MTG,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=50 --max-cards-per-set=500
 //   node scripts/build-public-tcg-dataset.js --out-dir="data/public-tcg-dataset"
 //   node scripts/build-public-tcg-dataset.js --games="Pokémon" --max-sets-per-game=0 --max-cards-per-set=0
 
@@ -17,7 +17,7 @@ const { getOnePieceReleaseDate } = require('../lib/onePieceSets');
 
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, 'data', 'public-tcg-dataset');
-const DEFAULT_GAMES = ['MTG', 'Pokémon', 'Yu-Gi-Oh!', 'Lorcana', 'One Piece', 'Riftbound'];
+const DEFAULT_GAMES = ['MTG', 'Pokémon', 'Lorcana', 'One Piece', 'Riftbound'];
 const DEFAULT_MAX_SETS_PER_GAME = 0;
 const DEFAULT_MAX_CARDS_PER_SET = 0;
 const RATE_LIMIT_STATE = new Map();
@@ -42,13 +42,6 @@ const POKEMON_LOCALES = [
   { locale: 'ja', language: 'JP' },
   { locale: 'ko', language: 'KO' },
   { locale: 'zh-tw', language: 'ZH' },
-];
-const YGO_LOCALES = [
-  { query: 'fr', language: 'FR' },
-  { query: 'de', language: 'DE' },
-  { query: 'it', language: 'IT' },
-  { query: 'es', language: 'ES' },
-  { query: 'pt', language: 'PT' },
 ];
 
 // ── Throttling helpers (unchanged) ──────────────────────────────────────────
@@ -396,8 +389,6 @@ async function collectMtg(maxSets, maxCards, config = {}) {
 
 // ─── Pokémon (unchanged, includes all language fixes) ────────────────────────
 async function collectPokemon(maxSets, maxCards, config = {}) {
-  // … (identical to your latest version – already contains the EN‑first and skip logic)
-  // (Included for completeness, but unchanged)
   const setsData = await fetchJson('https://api.tcgdex.net/v2/en/sets/');
   const sets = (setsData || []).slice(0, maxSets).map(s => ({
     code: s.id, name: s.name, releaseDate: s.releaseDate, logo: `${s.logo}.webp`
@@ -414,7 +405,8 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
     console.log(`[Pokémon] (${i + 1}/${sets.length}) ${set.code || set.name}`);
     let addedForSet = 0;
 
-    const enCardMap = new Map();
+    // Load English cards for this set (used as reference for matching)
+    const enCardMap = new Map(); // localId -> { name, id, imageUrl, rarity }
     try {
       const enDetails = await fetchJson(`https://api.tcgdex.net/v2/en/sets/${encodeURIComponent(set.code)}`);
       if (!set.releaseDate && enDetails?.releaseDate) {
@@ -448,6 +440,7 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
       console.warn(`[Pokémon] ${set.code || set.name} EN unavailable: ${err.message}`);
     }
 
+    // Process non‑English locales
     await processWithConcurrency(NON_EN_LOCALES, localeConcurrency, async (localeConfig) => {
       try {
         const details = await fetchJson(`https://api.tcgdex.net/v2/${localeConfig.locale}/sets/${encodeURIComponent(set.code)}`);
@@ -455,29 +448,47 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
         for (const c of setCards) {
           const localIdKey = String(c.localId || '');
           const enEntry = enCardMap.get(localIdKey);
-          if (!enEntry) {
-            console.warn(`[Pokémon] ${set.code || set.name} ${localeConfig.language} card ${c.id} (localId=${c.localId}) skipped: no English match`);
-            continue;
+          if (enEntry) {
+            // English match exists – use English as canonical
+            cards.push(normalizeCard({
+              id: c.id,
+              name: c.name,
+              canonicalName: enEntry.name,
+              enId: enEntry.id,
+              set: details.name || set.name,
+              setCode: set.code,
+              image: enEntry.imageUrl || (c.image ? `${c.image}/high.webp` : ''),
+              types: c.types,
+              rarity: enEntry.rarity || c.rarity,
+              localId: c.localId,
+              flavorText: c.flavorText,
+              language: localeConfig.language,
+            }, 'Pokémon', 'tcgdex', localeConfig.language, { setCode: set.code, setName: set.name, setLogo: set.logo, releaseDate: set.releaseDate }));
+          } else {
+            // No English match – create a standalone card using the local name as canonical
+            console.log(`[Pokémon] ${set.code || set.name} ${localeConfig.language} card ${c.id} (localId=${c.localId}) has no EN match; importing as standalone.`);
+            const imageUrl = c.image ? `${c.image}/high.webp` : '';
+            cards.push(normalizeCard({
+              id: c.id,
+              name: c.name,
+              canonicalName: c.name,          // Use local name as canonical
+              enId: c.id,                     // No English ID – store local ID
+              set: details.name || set.name,
+              setCode: set.code,
+              image: imageUrl,
+              types: c.types,
+              rarity: c.rarity,
+              localId: c.localId,
+              flavorText: c.flavorText,
+              language: localeConfig.language,
+            }, 'Pokémon', 'tcgdex', localeConfig.language, { setCode: set.code, setName: set.name, setLogo: set.logo, releaseDate: set.releaseDate }));
           }
-          cards.push(normalizeCard({
-            id: c.id,
-            name: c.name,
-            canonicalName: enEntry.name,
-            enId: enEntry.id,
-            set: details.name || set.name,
-            setCode: set.code,
-            image: enEntry.imageUrl || (c.image ? `${c.image}/high.webp` : ''),
-            types: c.types,
-            rarity: enEntry.rarity || c.rarity,
-            localId: c.localId,
-            flavorText: c.flavorText,
-            language: localeConfig.language,
-          }, 'Pokémon', 'tcgdex', localeConfig.language, { setCode: set.code, setName: set.name, setLogo: set.logo, releaseDate: set.releaseDate }));
         }
         const matched = setCards.filter(c => enCardMap.has(String(c.localId || ''))).length;
-        addedForSet += matched;
+        const imported = setCards.length - matched;
+        addedForSet += setCards.length;   // Count all cards (matched + unmatched)
         if (setCards.length > 0) {
-          console.log(`[Pokémon] ${set.code || set.name} ${localeConfig.language}: +${setCards.length} (${matched} with EN match)`);
+          console.log(`[Pokémon] ${set.code || set.name} ${localeConfig.language}: +${setCards.length} (${matched} with EN match, ${imported} standalone)`);
         }
       } catch (err) {
         console.warn(`[Pokémon] ${set.code || set.name} ${localeConfig.language} unavailable: ${err.message}`);
@@ -485,85 +496,6 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
     });
 
     console.log(`[Pokémon] Added ${addedForSet} cards from ${set.code || set.name} across locales; running total ${cards.length}`);
-  });
-
-  return { sets, cards };
-}
-
-async function collectYgo(maxSets, maxCards, config = {}) {
-  const setsData = await fetchJson('https://db.ygoprodeck.com/api/v7/cardsets.php');
-  const sets = (setsData || []).slice(0, maxSets).map((s) => ({ code: s.set_code, name: s.set_name, releaseDate: s.tcg_date, logoUrl: s.set_image }));
-  const perLocaleLimit = Number.isFinite(maxCards) && maxCards > 0 ? maxCards : Number.MAX_SAFE_INTEGER;
-  const setFetchConcurrency = getConcurrency(config.setFetchConcurrency, 4);
-
-  const cards = [];
-  console.log(`[Yu-Gi-Oh!] sets discovered: ${sets.length}`);
-
-  await processWithConcurrency(sets.map((set, i) => ({ set, i })), setFetchConcurrency, async ({ set, i }) => {
-    console.log(`[Yu-Gi-Oh!] (${i + 1}/${sets.length}) ${set.code || set.name}`);
-
-    // ── Step 1: Fetch EN first to build the canonical name/image map ─────────
-    // Keyed by card ID — stable across all language responses for the same card.
-    const enCardMap = new Map(); // card id (string) → { name, imageUrl }
-    try {
-      const enData = await fetchJson(`https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(set.name)}`);
-      const enCards = (enData.data || []).slice(0, perLocaleLimit);
-      for (const c of enCards) {
-        const imageUrl = c.card_images?.[0]?.image_url || c.card_images?.[0]?.image_url_small || '';
-        enCardMap.set(String(c.id), { name: c.name, imageUrl });
-        const printing = (Array.isArray(c.card_sets) ? c.card_sets.find((p) => p.set_name === set.name) : null) || (c.card_sets || [])[0] || {};
-        cards.push(normalizeCard({
-          id: String(c.id),
-          name: c.name,
-          canonicalName: c.name,
-          enId: String(c.id),
-          set: printing.set_name,
-          setCode: set.code,
-          imageUrl,
-          type: c.type,
-          rarity: printing.set_rarity,
-          number: printing.set_code,
-          desc: c.desc,
-        }, 'Yu-Gi-Oh!', 'ygoprodeck', 'EN', { setCode: set.code, setName: set.name, setLogo: set.logoUrl, releaseDate: set.releaseDate }));
-      }
-      if (enCards.length > 0) {
-        console.log(`[Yu-Gi-Oh!] ${set.code || set.name} EN: +${enCards.length}; running total ${cards.length}`);
-      }
-    } catch (err) {
-      console.warn(`[Yu-Gi-Oh!] ${set.code || set.name} EN unavailable: ${err.message}`);
-    }
-
-    // ── Step 2: Fetch non-EN locales concurrently, using EN map for keys ─────
-    await Promise.allSettled(YGO_LOCALES.map(async (localeConfig) => {
-      try {
-        const data = await fetchJson(`https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(set.name)}&language=${encodeURIComponent(localeConfig.query)}`);
-        const localeCards = (data.data || []).slice(0, perLocaleLimit);
-        let added = 0;
-        for (const c of localeCards) {
-          const enEntry = enCardMap.get(String(c.id));
-          const printing = (Array.isArray(c.card_sets) ? c.card_sets.find((p) => p.set_name === set.name) : null) || (c.card_sets || [])[0] || {};
-          cards.push(normalizeCard({
-            id: String(c.id),
-            name: c.name,                            // localized display name
-            canonicalName: enEntry?.name || c.name,  // EN name → drives oracleKey
-            enId: String(c.id),                      // same id across locales in YGO
-            set: printing.set_name,
-            setCode: set.code,
-            imageUrl: enEntry?.imageUrl || c.card_images?.[0]?.image_url || '',
-            type: c.type,
-            rarity: printing.set_rarity,
-            number: printing.set_code,
-            desc: c.desc,
-          }, 'Yu-Gi-Oh!', 'ygoprodeck', localeConfig.language, { setCode: set.code, setName: set.name, setLogo: set.logoUrl, releaseDate: set.releaseDate }));
-          added += 1;
-        }
-        if (added > 0) {
-          console.log(`[Yu-Gi-Oh!] ${set.code || set.name} ${localeConfig.language}: +${added}; running total ${cards.length}`);
-        }
-      } catch (err) {
-        console.warn(`[Yu-Gi-Oh!] ${set.code || set.name} ${localeConfig.language} unavailable: ${err.message}`);
-      }
-    }));
   });
 
   return { sets, cards };
@@ -780,7 +712,6 @@ async function collectRiftbound(maxSets, maxCards, config = {}) {
 const GAME_COLLECTORS = {
   MTG: collectMtg,
   'Pokémon': collectPokemon,
-  'Yu-Gi-Oh!': collectYgo,
   Lorcana: collectLorcana,
   'One Piece': collectOnePiece,
   Riftbound: collectRiftbound,
@@ -792,7 +723,7 @@ async function run() { /* … same as before … */ }
 module.exports = {
   DEFAULT_GAMES, DEFAULT_MAX_SETS_PER_GAME, DEFAULT_MAX_CARDS_PER_SET,
   GAME_COLLECTORS, parseArgs, normalizeCard,
-  collectMtg, collectPokemon, collectYgo, collectLorcana, collectOnePiece, collectRiftbound,
+  collectMtg, collectPokemon, collectLorcana, collectOnePiece, collectRiftbound,
   fetchJson, firstNonEmpty,
 };
 

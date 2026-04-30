@@ -3,7 +3,7 @@
 // Usage examples:
 //   node scripts/fetch-catalog-dev.js --games="Pokémon" --max-sets-per-game=3 --max-cards-per-set=0 --dry-run
 //   node scripts/fetch-catalog-dev.js --games="One Piece" --max-sets-per-game=5 --max-cards-per-set=120
-//   node scripts/fetch-catalog-dev.js --games="MTG,Yu-Gi-Oh!,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=50 --max-cards-per-set=500
+//   node scripts/fetch-catalog-dev.js --games="MTG,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=50 --max-cards-per-set=500
 
 require("dotenv").config();
 const mongoose = require("mongoose");

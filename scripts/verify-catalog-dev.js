@@ -4,7 +4,7 @@ require("dotenv").config();
 const mongoose = require("mongoose");
 
 const TARGET_URI = process.env.MONGODB_URI_DEV_CATALOG;
-const DEFAULT_GAMES = ["mtg", "pokemon", "yugioh", "lorcana", "onepiece", "riftbound"];
+const DEFAULT_GAMES = ["mtg", "pokemon", "lorcana", "onepiece", "riftbound"];
 
 function parseArgs(argv) {
   const out = {

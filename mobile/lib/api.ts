@@ -131,10 +131,6 @@ export type CardPricesResponse = {
     updatedAt?: string;
     variants: Record<string, { market?: number | null }>;
   };
-  ygoprodeck?: {
-    updatedAt?: string;
-    variants: Record<string, { market?: number | null }>;
-  };
 };
 
 export const BinderApi = {

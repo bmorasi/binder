@@ -48,16 +48,6 @@ services:
         sync: false
 
   - type: cron
-    name: babel-sync-yugioh
-    runtime: node
-    schedule: "20 3 * * *"
-    buildCommand: npm install
-    startCommand: node scripts/sync-catalog-dev.js --games="Yu-Gi-Oh!" --max-sets-per-game=0 --max-cards-per-set=0
-    envVars:
-      - key: MONGODB_URI_CATALOG
-        sync: false
-
-  - type: cron
     name: babel-sync-pokemon
     runtime: node
     schedule: "40 3 * * *"

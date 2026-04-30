@@ -3,8 +3,8 @@ const { useState, useEffect, useRef } = React;
 const CONDITIONS = ['NM','LP','MP','HP','DMG'];
 const LANGUAGES  = ['EN','DE','FR','IT','ES','PT','JP','KO','ZH','RU'];
 const SET_LANGUAGES = ['EN','JP','KO','ZH','FR','DE'];
-const TCG_GAMES  = ['Pokémon','One Piece','MTG','Yu-Gi-Oh!','Lorcana','Riftbound'];
-const SEARCHABLE = new Set(['MTG','Pokémon','Yu-Gi-Oh!','Lorcana']);
+const TCG_GAMES  = ['Pokémon','One Piece','MTG','Lorcana','Riftbound'];
+const SEARCHABLE = new Set(['MTG','Pokémon','Lorcana']);
 const CLIENT_ID_KEY = 'tcg-vault-user-id';
 const CLIENT_ID_COOKIE = 'tcg-vault-uid';
 
@@ -132,7 +132,12 @@ const API = {
     form.append('userId', CLIENT_ID);
     return requestJson('/api/profile-picture', { method: 'POST', body: form });
   },
-  getSets:      (game, lang='EN') => requestJson(`/api/sets?game=${encodeURIComponent(game)}&lang=${encodeURIComponent(lang)}`),
+  getSets: async (game, lang, sort = 'code', query = '') => {
+    const url = `/api/sets?game=${encodeURIComponent(game)}&lang=${encodeURIComponent(lang)}&sort=${encodeURIComponent(sort)}${query ? `&q=${encodeURIComponent(query)}` : ''}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Failed to fetch sets');
+    return res.json();
+  },
   getSetCards:  (game, setCode, lang='EN', setName='') => requestJson(`/api/set-cards?game=${encodeURIComponent(game)}&setCode=${encodeURIComponent(setCode || '')}&setName=${encodeURIComponent(setName || '')}&lang=${encodeURIComponent(lang)}`),
   getTcgplayerMarketPrice: (q, game='MTG', setCode='', number='') => requestJson(appendQuery('/api/tcgplayer/market-price', {
     q,
@@ -308,7 +313,6 @@ function cmLink(name, game='Pokémon', setCode='') {
   const gameMap = {
     'MTG': 'Magic',
     'Pokémon': 'Pokemon',
-    'Yu-Gi-Oh!': 'Yugioh',
     'Lorcana': 'Lorcana',
     'Riftbound': 'riftbound',
     'One Piece': 'OnePiece'

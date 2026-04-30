@@ -24,7 +24,6 @@ const GAME_LABELS = {
   onepiece: "One Piece",
   mtg: "MTG",
   pokemon: "Pokémon",
-  yugioh: "Yu-Gi-Oh!",
   lorcana: "Lorcana",
   riftbound: "Riftbound",
 };

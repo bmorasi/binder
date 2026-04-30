@@ -18,7 +18,6 @@ function toCatalogGameKey(game = "") {
   const normalized = String(game || "").trim().toLowerCase();
   if (normalized === "mtg") return "mtg";
   if (normalized === "pokémon" || normalized === "pokemon") return "pokemon";
-  if (normalized === "yu-gi-oh!" || normalized === "yugioh" || normalized === "ygo") return "yugioh";
   if (normalized === "lorcana") return "lorcana";
   if (normalized === "one piece" || normalized === "onepiece") return "onepiece";
   if (normalized === "riftbound") return "riftbound";
@@ -233,10 +232,7 @@ async function loadCatalogSetCards({ game = "", setCode = "", setName = "", lang
     let selectedVariants = printingVariants.filter(
       (variant) => String(variant.language || "en").toLowerCase() === language
     );
-    if (!selectedVariants.length) {
-      // No variant in the requested language – skip this card entirely
-      continue;
-    }
+    if (!selectedVariants.length) continue;
 
     if (gameKey === "onepiece" && selectedVariants.length > 1) {
       const indexedFamilies = new Set(
@@ -420,41 +416,78 @@ async function loadCatalogSetCards({ game = "", setCode = "", setName = "", lang
   return finalRows;
 }
 
-async function loadCatalogSets({ game = "", lang = "EN", sort = "code" }) {
+async function loadCatalogSets({ game = "", lang = "EN", sort = "code", query = "" }) {
   const gameKey = toCatalogGameKey(game);
   const langLower = String(lang || "en").toLowerCase();
+  const langUpper = langLower.toUpperCase();
+  const queryLower = String(query || "").toLowerCase().trim();
 
+  // Step 1: Find all set keys that have at least one variant in the requested language
+  const printingKeysWithVariants = await CatalogVariant.distinct("printingKey", {
+    game: gameKey,
+    language: langUpper,
+  });
+  const setKeysFromVariants = await CatalogPrinting.distinct("setKey", {
+    game: gameKey,
+    printingKey: { $in: printingKeysWithVariants },
+  });
+
+  // Step 2: Fetch sets that have the requested language (languageAvailability) AND have at least one variant
   let sets = await CatalogSet.find({
     game: gameKey,
     languageAvailability: langLower,
+    setKey: { $in: setKeysFromVariants },
   }).lean();
 
-  // Apply sorting after fetching (since we need to sort by name, not using MongoDB sort for One Piece special case)
-  let mapped = sets.map((setDoc) => ({
-    id: String(setDoc.setCode || setDoc.setKey || ""),
-    name: String(setDoc.setName || setDoc.setCode || setDoc.setKey || ""),
-    code: String(setDoc.setCode || ""),
-    iconUrl: String(setDoc.setLogo || ""),
-    releaseDate: firstNonEmpty(
-      formatReleaseDate(setDoc.releaseDate),
-      gameKey === "onepiece"
-        ? getOnePieceReleaseDate({ setCode: setDoc.setCode, setName: setDoc.setName })
-        : ""
-    ),
-    totalCards: 0,
-    language: langLower.toUpperCase(),
-    game,
-  }));
+  // Step 3: Get English names for all these sets
+  const setKeys = sets.map(s => s.setKey);
+  const englishSets = await CatalogSet.find({
+    setKey: { $in: setKeys },
+    languageAvailability: "en",
+  }).lean();
+  const englishMap = new Map(englishSets.map(s => [s.setKey, s]));
 
-  // Apply custom sorting
+  // Step 4: Filter by query (English name or localised name)
+  let filtered = sets;
+  if (queryLower) {
+    filtered = sets.filter(set => {
+      const localizedName = (set.setName || "").toLowerCase();
+      const englishSet = englishMap.get(set.setKey);
+      const englishName = (englishSet?.setName || set.setName || "").toLowerCase();
+      return localizedName.includes(queryLower) || englishName.includes(queryLower);
+    });
+  }
+
+  // Step 5: Build output objects
+  let mapped = filtered.map(setDoc => {
+    const englishSet = englishMap.get(setDoc.setKey);
+    const englishName = englishSet?.setName || setDoc.setName || "";
+    return {
+      id: String(setDoc.setCode || setDoc.setKey || ""),
+      name: String(setDoc.setName || ""),          // localised name
+      englishName: String(englishName),            // English name
+      code: String(setDoc.setCode || ""),
+      iconUrl: String(setDoc.setLogo || ""),
+      releaseDate: firstNonEmpty(
+        formatReleaseDate(setDoc.releaseDate),
+        gameKey === "onepiece"
+          ? getOnePieceReleaseDate({ setCode: setDoc.setCode, setName: setDoc.setName })
+          : ""
+      ),
+      totalCards: 0,
+      language: langUpper,
+      game,
+    };
+  });
+
+  // Step 6: Apply sorting
   if (gameKey === "onepiece") {
     mapped = sortOnePieceSets(mapped);
   } else if (sort === "name_asc") {
-    mapped.sort((a, b) => a.name.localeCompare(b.name));
+    mapped.sort((a, b) => a.englishName.localeCompare(b.englishName));
   } else if (sort === "name_desc") {
-    mapped.sort((a, b) => b.name.localeCompare(a.name));
+    mapped.sort((a, b) => b.englishName.localeCompare(a.englishName));
   } else {
-    // default: sort by setCode (original behavior)
     mapped.sort((a, b) => String(a.code).localeCompare(String(b.code)));
   }
 
@@ -569,13 +602,6 @@ function extractMarketPrice(raw = {}, game = "") {
     );
     if (tcgMarket !== null) return { price: tcgMarket, currency: "USD", source: "TCGplayer" };
   }
-  if (game === "Yu-Gi-Oh!") {
-    const cp = raw.card_prices?.[0] || {};
-    const tcg = firstNumber(cp.tcgplayer_price);
-    if (tcg !== null) return { price: tcg, currency: "USD", source: "TCGplayer" };
-    const cardmarket = firstNumber(cp.cardmarket_price);
-    if (cardmarket !== null) return { price: cardmarket, currency: "EUR", source: "Cardmarket" };
-  }
   const generic = firstNumber(raw.market_price, raw.marketPrice, raw.price, raw.prices?.market, raw.prices?.usd, raw.prices?.eur);
   if (generic !== null) return { price: generic, currency: raw.prices?.eur ? "EUR" : "USD", source: game || "unknown" };
   return { price: null, currency: "", source: "" };
@@ -589,7 +615,7 @@ const cmSlug = (s) =>
     .replace(/^-+|-+$/g, "");
 
 const CM_GAME_PATH = {
-  MTG: "Magic", "Pokémon": "Pokemon", "Yu-Gi-Oh!": "YuGiOh",
+  MTG: "Magic", "Pokémon": "Pokemon",
   Lorcana: "Lorcana", Riftbound: "Riftbound", "One Piece": "OnePiece",
 };
 
@@ -739,7 +765,7 @@ function buildCardPriceHistorySource(variants = []) {
       .sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime())[0];
 
     if (latestEntry?.currency && !history.currency) history.currency = latestEntry.currency;
-    if (latestEntry?.source && !history.source) history.source = latestEntry.source;  // <-- NEW
+    if (latestEntry?.source && !history.source) history.source = latestEntry.source;
     history.updatedAt = assignLatestTimestamp(history.updatedAt, latestEntry?.recordedAt || points[points.length - 1]?.recordedAt || null);
   }
 
@@ -1084,18 +1110,6 @@ const normalizeCardItem = (raw, game, language = "EN", fallback = {}) => {
   };
 };
 
-const normalizeYgoPrinting = (card, requestedSetRef = "") => {
-  const ref = String(requestedSetRef || "").trim().toLowerCase();
-  const printings = Array.isArray(card?.card_sets) ? card.card_sets : [];
-  if (!printings.length) return null;
-  const exact = printings.find(item => {
-    const setName = String(item?.set_name || "").trim().toLowerCase();
-    const setCode = String(item?.set_code || "").trim().toLowerCase();
-    return !!ref && (setName === ref || setCode === ref);
-  });
-  return exact || printings[0];
-};
-
 // ── Scoring helpers ────────────────────────────────────────────────────────────
 
 const stripDiacritics = (s) => String(s || "").normalize("NFD").replace(/\p{M}/gu, "");
@@ -1221,7 +1235,7 @@ const VISION_PROMPT = [
   "",
   "Return ONLY a valid JSON array (no prose, no markdown fences).",
   "Each element must be an object with the shape:",
-  '{"name":"<card name in English if known, else as printed>","code":"<set code like OP01-001 or empty string>","game":"<One Piece|MTG|Pokémon|Yu-Gi-Oh!|Lorcana|Riftbound|Other>","language":"<EN|JP|KO|ZH|FR|DE|ES|IT|PT|Other>","confidence":"<high|medium|low>"}',
+  '{"name":"<card name in English if known, else as printed>","code":"<set code like OP01-001 or empty string>","game":"<One Piece|MTG|Pokémon|Lorcana|Riftbound|Other>","language":"<EN|JP|KO|ZH|FR|DE|ES|IT|PT|Other>","confidence":"<high|medium|low>"}',
 ].join("\n");
 
 function detectImageMediaType(buffer, fallback) {
@@ -1280,7 +1294,6 @@ function normalizeGameName(value) {
   if (!g) return "";
   if (g.includes("one piece") || g === "optcg") return "One Piece";
   if (g.includes("pokemon") || g.includes("pokémon")) return "Pokémon";
-  if (g.includes("yu-gi") || g.includes("yugioh")) return "Yu-Gi-Oh!";
   if (g.includes("magic") || g === "mtg") return "MTG";
   if (g.includes("lorcana")) return "Lorcana";
   if (g.includes("riftbound")) return "Riftbound";
@@ -1932,24 +1945,6 @@ async function searchCardsByGame(q, game = "MTG") {
       console.log(`[search] Pokémon TCGdex q="${rawQuery}" pages=${page} briefs=${briefs.length} enriched=${fullCards.length} results=${results.length} no-image=${noImage}`);
     }
 
-    else if (game === "Yu-Gi-Oh!") {
-      const r = await fetch(`https://db.ygoprodeck.com/api/v7/cardinfo.php?fname=${encodeURIComponent(q)}`);
-      if (r.ok) {
-        const data = await r.json();
-        results = (data.data || []).map(c => {
-          const printing = normalizeYgoPrinting(c) || {};
-          return normalizeCardItem({
-            id: String(c.id), konami_id: c.misc_info?.[0]?.konami_id || c.id,
-            password: c.id, oracleId: String(c.misc_info?.[0]?.konami_id || c.id),
-            name: c.name, set: printing.set_name, setCode: String(c.set || "").toUpperCase(),
-            number: printing.set_number, card_prices: c.card_prices,
-            imageUrl: c.card_images?.[0]?.image_url_small || c.card_images?.[0]?.image_url || "",
-            type: c.type, rarity: printing.set_rarity, desc: c.desc,
-          }, game, "EN");
-        });
-      }
-    }
-
     else if (game === "Lorcana") {
       const r = await fetch(`https://api.lorcana-api.com/cards/fetch?search=${encodeURIComponent(q)}`);
       if (r.ok) {
@@ -2113,7 +2108,7 @@ router.get("/api/search-card", async (req, res) => {
 
   try {
     if (allGamesEnabled) {
-      const gamesToSearch = ["MTG", "Pokémon", "Yu-Gi-Oh!", "Lorcana", "Riftbound", "One Piece"];
+      const gamesToSearch = ["MTG", "Pokémon", "Lorcana", "Riftbound", "One Piece"];
       const merged = new Map();
       const settledResults = await Promise.allSettled(gamesToSearch.map(g => searchCardsByGame(q, g)));
       settledResults.forEach((state, idx) => {
@@ -2125,7 +2120,7 @@ router.get("/api/search-card", async (req, res) => {
         }
       });
       const isCjkQueryAll = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff66-\uff9f]/.test(String(q));
-      const CJK_NATIVE_GAMES = new Set(["Pokémon", "Yu-Gi-Oh!", "One Piece", "MTG"]);
+      const CJK_NATIVE_GAMES = new Set(["Pokémon", "One Piece", "MTG"]);
       const scoredAll = Array.from(merged.values()).map(card => ({ card, score: scoreSearchCardResult(card, q) }));
       const strongAll = scoredAll.filter(item => {
         if (!isCjkQueryAll) return isStrongSearchCardMatch(item.card, q, item.score);
@@ -2231,7 +2226,7 @@ router.post("/api/scan-card", upload.single("image"), async (req, res) => {
     const mediaType   = detectImageMediaType(req.file.buffer, req.file.mimetype);
     const base64Image = req.file.buffer.toString("base64");
     const extractions = await extractCardsWithAnthropic({ apiKey, base64Image, mediaType, hintedGame: game || "" });
-    const gamesToSearch = ["MTG", "Pokémon", "Yu-Gi-Oh!", "Lorcana", "Riftbound", "One Piece"];
+    const gamesToSearch = ["MTG", "Pokémon", "Lorcana", "Riftbound", "One Piece"];
 
     const detections = await Promise.all(extractions.map(async (extracted) => {
       const rawQueries = buildVisionQueries(extracted);
@@ -2347,16 +2342,16 @@ router.post("/api/scan-feedback", async (req, res) => {
 });
 
 router.get("/api/sets", async (req, res) => {
-  const { game = "MTG", lang = "EN", sort = "code" } = req.query;
+  const { game = "MTG", lang = "EN", sort = "code", q: query = "" } = req.query;
   const langUpper = String(lang || "EN").toUpperCase();
   try {
     if (CATALOG_SET_READS_ENABLED) {
-      let catalogSets = await loadCatalogSets({ game: String(game || "MTG"), lang: langUpper, sort });
+      let catalogSets = await loadCatalogSets({ game: String(game || "MTG"), lang: langUpper, sort, query });
       if (String(game || "").trim().toLowerCase() === "pokémon" || String(game || "").trim().toLowerCase() === "pokemon") {
         catalogSets = await enrichPokemonSetReleaseDates(catalogSets, langUpper);
       }
       if (catalogSets.length) {
-        console.log(`[sets] catalog hit game=${game} lang=${langUpper} sort=${sort} total=${catalogSets.length}`);
+        console.log(`[sets] catalog hit game=${game} lang=${langUpper} sort=${sort} query=${query} total=${catalogSets.length}`);
         return res.json(catalogSets);
       }
       console.log(`[sets] catalog miss game=${game}; falling back to provider APIs`);
@@ -2372,6 +2367,7 @@ router.get("/api/sets", async (req, res) => {
           icon_svg_uri: set.icon_svg_uri, icon_png: set.icon_png,
           released_at: set.released_at, card_count: set.card_count,
         }, game, langUpper));
+        sets = sets.map(s => ({ ...s, englishName: s.name }));
       }
     } else if (game === "Pokémon") {
       const locale = getTcgdexLocale(langUpper);
@@ -2383,15 +2379,7 @@ router.get("/api/sets", async (req, res) => {
           id: set.id, name: set.name, code: set.id,
           logo: set.logo, releaseDate: set.releaseDate, cardCount: set.cardCount,
         }, game, langUpper));
-      }
-    } else if (game === "Yu-Gi-Oh!") {
-      const r = await fetch("https://db.ygoprodeck.com/api/v7/cardsets.php");
-      if (r.ok) {
-        const data = await r.json();
-        sets = (data || []).map(set => normalizeSetItem({
-          id: set.set_name, name: set.set_name, code: set.set_code,
-          set_image: set.set_image, tcg_date: set.tcg_date, num_of_cards: set.num_of_cards,
-        }, game, langUpper));
+        sets = sets.map(s => ({ ...s, englishName: s.name }));
       }
     } else if (game === "Lorcana") {
       const r = await fetch("https://api.lorcana-api.com/bulk/sets");
@@ -2400,6 +2388,7 @@ router.get("/api/sets", async (req, res) => {
         sets = (data || []).map(set => normalizeSetItem({
           id: set.set_num, Name: set.Name, Set_ID: set.Set_ID, Release_Date: set.Release_Date, Cards: set.Cards,
         }, game, langUpper));
+        sets = sets.map(s => ({ ...s, englishName: s.name }));
       }
     } else if (game === "Riftbound") {
       const r = await fetch("https://api.riftcodex.com/sets");
@@ -2408,6 +2397,7 @@ router.get("/api/sets", async (req, res) => {
         sets = (data.items || []).map(set => normalizeSetItem({
           set_id: set.set_id, name: set.name, published_on: set.published_on, card_count: set.card_count,
         }, game, langUpper));
+        sets = sets.map(s => ({ ...s, englishName: s.name }));
       }
     } else if (game === "One Piece") {
       const r = await fetch("https://optcgapi.com/api/allSets");
@@ -2427,8 +2417,35 @@ router.get("/api/sets", async (req, res) => {
           total_cards: set.total_cards, totalCards: set.totalCards,
         }, game, langUpper));
         sets = sortOnePieceSets(sets);
+        sets = sets.map(s => ({ ...s, englishName: s.name }));
       }
     }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // Filter provider sets by actual variant existence in the requested language
+    // (only if the game has variant data in the catalog)
+    // ──────────────────────────────────────────────────────────────────────────
+    if (sets.length) {
+      const gameKey = toCatalogGameKey(game);
+      const printingKeys = await CatalogVariant.distinct("printingKey", { game: gameKey, language: langUpper });
+      if (printingKeys.length) {
+        const setKeys = await CatalogPrinting.distinct("setKey", { game: gameKey, printingKey: { $in: printingKeys } });
+        const validSetCodes = new Set(
+          (await CatalogSet.find({ setKey: { $in: setKeys } }, { setCode: 1 }).lean())
+            .map(s => s.setCode)
+            .filter(Boolean)
+        );
+        if (validSetCodes.size) {
+          sets = sets.filter(s => validSetCodes.has(s.code));
+        } else {
+          sets = [];
+        }
+      } else {
+        // No variants at all for this language → no sets should be shown
+        sets = [];
+      }
+    }
+
     res.json(sets);
   } catch (err) {
     console.error(`[sets] error game=${game}:`, err.message);
@@ -2488,20 +2505,6 @@ router.get("/api/set-cards", async (req, res) => {
           types: c.types, rarity: c.rarity, localId: c.localId,
           flavorText: c.flavorText, attacks: c.attacks,
         }, game, pokemonImageLanguage, { setCode: setRef, setName, requestedLanguage: langUpper, imageLanguage: pokemonImageLanguage }));
-      }
-    } else if (game === "Yu-Gi-Oh!") {
-      let r = await fetch(`https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(setName || setRef)}`);
-      if (!r.ok && setCode && setName && setCode !== setName) r = await fetch(`https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(setCode)}`);
-      if (r.ok) {
-        const data = await r.json();
-        cards = (data.data || []).map(c => {
-          const printing = normalizeYgoPrinting(c, setName || setRef) || {};
-          return normalizeCardItem({
-            id: String(c.id), name: c.name, set: printing.set_name, setCode: setRef,
-            card_prices: c.card_prices, imageUrl: c.card_images?.[0]?.image_url_small || c.card_images?.[0]?.image_url || "",
-            type: c.type, rarity: printing.set_rarity, number: printing.set_code, desc: c.desc,
-          }, game, "EN", { setCode: setRef, setName: setName || setRef, requestedLanguage: langUpper, imageLanguage: "EN" });
-        });
       }
     } else if (game === "Riftbound") {
       const r = await fetch(`https://api.riftcodex.com/cards?set_id=${encodeURIComponent(setRef)}`);

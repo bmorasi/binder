@@ -5,12 +5,11 @@
 // are left untouched.
 //
 // MTG  : streaming bulk download (no pagination)
-// YGO  : one bulk fetch from ygoprodeck
 // Pokémon: still per-card (no bulk price endpoint), but fully parallelised
 //
 // Usage examples:
 //   node scripts/sync-prices-dev.js
-//   node scripts/sync-prices-dev.js --games="MTG,Yu-Gi-Oh!" --dry-run
+//   node scripts/sync-prices-dev.js --games="MTG" --dry-run
 //   node scripts/sync-prices-dev.js --concurrency=32 --bulk-batch-size=500
 
 require('dotenv').config();
@@ -96,7 +95,7 @@ function createProgressReporter(label, total) {
 }
 
 // ── Argument parsing ──────────────────────────────────────────────────────────
-const SUPPORTED_GAMES = ['mtg', 'pokemon', 'yugioh', 'onepiece', 'lorcana', 'riftbound'];
+const SUPPORTED_GAMES = ['mtg', 'pokemon', 'onepiece', 'lorcana', 'riftbound'];
 
 function parseArgs(argv) {
   const args = {
@@ -203,35 +202,6 @@ async function buildMtgPriceMap() {
   });
 
   await require('fs/promises').unlink(tmpFile).catch(() => {});
-  return priceMap;
-}
-
-async function buildYgoPriceMap() {
-  console.log('[yugioh] Fetching all cards from ygoprodeck...');
-  const data = await fetchJson('https://db.ygoprodeck.com/api/v7/cardinfo.php?misc=yes');
-  const priceMap = new Map();
-
-  for (const card of data.data || []) {
-    const row = card.card_prices?.[0] || {};
-    const usd = parsePositiveNumber(row.tcgplayer_price);
-    const eur = parsePositiveNumber(row.cardmarket_price);
-    const market = usd || eur;
-    if (!market) continue;
-    priceMap.set(String(card.id), {
-      source: usd ? 'tcgplayer' : 'cardmarket',
-      currency: usd ? 'USD' : 'EUR',
-      market,
-      details: compactObject({
-        tcgplayerUsd: usd,
-        cardmarketEur: eur,
-        ebayUsd: parsePositiveNumber(row.ebay_price),
-        amazonUsd: parsePositiveNumber(row.amazon_price),
-        coolstuffincUsd: parsePositiveNumber(row.coolstuffinc_price),
-      }),
-    });
-  }
-
-  console.log(`[yugioh] Price map: ${priceMap.size} cards have prices`);
   return priceMap;
 }
 
@@ -528,8 +498,6 @@ async function run() {
 
       if (game === 'mtg') {
         priceMap = await buildMtgPriceMap();
-      } else if (game === 'yugioh') {
-        priceMap = await buildYgoPriceMap();
       } else if (game === 'pokemon') {
         if (!config.dryRun) {
           const rows = await db.collection('catalog_printings')

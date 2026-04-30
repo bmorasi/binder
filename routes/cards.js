@@ -22,7 +22,6 @@ function toCatalogGameKey(game = "") {
   const normalized = String(game || "").trim().toLowerCase();
   if (normalized === "mtg") return "mtg";
   if (normalized === "pokémon" || normalized === "pokemon") return "pokemon";
-  if (normalized === "yu-gi-oh!" || normalized === "yugioh" || normalized === "ygo") return "yugioh";
   if (normalized === "lorcana") return "lorcana";
   if (normalized === "one piece" || normalized === "onepiece") return "onepiece";
   if (normalized === "riftbound") return "riftbound";
@@ -187,7 +186,7 @@ async function enrichOwnedCards(cards = []) {
         continue;
       }
 
-      // 2) For games that do not use variant‑specific apiIds (MTG, Pokémon, YGO, Lorcana, Riftbound),
+      // 2) For games that do not use variant‑specific apiIds (MTG, Pokémon, Lorcana, Riftbound),
       //    we allow the generic fallback.  For One Piece, the apiId contains the variant, so if
       //    we didn't find an exact match we keep the card as‑is to avoid mixing up variants.
       if (gameKey !== "onepiece") {

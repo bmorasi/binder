@@ -25,7 +25,7 @@ function useSearchState({ cards, isWishlistCard }) {
   const loadingSetRef = useRef(false);
 
   async function loadSearchSets(game, lang, options = {}) {
-    const { resetSetFilter = true } = options;
+    const { resetSetFilter = false, query = '' } = options;
     const requestId = ++searchSetsRequestRef.current;
     searchCardsRequestRef.current += 1;
     setSearchSwitchingGame(true);
@@ -37,7 +37,7 @@ function useSearchState({ cards, isWishlistCard }) {
     setSelectedSearchSet('');
     setSearchSetCards([]);
     try {
-      const sets = await API.getSets(game, lang);
+      const sets = await API.getSets(game, lang, searchSetsSort, query);
       if (requestId !== searchSetsRequestRef.current) return;
       setSearchSets(Array.isArray(sets) ? sets : []);
       setSearchSetsSource({ game, lang });
@@ -110,7 +110,8 @@ function useSearchState({ cards, isWishlistCard }) {
     // Always refresh set list after leaving card view to avoid stale set data.
     setSearchSets([]);
     setSearchSetsSource({ game: '', lang: '' });
-    loadSearchSets(searchGame, searchSetLanguage);
+    loadSearchSets(searchGame, searchSetLanguage, { query: searchSetFilter });
+    //loadSearchSets(searchGame, searchSetLanguage);
   }
 
   function handleSearchSetsPageChange(nextPage) {
@@ -128,7 +129,6 @@ function useSearchState({ cards, isWishlistCard }) {
     const gamePrefix = {
       MTG: 'magic-the-gathering',
       'Pokémon': 'pokemon',
-      'Yu-Gi-Oh!': 'yugioh',
       Lorcana: 'lorcana',
       'One Piece': 'one-piece',
       Riftbound: 'riftbound',
@@ -155,8 +155,8 @@ function useSearchState({ cards, isWishlistCard }) {
 
   // Load sets when game/language changes
   useEffect(() => {
-    loadSearchSets(searchGame, searchSetLanguage);
-  }, [searchGame, searchSetLanguage]);
+    loadSearchSets(searchGame, searchSetLanguage, { query: searchSetFilter, resetSetFilter: true });
+  }, [searchGame, searchSetLanguage, searchSetFilter]);
 
   // Load cards when a set is selected (with guard)
   useEffect(() => {

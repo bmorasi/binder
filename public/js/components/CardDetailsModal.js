@@ -54,7 +54,7 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
 
   // Key used to group sibling variants regardless of language.
   //   printKey → server-assigned stable print key (most reliable; set on all
-  //              Pokémon cards once the anchor fires, also on MTG/YGO).
+  //              Pokémon cards once the anchor fires, also on MTG).
   //   MTG      → oracleId (same across all language prints of the same card)
   //   One Piece → apiId with @LANG suffix AND |variant-slug stripped, so
   //              "OP01-024", "OP01-024|parallel", "OP01-024|alternate-art"
@@ -385,7 +385,6 @@ function chooseBestEnrichedCard(target, results) {
   const cardmarketGamePath = {
     MTG: 'Magic',         mtg: 'Magic',
     'Pokémon': 'Pokemon', pokemon: 'Pokemon',
-    'Yu-Gi-Oh!': 'Yugioh', yugioh: 'Yugioh',
     Lorcana: 'Lorcana',   lorcana: 'Lorcana',
     Riftbound: 'Riftbound', riftbound: 'Riftbound',
     'One Piece': 'OnePiece', onepiece: 'OnePiece',

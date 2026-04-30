@@ -50,7 +50,7 @@ This runbook covers production rollout of catalog-backed reads after dev migrati
 - No duplicate key groups for set/card/printing/variant keys
 - No orphan printings
 - No orphan variants
-- Non-zero coverage for games: mtg, pokemon, yugioh, lorcana, onepiece, riftbound
+- Non-zero coverage for games: mtg, pokemon, lorcana, onepiece, riftbound
 
 ### Phase 2: Canary Enable Set Reads
 

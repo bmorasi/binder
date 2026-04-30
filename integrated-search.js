@@ -15,7 +15,6 @@ async function run() {
 
   const queries = [
     { q: "mountain", game: "MTG" },
-    { q: "Blue-Eyes White Dragon", game: "Yu-Gi-Oh!" }
   ];
 
   for (const { q, game } of queries) {

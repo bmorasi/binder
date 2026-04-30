@@ -176,7 +176,6 @@ function SearchTab({
   const TCG_PICKER_LOGOS = {
     MTG: 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ad/Magic_the_Gathering_2017.svg/1920px-Magic_the_Gathering_2017.svg.png',
     'Pokémon': 'https://upload.wikimedia.org/wikipedia/commons/9/98/International_Pok%C3%A9mon_logo.svg',
-    'Yu-Gi-Oh!': 'https://upload.wikimedia.org/wikipedia/en/0/0a/Yu-Gi-Oh%21_Trading_Card_Game_logo.png',
     Lorcana: 'https://upload.wikimedia.org/wikipedia/en/0/08/Disney_Lorcana_Logo.png',
     'One Piece': 'https://upload.wikimedia.org/wikipedia/en/c/c2/One_Piece_Card_Game_logo.webp',
     Riftbound: 'https://upload.wikimedia.org/wikipedia/en/2/2c/Riftbound_League_of_Legends_Trading_Card_Game_cover.png',
@@ -1127,7 +1126,10 @@ function SearchTab({
                             <div className="set-picker-fallback">{set.code || set.id || 'Set'}</div>
                           </div>
                           <div className="set-picker-body">
-                            <div className="set-picker-title">{set.name || 'Unnamed set'}</div>
+                            <div className="set-picker-title">{set.englishName || set.name}</div>
+                            {set.englishName && set.name !== set.englishName && (
+                              <div className="set-picker-subtitle">{set.name}</div>
+                            )}
                             <div className="set-picker-meta">{set.code || set.id || 'No code'}</div>
                             <div className="set-picker-meta">{set.releaseDate || 'Release date unknown'}</div>
                             <div className="set-picker-count">Owned: {ownedCountsMap.get(set.id) ?? 0}{set.totalCards ? ` / ${set.totalCards}` : ''}</div>
