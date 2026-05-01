@@ -1,8 +1,5 @@
 // ─── PriceTrend ───────────────────────────────────────────────────────────────
-// Fetches price data from /api/card-prices and renders a Chart.js line/bar
-// chart + stat pills. Only rendered when data is actually available.
-// Sources: cardmarket (line chart: avg30→avg7→avg1→trend), tcgplayer (bar:
-// low/mid/market/high per variant), scryfall, ygoprodeck (bar of prices).
+// Fetches price data from /api/card-prices and renders a Chart.js chart.
 
 function PriceTrend({ card }) {
   const [data, setData]       = React.useState(null);
@@ -13,7 +10,12 @@ function PriceTrend({ card }) {
   const chartRef   = React.useRef(null);
   const fetchedKey = React.useRef(null);
 
-  // ── Fetch prices when card changes ──────────────────────────────────────────
+  function getRawVariantSuffix(apiId) {
+    if (!apiId) return '';
+    const pipe = apiId.lastIndexOf('|');
+    return pipe !== -1 ? apiId.slice(pipe + 1).toLowerCase() : '';
+  }
+
   React.useEffect(() => {
     if (!card?.game || !card?.name) return;
     const key = `${card.game}|${card.apiId || card.name}|${card.setCode || ''}`;
@@ -26,6 +28,18 @@ function PriceTrend({ card }) {
     setSource(null);
     setVariant(null);
 
+    const hasVariant = card.apiId && card.apiId.includes('|');
+    let cardLevel = hasVariant ? null : normalizeCardPriceData(card);
+
+    if (cardLevel) {
+      setData(cardLevel);
+      const first = cardLevel.sources?.[0] || null;
+      setSource(first);
+      setVariant(first ? Object.keys(cardLevel[first]?.variants || {})[0] || null : null);
+      setLoading(false);
+      return () => { cancelled = true; };
+    }
+
     const params = new URLSearchParams({ game: card.game, name: card.name });
     if (card.apiId) params.set('apiId', card.apiId);
     if (card.setCode) params.set('setCode', card.setCode);
@@ -34,33 +48,112 @@ function PriceTrend({ card }) {
       .then(r => r.ok ? r.json() : { sources: [] })
       .then(d => {
         if (cancelled) return;
-        setData(d);
-        const first = d.sources?.[0] || null;
-        setSource(first);
-        if (first && d[first]?.variants) {
-          setVariant(Object.keys(d[first].variants)[0] || null);
+
+        const variantSuffix = getRawVariantSuffix(card.apiId);
+        const artKeywords = ['alternate', 'parallel', 'manga', 'wanted', 'sp', 'treasure', 'golden', 'promo'];
+
+        if (d.sources && d.sources.includes('history')) {
+          d.sources = ['history'];
+          d = { ...d, sources: ['history'] };
         }
+
+        if (variantSuffix) {
+          const segments = variantSuffix.split('-');
+          const finish   = segments[0] || '';
+          const hasArt   = artKeywords.some(kw => variantSuffix.includes(kw));
+
+          const filteredSources = d.sources.filter(src => {
+            const payload = d[src];
+            if (!payload?.variants) return false;
+            const kept = {};
+
+            Object.entries(payload.variants).forEach(([vKey, val]) => {
+              const lowerKey = vKey.toLowerCase();
+
+              if (hasArt) {
+                const found = artKeywords.filter(kw => lowerKey.includes(kw));
+                if (found.length && found.some(kw => variantSuffix.includes(kw))) {
+                  kept[vKey] = val;
+                }
+              } else {
+                if (finish === 'normal') {
+                  if (lowerKey === 'normal' || lowerKey === 'normal-normal') {
+                    kept[vKey] = val;
+                  }
+                } else {
+                  if (lowerKey.includes(finish)) {
+                    kept[vKey] = val;
+                  }
+                }
+              }
+            });
+
+            if (Object.keys(kept).length) {
+              d[src] = { ...payload, variants: kept };
+              return true;
+            }
+            return false;
+          });
+
+          if (filteredSources.length) {
+            d = { ...d, sources: filteredSources };
+          } else {
+            d = { sources: [] };
+          }
+        }
+
+        setData(d.sources.length ? d : null);
+        const firstSrc = d.sources?.[0] || null;
+        setSource(firstSrc);
+
+        let initialVariant = null;
+        if (firstSrc && d[firstSrc]?.variants) {
+          const variantKeys = Object.keys(d[firstSrc].variants);
+          if (firstSrc === 'history') {
+            const suffix = getRawVariantSuffix(card.apiId);
+            if (suffix) {
+              const normalize = (str) => str.toLowerCase().replace(/-l(?:-standard)?/, '').replace(/-standard/, '').replace(/^-+|-+$/g, '');
+              const normSuffix = normalize(suffix);
+              let matched = variantKeys.find(key => normalize(key) === normSuffix);
+              if (!matched) matched = variantKeys.find(key => normalize(key).includes(normSuffix) || normSuffix.includes(normalize(key)));
+              initialVariant = matched || variantKeys[0];
+            } else {
+              initialVariant = variantKeys[0];
+            }
+          } else {
+            const suffix = getRawVariantSuffix(card.apiId);
+            if (suffix) {
+              let matched = variantKeys.find(key => key === suffix);
+              if (!matched) matched = variantKeys.find(key => key.includes(suffix) || suffix.includes(key));
+              initialVariant = matched || variantKeys[0];
+            } else {
+              initialVariant = variantKeys[0];
+            }
+          }
+        }
+        setVariant(initialVariant);
+        setLoading(false);
       })
-      .catch(() => { if (!cancelled) setData({ sources: [] }); })
-      .finally(() => { if (!cancelled) setLoading(false); });
+      .catch(() => { if (!cancelled) { setData(null); setLoading(false); } });
 
     return () => { cancelled = true; };
   }, [card?.apiId, card?.name, card?.game, card?.setCode]);
 
-  // ── Rebuild chart when source/variant/data changes ──────────────────────────
+  // ── Rebuild chart when source/variant/data changes ────────────────────
   React.useEffect(() => {
-    if (chartRef.current) {
-      chartRef.current.destroy();
-      chartRef.current = null;
-    }
-    if (!canvasRef.current || !source || !variant || !data?.[source]?.variants?.[variant]) return;
+    if (chartRef.current) { chartRef.current.destroy(); chartRef.current = null; }
+    if (!canvasRef.current || !source || !data?.[source]) return;
     if (typeof Chart === 'undefined') return;
 
-    const vData = data[source].variants[variant];
-    const { labels, values, currency } = priceTrendBuildChartData(source, vData);
+    const sourceData = data[source];
+    if (!variant || !sourceData?.variants?.[variant]) return;
+
+    const vData = sourceData.variants[variant];
+    const { labels, values, currency: rawCurrency } = priceTrendBuildChartData(source, vData);
+    const currency = rawCurrency || (sourceData?.currency === 'EUR' ? '€' : sourceData?.currency === 'USD' ? '$' : '');
     if (!values.length) return;
 
-    const isLine = source === 'cardmarket';
+    const isLine = (source === 'history') || (source === 'optcgapi') || priceTrendIsLineSource(source, vData);
     const ctx = canvasRef.current.getContext('2d');
     chartRef.current = new Chart(ctx, {
       type: isLine ? 'line' : 'bar',
@@ -81,44 +174,28 @@ function PriceTrend({ card }) {
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            callbacks: {
-              label: ctx => ` ${currency}${Number(ctx.parsed.y).toFixed(2)}`,
-            },
-          },
-        },
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => ` ${currency}${Number(ctx.parsed.y).toFixed(2)}` } } },
         scales: {
-          y: {
-            beginAtZero: false,
-            ticks: { color: '#999', callback: v => `${currency}${Number(v).toFixed(2)}` },
-            grid: { color: 'rgba(255,255,255,0.06)' },
-          },
-          x: {
-            ticks: { color: '#999' },
-            grid: { display: false },
-          },
+          y: { beginAtZero: isLine, ticks: { color: '#999', callback: v => `${currency}${Number(v).toFixed(2)}` }, grid: { color: 'rgba(255,255,255,0.06)' } },
+          x: { ticks: { color: '#999' }, grid: { display: false } },
         },
       },
     });
   }, [source, variant, data]);
 
-  // Destroy chart on unmount
-  React.useEffect(() => {
-    return () => { if (chartRef.current) { chartRef.current.destroy(); chartRef.current = null; } };
-  }, []);
+  React.useEffect(() => () => { if (chartRef.current) { chartRef.current.destroy(); chartRef.current = null; } }, []);
 
   if (loading) return <div className="price-trend-loading">Loading prices…</div>;
   if (!data || !data.sources?.length) return null;
 
-  const sourceData  = source ? data[source] : null;
-  const variantData = source && variant ? sourceData?.variants?.[variant] : null;
-  const variantKeys = sourceData ? Object.keys(sourceData.variants || {}) : [];
+  const sourceData = source ? data[source] : null;
+  const variantData = sourceData?.variants?.[variant] ?? null;
+  const variantKeys = (sourceData && sourceData.variants) ? Object.keys(sourceData.variants) : [];
 
   function handleSourceChange(s) {
     setSource(s);
-    setVariant(Object.keys(data[s]?.variants || {})[0] || null);
+    const newVariantKeys = Object.keys(data[s]?.variants || {});
+    setVariant(newVariantKeys[0] || null);
   }
 
   return (
@@ -127,64 +204,130 @@ function PriceTrend({ card }) {
         <span className="card-details-label">Price Data</span>
         <div className="price-trend-source-tabs">
           {data.sources.map(s => (
-            <button
-              key={s}
-              className={`price-source-tab${source === s ? ' active' : ''}`}
-              onClick={() => handleSourceChange(s)}
-            >
-              {priceTrendSourceLabel(s)}
+            <button key={s} className={`price-source-tab${source === s ? ' active' : ''}`} onClick={() => handleSourceChange(s)}>
+              {priceTrendSourceLabel(s, data[s]?.source)}
             </button>
           ))}
         </div>
       </div>
-
       {variantKeys.length > 1 && (
         <div className="price-trend-variant-tabs">
           {variantKeys.map(v => (
-            <button
-              key={v}
-              className={`price-variant-tab${variant === v ? ' active' : ''}`}
-              onClick={() => setVariant(v)}
-            >
+            <button key={v} className={`price-variant-tab${variant === v ? ' active' : ''}`} onClick={() => setVariant(v)}>
               {priceTrendFormatVariant(v)}
             </button>
           ))}
         </div>
       )}
-
-      <div className="price-trend-chart-wrap">
-        <canvas ref={canvasRef} />
-      </div>
-
+      <div className="price-trend-chart-wrap"><canvas ref={canvasRef} /></div>
       {variantData && (
         <div className="price-trend-stats">
           {priceTrendBuildStats(source, variantData).map(({ label, value }) => (
-            <div key={label} className="price-stat">
-              <span>{label}</span>
-              <strong>{value}</strong>
-            </div>
+            <div key={label} className="price-stat"><span>{label}</span><strong>{value}</strong></div>
           ))}
-          {sourceData?.updatedAt && (
-            <div className="price-stat price-stat-updated">
-              <span>Updated</span>
-              <strong>{priceTrendFormatDate(sourceData.updatedAt)}</strong>
-            </div>
-          )}
+          {sourceData?.updatedAt && <div className="price-stat price-stat-updated"><span>Updated</span><strong>{priceTrendFormatDate(sourceData.updatedAt)}</strong></div>}
         </div>
       )}
     </div>
   );
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+// ── Card-level price normalizer ───────────────────────────────────────────────
+function normalizeCardPriceData(card) {
+  const history = Array.isArray(card?.priceHistory) ? card.priceHistory : [];
 
+  if (history.length >= 2) {
+    const currency = history[history.length - 1]?.currency || '';
+    const source   = history[history.length - 1]?.source   || 'history';
+    return {
+      sources: ['history'],
+      history: {
+        variants: {
+          trend: history.map(h => ({
+            recordedAt: h.recordedAt,
+            market:     h.market,
+          })),
+        },
+        currency,
+        source,
+        updatedAt: history[history.length - 1]?.recordedAt || null,
+      },
+    };
+  }
+
+  const flatPrice    = typeof card?.marketPrice === 'number' ? card.marketPrice : null;
+  const flatCurrency = card?.marketPriceCurrency || '';
+  const flatSource   = card?.marketPriceSource   || '';
+
+  if (flatPrice > 0 && flatSource) {
+    return {
+      sources: [flatSource],
+      [flatSource]: {
+        variants: { normal: { market: flatPrice } },
+        updatedAt: null,
+        currency: flatCurrency,
+      },
+    };
+  }
+
+  const raw = card?.price?.sources;
+  if (!raw || typeof raw !== 'object') return null;
+
+  const sourceNames = Object.keys(raw).filter(k => raw[k] && typeof raw[k] === 'object');
+  if (!sourceNames.length) return null;
+
+  const out = { sources: [] };
+  for (const src of sourceNames) {
+    const { updatedAt, currency, ...priceFields } = raw[src];
+    const variantData = Object.fromEntries(
+      Object.entries(priceFields).filter(([, v]) => typeof v === 'number' && v > 0)
+    );
+    if (!Object.keys(variantData).length) continue;
+    out[src] = {
+      variants: { normal: variantData },
+      updatedAt: updatedAt || card.price?.updatedAt || null,
+      currency: currency || (src === 'cardmarket' ? 'EUR' : 'USD'),
+    };
+    out.sources.push(src);
+  }
+
+  return out.sources.length ? out : null;
+}
+
+// ── Helpers (uncharted but necessary) ───────────────────────────────────────
 function priceTrendBuildChartData(source, vData) {
+  if (source === 'history') {
+    const pts = Array.isArray(vData) ? vData : [];
+    if (pts.length === 1) {
+      const dayBefore = new Date(pts[0].recordedAt);
+      dayBefore.setDate(dayBefore.getDate() - 1);
+      return {
+        labels: [priceTrendFormatDate(dayBefore), priceTrendFormatDate(pts[0].recordedAt)],
+        values: [0, pts[0].market],
+        currency: '',
+      };
+    }
+    return {
+      labels: pts.map(p => priceTrendFormatDate(p.recordedAt)),
+      values: pts.map(p => p.market),
+      currency: '',
+    };
+  }
   if (source === 'cardmarket') {
     const pts = [
       { label: '30d avg', val: vData.avg30 },
       { label: '7d avg',  val: vData.avg7  },
       { label: '1d avg',  val: vData.avg1  },
-      { label: 'Trend',   val: vData.trend },
+      { label: 'Today',   val: vData.trend },
+    ].filter(p => p.val != null);
+    return { labels: pts.map(p => p.label), values: pts.map(p => p.val), currency: '€' };
+  }
+  if ((source === 'tcgdex' || source === 'cardmarket') && priceTrendHasCardmarketAggregates(vData)) {
+    const pts = [
+      { label: '30d avg', val: vData.cardmarketAvg30 },
+      { label: '7d avg',  val: vData.cardmarketAvg7  },
+      { label: '1d avg',  val: vData.cardmarketAvg1  },
+      { label: 'Today',   val: vData.cardmarketTrend },
     ].filter(p => p.val != null);
     return { labels: pts.map(p => p.label), values: pts.map(p => p.val), currency: '€' };
   }
@@ -197,29 +340,58 @@ function priceTrendBuildChartData(source, vData) {
     ].filter(p => p.val != null);
     return { labels: pts.map(p => p.label), values: pts.map(p => p.val), currency: '$' };
   }
-  // scryfall / ygoprodeck / generic
-  const entries = Object.entries(vData).filter(([, v]) => typeof v === 'number' && v != null);
-  const currency = source === 'scryfall'
-    ? (entries.some(([k]) => k.startsWith('EUR')) ? '€' : '$')
-    : '';
-  return { labels: entries.map(([k]) => k), values: entries.map(([, v]) => v), currency };
+  if (source === 'optcgapi') {
+    const pts = [];
+    if (vData.market != null) pts.push({ label: 'Market', val: vData.market });
+    return { labels: pts.map(p => p.label), values: pts.map(p => p.val), currency: '$' };
+  }
+  const marketVal = vData.market ?? vData.marketPrice ?? vData.inventoryPrice;
+  if (marketVal != null) {
+    return { labels: ['Market'], values: [marketVal], currency: '' };
+  }
+  const FIELD_LABELS = {
+    market: 'Market', usd: 'USD', usdFoil: 'Foil', eur: 'EUR', tix: 'Tix',
+    tcgplayerUsd: 'TCGplayer', cardmarketEur: 'Cardmarket',
+    ebayUsd: 'eBay', amazonUsd: 'Amazon', coolstuffincUsd: 'CSI',
+    cardmarketAvg7: '7d Avg', cardmarketAvg1: '1d Avg',
+    cardmarketAvg30: '30d Avg', cardmarketTrend: 'Today',
+    tcgplayerMarketUsd: 'TCGplayer',
+    inventoryPrice: 'Inventory Price', marketPrice: 'Market Price',
+  };
+  const rawEntries = Object.entries(vData).filter(([, v]) => typeof v === 'number' && v > 0);
+  const marketVal2 = vData.market;
+  const entries = rawEntries.filter(([k, v]) => {
+    if (k === 'marketPrice' && marketVal2 != null && Math.abs(v - marketVal2) < 0.001) return false;
+    return true;
+  });
+  const currency = (source === 'tcgplayer' || source === 'scryfall' || source === 'optcgapi') ? '$' : (source === 'cardmarket' || source === 'tcgdex') ? '€' : '';
+  return {
+    labels: entries.map(([k]) => FIELD_LABELS[k] || priceTrendFormatVariant(k)),
+    values: entries.map(([, v]) => v),
+    currency,
+  };
 }
 
 function priceTrendBuildStats(source, vData) {
   const stats = [];
   if (source === 'cardmarket') {
-    if (vData.averageSell != null) stats.push({ label: 'Avg Sell', value: `€${Number(vData.averageSell).toFixed(2)}` });
-    if (vData.low        != null) stats.push({ label: 'Low',      value: `€${Number(vData.low).toFixed(2)}` });
-    if (vData.trend      != null) stats.push({ label: 'Trend',    value: `€${Number(vData.trend).toFixed(2)}` });
-    if (vData.avg1       != null) stats.push({ label: '1d Avg',   value: `€${Number(vData.avg1).toFixed(2)}` });
-    if (vData.avg7       != null) stats.push({ label: '7d Avg',   value: `€${Number(vData.avg7).toFixed(2)}` });
-    if (vData.avg30      != null) stats.push({ label: '30d Avg',  value: `€${Number(vData.avg30).toFixed(2)}` });
+    if (vData.trend != null) stats.push({ label: 'Trend', value: `€${vData.trend.toFixed(2)}` });
+    if (vData.avg1 != null) stats.push({ label: '1d Avg', value: `€${vData.avg1.toFixed(2)}` });
+    if (vData.avg7 != null) stats.push({ label: '7d Avg', value: `€${vData.avg7.toFixed(2)}` });
+    if (vData.avg30 != null) stats.push({ label: '30d Avg', value: `€${vData.avg30.toFixed(2)}` });
+  } else if ((source === 'tcgdex' || source === 'cardmarket') && priceTrendHasCardmarketAggregates(vData)) {
+    if (vData.cardmarketTrend != null) stats.push({ label: 'Trend', value: `€${vData.cardmarketTrend.toFixed(2)}` });
+    if (vData.cardmarketAvg1 != null) stats.push({ label: '1d Avg', value: `€${vData.cardmarketAvg1.toFixed(2)}` });
+    if (vData.cardmarketAvg7 != null) stats.push({ label: '7d Avg', value: `€${vData.cardmarketAvg7.toFixed(2)}` });
+    if (vData.cardmarketAvg30 != null) stats.push({ label: '30d Avg', value: `€${vData.cardmarketAvg30.toFixed(2)}` });
   } else if (source === 'tcgplayer') {
-    if (vData.market    != null) stats.push({ label: 'Market',     value: `$${Number(vData.market).toFixed(2)}` });
-    if (vData.low       != null) stats.push({ label: 'Low',        value: `$${Number(vData.low).toFixed(2)}` });
-    if (vData.mid       != null) stats.push({ label: 'Mid',        value: `$${Number(vData.mid).toFixed(2)}` });
-    if (vData.high      != null) stats.push({ label: 'High',       value: `$${Number(vData.high).toFixed(2)}` });
-    if (vData.directLow != null) stats.push({ label: 'Direct Low', value: `$${Number(vData.directLow).toFixed(2)}` });
+    if (vData.market != null) stats.push({ label: 'Market', value: `$${vData.market.toFixed(2)}` });
+    if (vData.low != null) stats.push({ label: 'Low', value: `$${vData.low.toFixed(2)}` });
+    if (vData.mid != null) stats.push({ label: 'Mid', value: `$${vData.mid.toFixed(2)}` });
+    if (vData.high != null) stats.push({ label: 'High', value: `$${vData.high.toFixed(2)}` });
+  } else if (source === 'optcgapi') {
+    if (vData.market != null) stats.push({ label: 'Market', value: `$${vData.market.toFixed(2)}` });
+    if (vData.inventoryPrice != null) stats.push({ label: 'Inventory', value: `$${vData.inventoryPrice.toFixed(2)}` });
   } else {
     Object.entries(vData)
       .filter(([, v]) => typeof v === 'number' && v != null)
@@ -228,8 +400,40 @@ function priceTrendBuildStats(source, vData) {
   return stats;
 }
 
-function priceTrendSourceLabel(s) {
-  return { cardmarket: 'Cardmarket', tcgplayer: 'TCGplayer', scryfall: 'Scryfall', ygoprodeck: 'YGOProDeck' }[s] || s;
+function priceTrendHasCardmarketAggregates(vData) {
+  return [
+    vData?.cardmarketAvg30,
+    vData?.cardmarketAvg7,
+    vData?.cardmarketAvg1,
+    vData?.cardmarketTrend,
+  ].some(value => typeof value === 'number' && value > 0);
+}
+
+function priceTrendIsLineSource(source, vData) {
+  if (source === 'cardmarket') return true;
+  if (source === 'tcgdex' && priceTrendHasCardmarketAggregates(vData)) return true;
+  return false;
+}
+
+function priceTrendGetLineStepSize(values = []) {
+  const numericValues = (values || []).filter(value => typeof value === 'number' && Number.isFinite(value));
+  if (!numericValues.length) return 0.01;
+  const min = Math.min(...numericValues);
+  const max = Math.max(...numericValues);
+  const range = Math.max(0, max - min);
+  if (range <= 0.05) return 0.01;
+  if (range <= 0.1) return 0.02;
+  if (range <= 0.25) return 0.05;
+  if (range <= 0.5) return 0.1;
+  return Math.max(0.01, Number((range / 5).toFixed(2)));
+}
+
+function priceTrendSourceLabel(s, sourceName) {
+  if (s === 'history' && sourceName) {
+    const label = sourceName.charAt(0).toUpperCase() + sourceName.slice(1);
+    return `${label}`;
+  }
+  return { tcgplayer: 'TCGplayer', cardmarket: 'Cardmarket' }[s] || s;
 }
 
 function priceTrendFormatDate(raw) {
@@ -250,6 +454,13 @@ function priceTrendFormatDate(raw) {
 }
 
 function priceTrendFormatVariant(v) {
+  const text = String(v || "");
+  const numberedMatch = text.match(/^(.+)-([a-z]{1,4}\d[\w-]*)$/i);
+  if (numberedMatch) {
+    const base = priceTrendFormatVariant(numberedMatch[1]);
+    const suffix = numberedMatch[2].toUpperCase();
+    return `${base} ${suffix}`;
+  }
   return String(v)
     .replace(/-/g, ' ')
     .replace(/([A-Z])/g, ' $1')

@@ -1,3 +1,126 @@
+// ────────────────────────────────────────────────────────────────────────────
+// SearchTab.js – Full updated version with Pokédex grid mode for Pokémon
+// ────────────────────────────────────────────────────────────────────────────
+
+const POKEMON_LIST_CACHE_KEY = 'loot.pokedex.list';
+const POKEMON_LIST_TTL = 86400000; // 24 hours
+
+async function fetchPokedexList() {
+  const cached = (() => {
+    try {
+      const data = JSON.parse(localStorage.getItem(POKEMON_LIST_CACHE_KEY) || 'null');
+      if (data && Array.isArray(data.list) && data.list.length && data.list[0]?.id && data.list[0]?.name) {
+        if (Date.now() - data.fetchedAt < POKEMON_LIST_TTL) return data.list;
+      }
+    } catch {}
+    return null;
+  })();
+  if (cached) return cached;
+
+  try {
+    const res = await fetch('https://pokeapi.co/api/v2/pokemon?limit=2000');
+    const json = await res.json();
+    
+    const regionalSuffixes = ['alola', 'galar', 'hisui', 'paldea'];
+    const excludeContains = ['mega', 'gigantamax', 'primal', 'origin', 'therian', 'eternal', 'totem', 'battle', 'dynamax'];
+    
+    const bases = [];
+    const regionals = [];
+    
+    for (const p of json.results) {
+      const name = p.name;
+      if (excludeContains.some(bad => name.includes(bad))) continue;
+      
+      const id = parseInt(p.url.split('/').filter(Boolean).pop(), 10);
+      
+      if (!name.includes('-')) {
+        const displayName = name.charAt(0).toUpperCase() + name.slice(1);
+        bases.push({ id, displayName, baseName: name });
+      } else {
+        const [base, suffix] = name.split('-');
+        if (regionalSuffixes.includes(suffix)) {
+          const regionMap = {
+            'alola': 'Alolan',
+            'galar': 'Galarian',
+            'hisui': 'Hisuian',
+            'paldea': 'Paldean'
+          };
+          const region = regionMap[suffix];
+          const baseCap = base.charAt(0).toUpperCase() + base.slice(1);
+          const displayName = `${region} ${baseCap}`;
+          regionals.push({ id, displayName, baseName: base, region });
+        }
+      }
+    }
+    
+    // Sort bases by Pokédex ID (ascending)
+    bases.sort((a, b) => a.id - b.id);
+    
+    // Regionals already sorted by base name then region
+    regionals.sort((a, b) => {
+      if (a.baseName !== b.baseName) return a.baseName.localeCompare(b.baseName);
+      return a.region.localeCompare(b.region);
+    });
+    
+    const finalList = [];
+    const usedBases = new Set();
+    for (const base of bases) {
+      finalList.push({ id: base.id, name: base.displayName });
+      usedBases.add(base.baseName);
+      const matchingRegionals = regionals.filter(r => r.baseName === base.baseName);
+      for (const reg of matchingRegionals) {
+        finalList.push({ id: reg.id, name: reg.displayName });
+      }
+    }
+    for (const reg of regionals) {
+      if (!usedBases.has(reg.baseName)) {
+        finalList.push({ id: reg.id, name: reg.displayName });
+      }
+    }
+    
+    // Deduplicate by name
+    const unique = new Map();
+    for (const item of finalList) {
+      if (!unique.has(item.name) || item.id < unique.get(item.name).id) {
+        unique.set(item.name, item);
+      }
+    }
+    const uniqueList = Array.from(unique.values());
+    
+    localStorage.setItem(POKEMON_LIST_CACHE_KEY, JSON.stringify({ list: uniqueList, fetchedAt: Date.now() }));
+    return uniqueList;
+  } catch (err) {
+    console.error('Failed to fetch Pokédex list:', err);
+    return [];
+  }
+}
+
+function PokemonImage({ id, name, isOwned }) {
+  const [src, setSrc] = React.useState(null);
+  const [error, setError] = React.useState(false);
+
+  React.useEffect(() => {
+    if (error) return;
+    const img = new Image();
+    const officialArt = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${id}.png`;
+    img.onload = () => setSrc(officialArt);
+    img.onerror = () => setError(true);
+    img.src = officialArt;
+  }, [id, error]);
+
+  if (error) return <div className="pokemon-picker-fallback">🐾</div>;
+  if (!src) return <div className="pokemon-picker-fallback" style={{ fontSize: '24px', color: 'var(--text2)' }}>⋯</div>;
+
+  return (
+    <img
+      src={src}
+      alt={name}
+      className={!isOwned ? "pokemon-image-silhouette" : ""}
+      style={{ width: '64px', height: '64px', objectFit: 'contain' }}
+    />
+  );
+}
+
 function SearchTab({
   searchGame,
   setSearchGame,
@@ -48,56 +171,97 @@ function SearchTab({
   onOpenCreateList,
   initialQuery,
   onInitialQueryConsumed,
+  ownedPokemonSet,
 }) {
-  const [globalSearchQuery, setGlobalSearchQuery] = useState('');
-  const [globalSearchGame, setGlobalSearchGame] = useState('All');
-  const [globalSearchLoading, setGlobalSearchLoading] = useState(false);
-  const [globalSearchError, setGlobalSearchError] = useState('');
-  const [globalSearchResults, setGlobalSearchResults] = useState([]);
-  const [globalSearchTotal, setGlobalSearchTotal] = useState(0);
-  const [globalSearchHasMore, setGlobalSearchHasMore] = useState(false);
-  const [globalSearchLoadingMore, setGlobalSearchLoadingMore] = useState(false);
-  const [globalSearchViewOpen, setGlobalSearchViewOpen] = useState(false);
-  const [advancedSearch, setAdvancedSearch] = useState(false);
-  const [cardAutoCompleteQuery, setCardAutoCompleteQuery] = useState('');
-  const [cardAutoCompleteOpen, setCardAutoCompleteOpen] = useState(false);
-  const [cardSuggestions, setCardSuggestions] = useState([]);
-  const [cardSuggestionsLoading, setCardSuggestionsLoading] = useState(false);
-  const [setAutoCompleteOpen, setSetAutoCompleteOpen] = useState(false);
-  const [setViewAutoCompleteOpen, setSetViewAutoCompleteOpen] = useState(false);
-  const globalSearchInFlightRef = useRef(false);
-  const globalSearchAbortRef = useRef(null);
-  const globalSearchRequestIdRef = useRef(0);
-  const cardSuggestAbortRef = useRef(null);
-  const cardSuggestCacheRef = useRef(new Map());
-  const cardSuggestPrefetchInFlightRef = useRef(new Set());
-  const cardSuggestRequestIdRef = useRef(0);
-  const lastCardSuggestRef = useRef({ q: '', results: [] });
+  const TCG_PICKER_LOGOS = {
+    MTG: 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ad/Magic_the_Gathering_2017.svg/1920px-Magic_the_Gathering_2017.svg.png',
+    'Pokémon': 'https://upload.wikimedia.org/wikipedia/commons/9/98/International_Pok%C3%A9mon_logo.svg',
+    Lorcana: 'https://upload.wikimedia.org/wikipedia/en/0/08/Disney_Lorcana_Logo.png',
+    'One Piece': 'https://upload.wikimedia.org/wikipedia/en/c/c2/One_Piece_Card_Game_logo.webp',
+    Riftbound: 'https://upload.wikimedia.org/wikipedia/en/2/2c/Riftbound_League_of_Legends_Trading_Card_Game_cover.png',
+  };
 
-  useEffect(() => {
+  // ── Global search state ──
+  const [globalSearchQuery, setGlobalSearchQuery] = React.useState('');
+  const [globalSearchGame, setGlobalSearchGame] = React.useState('All');
+  const [globalSearchLoading, setGlobalSearchLoading] = React.useState(false);
+  const [globalSearchError, setGlobalSearchError] = React.useState('');
+  const [globalSearchResults, setGlobalSearchResults] = React.useState([]);
+  const [globalSearchTotal, setGlobalSearchTotal] = React.useState(0);
+  const [globalSearchHasMore, setGlobalSearchHasMore] = React.useState(false);
+  const [globalSearchLoadingMore, setGlobalSearchLoadingMore] = React.useState(false);
+  const [globalSearchViewOpen, setGlobalSearchViewOpen] = React.useState(false);
+  const [selectedSearchGame, setSelectedSearchGame] = React.useState('');
+  const [cardAutoCompleteQuery, setCardAutoCompleteQuery] = React.useState('');
+  const [cardAutoCompleteOpen, setCardAutoCompleteOpen] = React.useState(false);
+  const [cardSuggestions, setCardSuggestions] = React.useState([]);
+  const [cardSuggestionsLoading, setCardSuggestionsLoading] = React.useState(false);
+  const [setAutoCompleteOpen, setSetAutoCompleteOpen] = React.useState(false);
+  const [setViewAutoCompleteOpen, setSetViewAutoCompleteOpen] = React.useState(false);
+  const [pokemonFilterText, setPokemonFilterText] = React.useState('');
+
+  // ── Pokédex mode state ──────────────────────────────────────────
+  const [pokedexMode, setPokedexMode] = React.useState(false);
+  const [pokedexOptions, setPokedexOptions] = React.useState([]);
+  const [pokedexLoading, setPokedexLoading] = React.useState(false);
+  const [selectedPokemon, setSelectedPokemon] = React.useState('');
+
+  // ── Refs for cancelling requests ────────────────────────────────
+  const globalSearchInFlightRef = React.useRef(false);
+  const globalSearchAbortRef = React.useRef(null);
+  const globalSearchRequestIdRef = React.useRef(0);
+  const cardSuggestAbortRef = React.useRef(null);
+  const cardSuggestCacheRef = React.useRef(new Map());
+  const cardSuggestPrefetchInFlightRef = React.useRef(new Set());
+  const cardSuggestRequestIdRef = React.useRef(0);
+  const lastCardSuggestRef = React.useRef({ q: '', results: [] });
+
+  const globalSearchResultsRef = React.useRef(globalSearchResults);
+  const fetchingRemainingRef = React.useRef(false);
+  const fetchRemainingAbortRef = React.useRef(null);
+  const fetchRemainingRequestIdRef = React.useRef(0);
+  const globalSearchHasMoreRef = React.useRef(false);
+  const globalSearchLoadingRef = React.useRef(false);
+
+  // Keep refs in sync with state
+  React.useEffect(() => { globalSearchResultsRef.current = globalSearchResults; }, [globalSearchResults]);
+  React.useEffect(() => { globalSearchHasMoreRef.current = globalSearchHasMore; }, [globalSearchHasMore]);
+  React.useEffect(() => { globalSearchLoadingRef.current = globalSearchLoading; }, [globalSearchLoading]);
+
+  // Cleanup on unmount
+  React.useEffect(() => {
     return () => {
-      if (globalSearchAbortRef.current) {
-        globalSearchAbortRef.current.abort();
-      }
-      if (cardSuggestAbortRef.current) {
-        cardSuggestAbortRef.current.abort();
-      }
+      if (globalSearchAbortRef.current) globalSearchAbortRef.current.abort();
+      if (cardSuggestAbortRef.current) cardSuggestAbortRef.current.abort();
+      if (fetchRemainingAbortRef.current) fetchRemainingAbortRef.current.abort();
       cardSuggestPrefetchInFlightRef.current.clear();
       setCardSuggestionsLoading(false);
       globalSearchInFlightRef.current = false;
+      fetchingRemainingRef.current = false;
     };
   }, []);
 
-  useEffect(() => {
+  // Load Pokémon list when Pokédex mode is enabled
+  React.useEffect(() => {
+    if (!pokedexMode || pokedexOptions.length) return;
+    setPokedexLoading(true);
+    fetchPokedexList().then(list => {
+      setPokedexOptions(list);
+      setPokedexLoading(false);
+    });
+  }, [pokedexMode, pokedexOptions.length]);
+
+  // Debounce query -> autocomplete
+  React.useEffect(() => {
     const q = globalSearchQuery.trim();
     const id = setTimeout(() => setCardAutoCompleteQuery(q), 90);
     return () => clearTimeout(id);
   }, [globalSearchQuery]);
 
-  useEffect(() => {
+  // Initial query from outside (if any)
+  React.useEffect(() => {
     if (!initialQuery) return;
     setGlobalSearchQuery(initialQuery);
-    // Small delay so the query state has settled before triggering search
     const id = setTimeout(() => {
       if (typeof onInitialQueryConsumed === 'function') onInitialQueryConsumed();
       setGlobalSearchViewOpen(true);
@@ -134,6 +298,7 @@ function SearchTab({
     return () => clearTimeout(id);
   }, [initialQuery]);
 
+  // ── Helper functions for autocomplete ──
   function getCachedPrefixSuggestions(cache, gameKey, q, maxItems = 8) {
     const normalizedQ = String(q || '').toLowerCase();
     for (let i = normalizedQ.length - 1; i >= 2; i -= 1) {
@@ -225,7 +390,8 @@ function SearchTab({
     }
   }
 
-  useEffect(() => {
+  // Autocomplete effect
+  React.useEffect(() => {
     const q = cardAutoCompleteQuery;
     const allGames = globalSearchGame === 'All';
     if (q.length < 2) {
@@ -297,6 +463,7 @@ function SearchTab({
     return () => controller.abort();
   }, [cardAutoCompleteQuery, globalSearchGame]);
 
+  // Set suggestions (computed values)
   const setSuggestions = (() => {
     const q = String(searchSetFilter || '').trim().toLowerCase();
     if (q.length < 1) return [];
@@ -329,6 +496,28 @@ function SearchTab({
     return suggestions;
   })();
 
+  const ownedCountsMap = React.useMemo(() => {
+    const map = new Map();
+    for (const set of filteredSearchSets || []) {
+      map.set(set.id, getOwnedCountForSet(set));
+    }
+    return map;
+  }, [filteredSearchSets, getOwnedCountForSet]);
+
+  const ownedPokedexCount = React.useMemo(() => {
+    if (!pokedexOptions.length) return { owned: 0, total: 0, percent: 0 };
+    let owned = 0;
+    for (const pokemon of pokedexOptions) {
+      const normalizedName = pokemon.name.toLowerCase();
+      if (ownedPokemonSet.has(normalizedName)) {
+        owned++;
+      }
+    }
+    const total = pokedexOptions.length;
+    const percent = total > 0 ? (owned / total) * 100 : 0;
+    return { owned, total, percent };
+  }, [pokedexOptions, ownedPokemonSet]);
+
   function mergeUniqueCards(existing, incoming) {
     const map = new Map();
     for (const card of existing || []) {
@@ -342,6 +531,7 @@ function SearchTab({
     return Array.from(map.values());
   }
 
+  // ── Global search functions ──
   async function runGlobalCardSearch() {
     if (globalSearchInFlightRef.current) return;
 
@@ -352,9 +542,9 @@ function SearchTab({
       return;
     }
 
-    if (globalSearchAbortRef.current) {
-      globalSearchAbortRef.current.abort();
-    }
+    if (globalSearchAbortRef.current) globalSearchAbortRef.current.abort();
+    if (fetchRemainingAbortRef.current) fetchRemainingAbortRef.current.abort();
+
     const requestId = ++globalSearchRequestIdRef.current;
     const controller = new AbortController();
     globalSearchAbortRef.current = controller;
@@ -367,17 +557,16 @@ function SearchTab({
     setGlobalSearchTotal(0);
     setGlobalSearchHasMore(false);
     setCardAutoCompleteOpen(false);
+
     try {
       const allGames = globalSearchGame === 'All';
       if (allGames) {
         const { results: merged, total, hasMore } = await API.searchCardsPaged(q, 'MTG', true, { signal: controller.signal }, 120, 0);
-
         if (requestId !== globalSearchRequestIdRef.current || controller.signal.aborted) return;
         const nextResults = mergeUniqueCards([], Array.isArray(merged) ? merged : []);
         setGlobalSearchResults(nextResults);
         setGlobalSearchTotal(Number(total) || nextResults.length);
         setGlobalSearchHasMore(!!hasMore);
-
         if (!nextResults.length) {
           setGlobalSearchError('No matching cards found. Try card name, set name, or a combined query like "Pikachu Base Set".');
         }
@@ -412,7 +601,11 @@ function SearchTab({
       globalSearchAbortRef.current.abort();
       globalSearchAbortRef.current = null;
     }
+    if (fetchRemainingAbortRef.current) {
+      fetchRemainingAbortRef.current.abort();
+    }
     globalSearchInFlightRef.current = false;
+    fetchingRemainingRef.current = false;
     setGlobalSearchQuery('');
     setGlobalSearchError('');
     setGlobalSearchResults([]);
@@ -423,46 +616,120 @@ function SearchTab({
     setGlobalSearchLoading(false);
   }
 
-  // Infinite-scroll loader: fetches the next page of the current query and
-  // appends to the result list. Guarded against concurrent invocations and
-  // request-id races with fresh searches.
   async function loadMoreGlobalSearchResults() {
-    if (globalSearchLoading || globalSearchLoadingMore || !globalSearchHasMore) return;
+    if (
+      globalSearchLoading ||
+      globalSearchLoadingMore ||
+      !globalSearchHasMore ||
+      fetchingRemainingRef.current
+    ) return;
+
     const q = globalSearchQuery.trim();
     if (!q) return;
     const offset = globalSearchResults.length;
     const reqId = globalSearchRequestIdRef.current;
     setGlobalSearchLoadingMore(true);
+
     try {
       const allGames = globalSearchGame === 'All';
       const payload = await API.searchCardsPaged(q, allGames ? 'MTG' : globalSearchGame, allGames, {}, 120, offset);
-      // Drop the result if the user started a new search in the meantime.
       if (reqId !== globalSearchRequestIdRef.current) return;
       const next = Array.isArray(payload?.results) ? payload.results : [];
-      if (next.length) {
-        setGlobalSearchResults((prev) => {
-          const seen = new Set(prev.map((c) => c.apiId || `${c.name}-${c.setCode}-${c.game}`));
-          const appended = prev.slice();
-          for (const card of next) {
-            const key = card.apiId || `${card.name}-${card.setCode}-${card.game}`;
-            if (!seen.has(key)) {
-              seen.add(key);
-              appended.push(card);
-            }
-          }
-          return appended;
-        });
+
+      if (!next.length) {
+        setGlobalSearchHasMore(false);
+        return;
       }
-      setGlobalSearchTotal(Number(payload?.total) || 0);
+
+      setGlobalSearchResults((prev) => {
+        const seen = new Set(prev.map((c) => c.apiId || `${c.name}-${c.setCode}-${c.game}`));
+        const appended = prev.slice();
+        for (const card of next) {
+          const key = card.apiId || `${card.name}-${card.setCode}-${card.game}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            appended.push(card);
+          }
+        }
+        return appended;
+      });
+
       setGlobalSearchHasMore(!!payload?.hasMore);
     } catch {
-      // Silently stop paginating on error; user can retry by scrolling again.
+      // silently stop
     } finally {
       if (reqId === globalSearchRequestIdRef.current) setGlobalSearchLoadingMore(false);
     }
   }
 
+  const loadMoreRef = React.useRef(loadMoreGlobalSearchResults);
+  React.useEffect(() => { loadMoreRef.current = loadMoreGlobalSearchResults; });
 
+  const stableLoadMore = React.useCallback(() => {
+    if (loadMoreRef.current) loadMoreRef.current();
+  }, []);
+
+  async function fetchRemainingAndUpdateVariants() {
+    if (!globalSearchHasMoreRef.current || globalSearchLoadingRef.current || !globalSearchQuery.trim()) return;
+    if (fetchingRemainingRef.current) return;
+
+    if (fetchRemainingAbortRef.current) fetchRemainingAbortRef.current.abort();
+
+    const q = globalSearchQuery.trim();
+    const allGames = globalSearchGame === 'All';
+    const reqId = globalSearchRequestIdRef.current;
+    const abortCtrl = new AbortController();
+    fetchRemainingAbortRef.current = abortCtrl;
+    fetchRemainingRequestIdRef.current = ++fetchRemainingRequestIdRef.current;
+    fetchingRemainingRef.current = true;
+
+    let accumulated = globalSearchResultsRef.current.slice();
+    let offset = accumulated.length;
+    let hasMore = true;
+
+    while (hasMore) {
+      if (abortCtrl.signal.aborted) break;
+      if (reqId !== globalSearchRequestIdRef.current) break;
+      try {
+        const payload = await API.searchCardsPaged(q, allGames ? 'MTG' : globalSearchGame, allGames, { signal: abortCtrl.signal }, 120, offset);
+        const next = Array.isArray(payload?.results) ? payload.results : [];
+        if (next.length) {
+          const seen = new Set(accumulated.map((c) => c.apiId || `${c.name}-${c.setCode}-${c.game}`));
+          for (const card of next) {
+            const key = card.apiId || `${card.name}-${card.setCode}-${card.game}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              accumulated.push(card);
+            }
+          }
+          setGlobalSearchResults(accumulated.slice());
+          if (typeof onVariantsReady === 'function') {
+            onVariantsReady(accumulated.slice());
+          }
+        }
+        hasMore = !!payload?.hasMore;
+        offset = accumulated.length;
+      } catch {
+        break;
+      }
+    }
+
+    if (!abortCtrl.signal.aborted && reqId === globalSearchRequestIdRef.current) {
+      setGlobalSearchHasMore(false);
+    }
+
+    fetchingRemainingRef.current = false;
+    fetchRemainingAbortRef.current = null;
+  }
+
+  const handleCardPreview = React.useCallback((card) => {
+    if (typeof onPreviewCard === 'function') {
+      onPreviewCard(card, globalSearchResultsRef.current);
+    }
+    fetchRemainingAndUpdateVariants();
+  }, [onPreviewCard, globalSearchQuery, globalSearchGame]);
+
+  // ── Set view helpers ──
   function changeSetsPage(nextPage) {
     if (typeof onSearchSetsPageChange === 'function') {
       onSearchSetsPageChange(nextPage);
@@ -481,9 +748,32 @@ function SearchTab({
     setTargetList(value);
   }
 
-  function handleAdvancedSearchToggle(enabled) {
-    setAdvancedSearch(enabled);
-    if (!enabled) setSelectedSearchSet('');
+  function handleSelectSearchGame(game) {
+    const nextGame = String(game || '');
+    if (!nextGame) return;
+    setSelectedSearchGame(nextGame);
+    setGlobalSearchGame(nextGame);
+    if (nextGame !== searchGame) {
+      resetSearchViewForSourceChange();
+      setSearchGame(nextGame);
+    }
+    setSelectedSearchSet('');
+    setSearchSetFilter('');
+    setSearchSetQuery('');
+    setPokedexMode(false);
+    setSelectedPokemon('');
+    setGlobalSearchViewOpen(false);
+  }
+
+  function handleBackToTcgPicker() {
+    setSelectedSearchSet('');
+    setSelectedSearchGame('');
+    setSearchSetFilter('');
+    setSearchSetQuery('');
+    setSetAutoCompleteOpen(false);
+    setPokedexMode(false);
+    setSelectedPokemon('');
+    setGlobalSearchViewOpen(false);
   }
 
   function handleSetSuggestionSelect(set) {
@@ -493,40 +783,6 @@ function SearchTab({
     setSelectedSearchSet(set.id);
   }
 
-  // When a card is clicked to preview, eagerly fetch any remaining search pages
-  // so the variant list in the modal is complete even if the user hasn't scrolled.
-  // Updates globalSearchResults in-place (keeps the scroll view in sync too) and
-  // calls onVariantsReady with the final merged list once all pages are done.
-  async function fetchRemainingAndUpdateVariants(startingResults) {
-    if (!globalSearchHasMore || globalSearchLoading || !globalSearchQuery.trim()) return;
-    const q = globalSearchQuery.trim();
-    const allGames = globalSearchGame === 'All';
-    const reqId = globalSearchRequestIdRef.current;
-    let accumulated = startingResults.slice();
-    let offset = accumulated.length;
-    let hasMore = true;
-    while (hasMore) {
-      try {
-        const payload = await API.searchCardsPaged(q, allGames ? 'MTG' : globalSearchGame, allGames, {}, 120, offset);
-        if (reqId !== globalSearchRequestIdRef.current) return; // new search started
-        const next = Array.isArray(payload?.results) ? payload.results : [];
-        if (next.length) {
-          const seen = new Set(accumulated.map(c => c.apiId || `${c.name}-${c.setCode}-${c.game}`));
-          for (const card of next) {
-            const key = card.apiId || `${card.name}-${card.setCode}-${card.game}`;
-            if (!seen.has(key)) { seen.add(key); accumulated.push(card); }
-          }
-          setGlobalSearchResults(accumulated.slice());
-          if (typeof onVariantsReady === 'function') onVariantsReady(accumulated.slice());
-        }
-        hasMore = !!payload?.hasMore;
-        offset = accumulated.length;
-      } catch {
-        break;
-      }
-    }
-  }
-
   function handleCardSuggestionSelect(card, querySetter, closeSetter) {
     if (!card) return;
     if (typeof querySetter === 'function') querySetter(String(card?.name || ''));
@@ -534,238 +790,493 @@ function SearchTab({
     if (typeof onPreviewCard === 'function') onPreviewCard(card);
   }
 
+  // ── Pokédex functions ──
+  function searchPokemonCards(name) {
+    if (!name) return;
+    setSelectedPokemon(name);
+    setGlobalSearchQuery(name);
+    setGlobalSearchGame('Pokémon');
+    setSelectedSearchSet('');
+    setGlobalSearchViewOpen(true);
+    runGlobalCardSearch();
+  }
+
+  function clearPokedexSelection() {
+    setSelectedPokemon('');
+    setGlobalSearchViewOpen(false);
+    setGlobalSearchResults([]);
+    setGlobalSearchQuery('');
+  }
+
+  async function fetchPokemonCards(name) {
+    if (!name) return;
+    
+    const requestId = ++globalSearchRequestIdRef.current;
+    const controller = new AbortController();
+    if (globalSearchAbortRef.current) globalSearchAbortRef.current.abort();
+    globalSearchAbortRef.current = controller;
+    
+    setGlobalSearchLoading(true);
+    setGlobalSearchError('');
+    
+    try {
+      const { results, total, hasMore } = await API.searchCardsPaged(
+        name,
+        'Pokémon',
+        false,
+        { signal: controller.signal },
+        120,
+        0
+      );
+      if (requestId !== globalSearchRequestIdRef.current) return;
+      const nextResults = Array.isArray(results) ? results : [];
+      setGlobalSearchResults(nextResults);
+      setGlobalSearchTotal(Number(total) || nextResults.length);
+      setGlobalSearchHasMore(!!hasMore);
+      if (!nextResults.length) {
+        setGlobalSearchError(`No cards found for ${name}.`);
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      if (requestId === globalSearchRequestIdRef.current) {
+        setGlobalSearchError('Failed to load cards.');
+        setGlobalSearchResults([]);
+      }
+    } finally {
+      if (requestId === globalSearchRequestIdRef.current) {
+        setGlobalSearchLoading(false);
+      }
+    }
+  }
+
+  // ── Render ──
   return (
     <>
-      <div className="toolbar">
-        <label className="search-toggle-inline" title="Enable to browse sets and filter within sets. Disable to use card name search.">
-          <span className="search-toggle-label">Advanced Search</span>
-          <span className="toggle">
-            <input type="checkbox" checked={advancedSearch} onChange={e => handleAdvancedSearchToggle(e.target.checked)} />
-            <span className="toggle-track"><span className="toggle-thumb" /></span>
-          </span>
-        </label>
-      </div>
-
-      {advancedSearch && !selectedSearchSet ? (
-        <div className="search-inline-filters">
-          <label className="search-inline-filter">
-            <span>Game</span>
-            <select value={searchGame} onChange={e => {
-              resetSearchViewForSourceChange();
-              setSearchGame(e.target.value);
-            }}>
-              {TCG_GAMES.map(g => <option key={g}>{g}</option>)}
-            </select>
-          </label>
-
-          <label className="search-inline-filter">
-            <span>Language</span>
-            <select value={searchSetLanguage} onChange={e => {
-              resetSearchViewForSourceChange();
-              setSearchSetLanguage(e.target.value);
-            }}>
-              {SET_LANGUAGES.map(lang => <option key={lang} value={lang}>{lang}</option>)}
-            </select>
-          </label>
-
-          <label className="search-inline-filter">
-            <span>Set Order</span>
-            <select value={searchSetsSort} onChange={e => setSearchSetsSort(e.target.value)}>
-              <option value="newest">Newest to Oldest</option>
-              <option value="oldest">Oldest to Newest</option>
-            </select>
-          </label>
-
-          <label className="search-inline-filter search-inline-filter-wide">
-            <span>Set Filter</span>
-            <div className="search-wrap">
-              <input
-                value={searchSetFilter}
-                onChange={e => setSearchSetFilter(e.target.value)}
-                onFocus={() => setSetAutoCompleteOpen(true)}
-                onBlur={() => setTimeout(() => setSetAutoCompleteOpen(false), 120)}
-                placeholder="Filter sets…"
-              />
-              {setAutoCompleteOpen && setSuggestions.length ? (
-                <div className="search-results">
-                  {setSuggestions.map((item, idx) => (
-                    <div
-                      key={`set-suggest-${idx}`}
-                      className="search-result-item"
-                      onMouseDown={() => handleSetSuggestionSelect(item.set)}
-                    >
-                      <div className="sri-info">
-                        <div className="sri-name">{item.label}</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          </label>
-        </div>
-      ) : null}
-
       {!selectedSearchSet ? (
-      <div className="folder-block autocomplete-panel" style={{ marginBottom: 12 }}>
-        <div className="folder-content">
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <div className="search-wrap" style={{ minWidth: 220, flex: 1 }}>
-              <input
-                className="search-input"
-                style={{ width: '100%' }}
-                value={globalSearchQuery}
-                onChange={e => setGlobalSearchQuery(e.target.value)}
-                onFocus={() => setCardAutoCompleteOpen(true)}
-                onBlur={() => setTimeout(() => setCardAutoCompleteOpen(false), 120)}
-                placeholder="Search card name, set name, or both (e.g. Charizard Base Set)"
-                onKeyDown={e => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    setCardAutoCompleteOpen(false);
-                    runGlobalCardSearch();
-                  } else if (e.key === 'Escape') {
-                    setCardAutoCompleteOpen(false);
-                  }
-                }}
-              />
-              {cardAutoCompleteOpen && (cardSuggestionsLoading || cardSuggestions.length || globalSearchQuery.trim()) ? (
-                <div className="search-results">
-                  {cardSuggestionsLoading ? (
-                    <div className="search-loading-row">
-                      <span className="search-loading-dot" />
-                      <span>Loading suggestions…</span>
-                    </div>
-                  ) : null}
-                  {cardSuggestions.map((card, idx) => (
-                    <div
-                      key={`card-suggest-${card.apiId || `${card.name}-${card.setCode}-${idx}`}`}
-                      className="search-result-item"
-                      onMouseDown={() => handleCardSuggestionSelect(card, setGlobalSearchQuery, setCardAutoCompleteOpen)}
-                    >
-                      {card?.imageUrl ? (
-                        <img className="sri-thumb" src={card.imageUrl} alt={card?.name || 'Card'} loading="lazy" />
-                      ) : (
-                        <div className="sri-thumb-ph">🃏</div>
-                      )}
-                      <div className="sri-info">
-                        <div className="sri-name">{card?.name || 'Unknown card'}</div>
-                        <div className="sri-sub">{[card?.game, card?.set, card?.setCode].filter(Boolean).join(' • ')}</div>
+        <div className="folder-block autocomplete-panel" style={{ marginBottom: 12 }}>
+          <div className="folder-content">
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <div className="search-wrap" style={{ minWidth: 220, flex: 1 }}>
+                <input
+                  className="search-input"
+                  style={{ width: '100%' }}
+                  value={globalSearchQuery}
+                  onChange={e => setGlobalSearchQuery(e.target.value)}
+                  onFocus={() => setCardAutoCompleteOpen(true)}
+                  onBlur={() => setTimeout(() => setCardAutoCompleteOpen(false), 120)}
+                  placeholder="Search card name, set name, or both (e.g. Charizard Base Set)"
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      setCardAutoCompleteOpen(false);
+                      runGlobalCardSearch();
+                    } else if (e.key === 'Escape') {
+                      setCardAutoCompleteOpen(false);
+                    }
+                  }}
+                />
+                {cardAutoCompleteOpen && (cardSuggestionsLoading || cardSuggestions.length || globalSearchQuery.trim()) ? (
+                  <div className="search-results">
+                    {cardSuggestionsLoading ? (
+                      <div className="search-loading-row">
+                        <span className="search-loading-dot" />
+                        <span>Loading suggestions…</span>
                       </div>
-                    </div>
-                  ))}
-                  {globalSearchQuery.trim() ? (
-                    <div
-                      className="search-result-item search-result-action"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        setCardAutoCompleteOpen(false);
-                        runGlobalCardSearch();
-                      }}
-                    >
-                      <div className="sri-thumb-ph" aria-hidden="true">⌕</div>
-                      <div className="sri-info">
-                        <div className="sri-name">Find all matches for “{globalSearchQuery.trim()}”</div>
+                    ) : null}
+                    {cardSuggestions.map((card, idx) => (
+                      <div
+                        key={`card-suggest-${card.apiId || `${card.name}-${card.setCode}-${idx}`}`}
+                        className="search-result-item"
+                        onMouseDown={() => handleCardSuggestionSelect(card, setGlobalSearchQuery, setCardAutoCompleteOpen)}
+                      >
+                        {card?.imageUrl ? (
+                          <img className="sri-thumb" src={card.imageUrl} alt={card?.name || 'Card'} loading="lazy" />
+                        ) : (
+                          <div className="sri-thumb-ph">🃏</div>
+                        )}
+                        <div className="sri-info">
+                          <div className="sri-name">{card?.name || 'Unknown card'}</div>
+                          <div className="sri-sub">{[card?.game, card?.set, card?.setCode].filter(Boolean).join(' • ')}</div>
+                        </div>
                       </div>
+                    ))}
+                    {globalSearchQuery.trim() ? (
+                      <div
+                        className="search-result-item search-result-action"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setCardAutoCompleteOpen(false);
+                          runGlobalCardSearch();
+                        }}
+                      >
+                        <div className="sri-thumb-ph" aria-hidden="true">⌕</div>
+                        <div className="sri-info">
+                          <div className="sri-name">Find all matches for “{globalSearchQuery.trim()}”</div>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+              <select
+                className="game-search-select"
+                style={{ width: 'auto', minWidth: 140 }}
+                value={globalSearchGame}
+                onChange={e => setGlobalSearchGame(e.target.value)}
+              >
+                <option value="All">All games</option>
+                {TCG_GAMES.map(g => <option key={`g-${g}`} value={g}>{g}</option>)}
+              </select>
+              <button className="btn-cancel" type="button" onClick={clearGlobalCardSearch} disabled={globalSearchLoading}>Clear</button>
+            </div>
+
+            {globalSearchError ? <div className="error-msg" style={{ marginTop: 8 }}>{globalSearchError}</div> : null}
+
+            {globalSearchViewOpen ? (
+              <div style={{ marginTop: 12 }}>
+                <div className="toolbar" style={{ alignItems:'center', marginBottom: 10 }}>
+                  <button className="btn-cancel" type="button" onClick={() => setGlobalSearchViewOpen(false)}>
+                    ← Back to card search
+                  </button>
+                  <div style={{ color: 'var(--text2)', fontSize: 12 }}>
+                    Card search results ({globalSearchResults.length}{globalSearchTotal > globalSearchResults.length ? ` of ${globalSearchTotal}` : ''})
+                  </div>
+                </div>
+                {globalSearchLoading ? (
+                  <div className="loading-ring" />
+                ) : globalSearchResults.length ? (
+                  <>
+                    <div className="card-grid">
+                      {globalSearchResults.map(card => (
+                        <SearchResultCard
+                          key={`global-${card.apiId || `${card.name}-${card.setCode}-${card.game}`}`}
+                          card={card}
+                          inList={isInList(card, targetList)}
+                          existingCard={getExistingCard ? getExistingCard(card, targetList) : null}
+                          listId={targetList}
+                          listName={lists.find(l => l.id === targetList)?.name || ''}
+                          onAdd={addCardToList}
+                          onRemove={removeCardFromList}
+                          onEdit={handleCardPreview}
+                          onPreview={handleCardPreview}
+                        />
+                      ))}
                     </div>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-            <select
-              className="game-search-select"
-              style={{ width: 'auto', minWidth: 140 }}
-              value={globalSearchGame}
-              onChange={e => setGlobalSearchGame(e.target.value)}
-            >
-              <option value="All">All games</option>
-              {TCG_GAMES.map(g => <option key={`g-${g}`} value={g}>{g}</option>)}
-            </select>
-            <button className="btn-cancel" type="button" onClick={clearGlobalCardSearch} disabled={globalSearchLoading}>Clear</button>
-          </div>
-
-          {globalSearchError ? <div className="error-msg" style={{ marginTop: 8 }}>{globalSearchError}</div> : null}
-
-          {globalSearchViewOpen ? (
-            <div style={{ marginTop: 12 }}>
-              <div className="toolbar" style={{ alignItems:'center', marginBottom: 10 }}>
-                <button className="btn-cancel" type="button" onClick={() => setGlobalSearchViewOpen(false)}>
-                  ← Back to card search
-                </button>
-                <div style={{ color: 'var(--text2)', fontSize: 12 }}>
-                  Card search results ({globalSearchResults.length}{globalSearchTotal > globalSearchResults.length ? ` of ${globalSearchTotal}` : ''})
-                </div>
-              </div>
-              {globalSearchLoading ? (
-              <div className="loading-ring" />
-              ) : globalSearchResults.length ? (
-              <>
-              <div className="card-grid">
-                {globalSearchResults.map(card => (
-                  <SearchResultCard
-                    key={`global-${card.apiId || `${card.name}-${card.setCode}-${card.game}`}`}
-                    card={card}
-                    inList={isInList(card, targetList)}
-                    existingCard={getExistingCard ? getExistingCard(card, targetList) : null}
-                    listId={targetList}
-                    listName={lists.find(l => l.id === targetList)?.name || ''}
-                    onAdd={addCardToList}
-                    onRemove={removeCardFromList}
-                    onEdit={card => { onPreviewCard(card, globalSearchResults); fetchRemainingAndUpdateVariants(globalSearchResults); }}
-                    onPreview={card => { onPreviewCard(card, globalSearchResults); fetchRemainingAndUpdateVariants(globalSearchResults); }}
-                  />
-                ))}
-              </div>
-              {globalSearchHasMore ? (
-                <SearchLoadMoreSentinel onVisible={loadMoreGlobalSearchResults} loading={globalSearchLoadingMore} />
-              ) : null}
-              </>
-              ) : <div className="empty"><div className="empty-icon">♣</div><h3>No cards found</h3><p>Try card name + set name for a tighter match.</p></div>}
-            </div>
-          ) : null}
-        </div>
-      </div>
-      ) : null}
-
-
-      {advancedSearch && !globalSearchViewOpen && !selectedSearchSet ? (
-        <>
-          <div style={{ marginTop: 16 }}>
-            {searchSwitchingGame || searchLoadingSets || !searchSetsAreCurrent ? <div className="loading-ring" /> : (
-              filteredSearchSets.length === 0 ? (
-                <div className="empty"><div className="empty-icon">♣</div><h3>No sets found</h3><p>Try changing game, language, or your set filter.</p></div>
-              ) : (
-                <div className="set-picker-grid">
-                  {filteredSearchSets.map(set => (
-                    <button
-                      key={set.id}
-                      type="button"
-                      className={`set-picker-card${set.iconUrl ? ' has-logo' : ''}`}
-                      style={set.iconUrl ? { '--set-bg': `url(${set.iconUrl})` } : undefined}
-                      onClick={() => setSelectedSearchSet(set.id)}
-                    >
-                      <div className="set-picker-title">{set.name || 'Unnamed set'}</div>
-                      <div className="set-picker-meta">{set.code || set.id || 'No code'}</div>
-                      <div className="set-picker-meta">{set.releaseDate || 'Release date unknown'}</div>
-                      <div className="set-picker-count">Owned: {getOwnedCountForSet(set)}{set.totalCards ? ` / ${set.totalCards}` : ''}</div>
-                    </button>
-                  ))}
-                </div>
-              )
-            )}
-            {!searchSwitchingGame && !searchLoadingSets && searchSetsAreCurrent && totalSearchSetPages > 1 ? (
-              <div className="pagination-row">
-                <button className="btn-cancel" onClick={() => changeSetsPage(searchSetsPage - 1)} disabled={searchSetsPage <= 1}>Prev</button>
-                <span className="pagination-label">Sets page {searchSetsPage} / {totalSearchSetPages}</span>
-                <button className="btn-cancel" onClick={() => changeSetsPage(Math.min(totalSearchSetPages, searchSetsPage + 1))} disabled={searchSetsPage >= totalSearchSetPages}>Next</button>
+                    {globalSearchHasMore ? (
+                      <SearchLoadMoreSentinel onVisible={stableLoadMore} loading={globalSearchLoadingMore} />
+                    ) : null}
+                  </>
+                ) : (
+                  <div className="empty"><div className="empty-icon">♣</div><h3>No cards found</h3><p>Try card name + set name for a tighter match.</p></div>
+                )}
               </div>
             ) : null}
           </div>
+        </div>
+      ) : null}
+
+      {!globalSearchViewOpen && !selectedSearchSet ? (
+        <>
+          <div className="search-inline-filters">
+            <label className="search-inline-filter">
+              <span>Language</span>
+              <select value={searchSetLanguage} onChange={e => {
+                resetSearchViewForSourceChange();
+                setSearchSetLanguage(e.target.value);
+                if (selectedSearchGame) setSearchGame(selectedSearchGame);
+              }}>
+                {SET_LANGUAGES.map(lang => <option key={lang} value={lang}>{lang}</option>)}
+              </select>
+            </label>
+
+            {selectedSearchGame ? (
+              <>
+                <label className="search-inline-filter">
+                  <span>Set Order</span>
+                  <select value={searchSetsSort} onChange={e => setSearchSetsSort(e.target.value)}>
+                    <option value="newest">Newest first</option>
+                    <option value="oldest">Oldest first</option>
+                    <option value="name_asc">Name A–Z</option>
+                    <option value="name_desc">Name Z–A</option>
+                  </select>
+                </label>
+
+                <label className="search-inline-filter search-inline-filter-wide">
+                  <span>Set/Card Filter</span>
+                  <div className="search-wrap">
+                    <input
+                      value={searchSetFilter}
+                      onChange={e => setSearchSetFilter(e.target.value)}
+                      onFocus={() => setSetAutoCompleteOpen(true)}
+                      onBlur={() => setTimeout(() => setSetAutoCompleteOpen(false), 120)}
+                      placeholder="Filter set names or card names..."
+                    />
+                    {setAutoCompleteOpen && setSuggestions.length ? (
+                      <div className="search-results">
+                        {setSuggestions.map((item, idx) => (
+                          <div
+                            key={`set-suggest-${idx}`}
+                            className="search-result-item"
+                            onMouseDown={() => handleSetSuggestionSelect(item.set)}
+                          >
+                            <div className="sri-info">
+                              <div className="sri-name">{item.label}</div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                </label>
+              </>
+            ) : null}
+          </div>
+
+          <div style={{ marginTop: 16 }}>
+            {!selectedSearchGame ? (
+              <div className="tcg-picker-grid">
+                {TCG_GAMES.map(game => (
+                  <button
+                    key={`tcg-picker-${game}`}
+                    type="button"
+                    className={`tcg-picker-card${selectedSearchGame === game ? ' is-active' : ''}`}
+                    onClick={() => handleSelectSearchGame(game)}
+                  >
+                    <div className="tcg-picker-thumb" aria-hidden="true">
+                      {TCG_PICKER_LOGOS[game] ? (
+                        <img
+                          src={TCG_PICKER_LOGOS[game]}
+                          alt=""
+                          loading="lazy"
+                          onError={(e) => {
+                            const thumb = e.currentTarget.closest('.tcg-picker-thumb');
+                            if (thumb) thumb.classList.add('is-broken');
+                          }}
+                        />
+                      ) : null}
+                      <div className="tcg-picker-fallback">{game}</div>
+                    </div>
+                    <div className="tcg-picker-name">{game}</div>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <>
+                <div className="toolbar" style={{ alignItems:'center', marginBottom: 10 }}>
+                  <button className="btn-cancel" type="button" onClick={handleBackToTcgPicker}>← Back to TCGs</button>
+                  <div className="search-view-title">{selectedSearchGame} {!pokedexMode ? 'sets' : 'Pokédex'}</div>
+
+                  {/* Filter input inside toolbar (only in Pokédex mode when no Pokémon selected) */}
+                  {selectedSearchGame === 'Pokémon' && pokedexMode && !selectedPokemon && (
+                    <div className="search-wrap" style={{ marginLeft: 'auto', marginRight: 8 }}>
+                      <input
+                        className="search-input"
+                        value={pokemonFilterText}
+                        onChange={e => setPokemonFilterText(e.target.value)}
+                        placeholder="Filter Pokémon…"
+                        style={{ width: 180 }}
+                      />
+                    </div>
+                  )}
+
+                  {selectedSearchGame === 'Pokémon' && (
+                    <button
+                      className="add-btn"
+                      type="button"
+                      onClick={() => {
+                        setPokedexMode(!pokedexMode);
+                        setSelectedPokemon('');
+                        setPokemonFilterText('');
+                        setGlobalSearchViewOpen(false);
+                        setGlobalSearchResults([]);
+                      }}
+                      style={{ marginLeft: (selectedSearchGame === 'Pokémon' && pokedexMode && !selectedPokemon) ? 0 : 'auto' }}
+                    >
+                      {pokedexMode ? '← Browse Sets' : 'Pokédex Search'}
+                    </button>
+                  )}
+                </div>
+
+                {!pokedexMode ? (
+                  searchSwitchingGame || searchLoadingSets || !searchSetsAreCurrent ? (
+                    <div className="loading-ring" />
+                  ) : filteredSearchSets.length === 0 ? (
+                    <div className="empty"><div className="empty-icon">♣</div><h3>No sets found</h3><p>Try changing language or your set/card filter.</p></div>
+                  ) : (
+                    <div className="set-picker-grid">
+                      {filteredSearchSets.map(set => (
+                        <button
+                          key={set.id}
+                          type="button"
+                          className="set-picker-card"
+                          onClick={() => setSelectedSearchSet(set.id)}
+                        >
+                          <div className="set-picker-thumb" aria-hidden="true">
+                            {set.iconUrl ? (
+                              <img
+                                src={set.iconUrl}
+                                alt=""
+                                loading="lazy"
+                                onError={(e) => {
+                                  const thumb = e.currentTarget.closest('.set-picker-thumb');
+                                  if (thumb) thumb.classList.add('is-broken');
+                                }}
+                              />
+                            ) : null}
+                            <div className="set-picker-fallback">{set.code || set.id || 'Set'}</div>
+                          </div>
+                          <div className="set-picker-body">
+                            <div className="set-picker-title">{set.englishName || set.name}</div>
+                            {set.englishName && set.name !== set.englishName && (
+                              <div className="set-picker-subtitle">{set.name}</div>
+                            )}
+                            <div className="set-picker-meta">{set.code || set.id || 'No code'}</div>
+                            <div className="set-picker-meta">{set.releaseDate || 'Release date unknown'}</div>
+                            <div className="set-picker-count">Owned: {ownedCountsMap.get(set.id) ?? 0}{set.totalCards ? ` / ${set.totalCards}` : ''}</div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )
+                ) : (
+                  // ── POKÉDEX MODE: searchable grid ──────────────────────────
+                  <div style={{ marginTop: 16 }}>
+                    {!selectedPokemon ? (
+                      <>
+                        {/* Completion indicator only (no filter input here) */}
+                        <div className="pokedex-completion-wrap" style={{ marginBottom: 16 }}>
+                          <div className="pokedex-completion-ring">
+                            <svg viewBox="0 0 36 36" className="pokedex-completion-svg">
+                              <path
+                                className="pokedex-completion-bg"
+                                d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                                fill="none"
+                                stroke="var(--border)"
+                                strokeWidth="3"
+                              />
+                              <path
+                                className="pokedex-completion-fill"
+                                d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                                fill="none"
+                                stroke="var(--gold)"
+                                strokeWidth="3"
+                                strokeDasharray={`${ownedPokedexCount.percent}, 100`}
+                                strokeLinecap="round"
+                              />
+                              <text x="18" y="20.5" className="pokedex-completion-text">
+                                {Math.round(ownedPokedexCount.percent)}%
+                              </text>
+                            </svg>
+                          </div>
+                          <div className="pokedex-completion-stats">
+                            <div className="pokedex-completion-label">Pokédex completion</div>
+                            <div className="pokedex-completion-count">
+                              {ownedPokedexCount.owned} / {ownedPokedexCount.total} species
+                            </div>
+                          </div>
+                        </div>
+
+                        {pokedexLoading && <div className="loading-ring" style={{ marginBottom: 16 }} />}
+
+                        {!pokedexLoading && pokedexOptions.length > 0 && (
+                          <div className="pokemon-picker-grid">
+                            {pokedexOptions
+                              .filter(item => item && item.name && item.name.toLowerCase().includes(pokemonFilterText.toLowerCase()))
+                              .map(({ id, name }) => {
+                                const isOwned = ownedPokemonSet.has(name.toLowerCase());
+                                return (
+                                  <button
+                                    key={id}
+                                    type="button"
+                                    className="pokemon-picker-card"
+                                    onClick={() => {
+                                      setSelectedPokemon(name);
+                                      setGlobalSearchLoading(true);
+                                      setGlobalSearchResults([]);
+                                      setGlobalSearchError('');
+                                      fetchPokemonCards(name);
+                                      setPokemonFilterText('');
+                                    }}
+                                  >
+                                    <div className="pokemon-picker-thumb">
+                                      <PokemonImage id={id} name={name} isOwned={isOwned} />
+                                    </div>
+                                    <div className="pokemon-picker-name">{name}</div>
+                                    <div className="pokemon-picker-number">#{id.toString().padStart(3, '0')}</div>
+                                  </button>
+                                );
+                              })}
+                          </div>
+                        )}
+                        {!pokedexLoading && pokedexOptions.filter(item => item.name.toLowerCase().includes(pokemonFilterText.toLowerCase())).length === 0 && (
+                          <div className="empty"><div className="empty-icon">🐾</div><h3>No Pokémon found</h3><p>Try a different name.</p></div>
+                        )}
+                      </>
+                    ) : (
+                      // Show cards for selected Pokémon
+                      <>
+                        <div className="toolbar" style={{ alignItems: 'center', marginBottom: 10 }}>
+                          <button
+                            className="btn-cancel"
+                            type="button"
+                            onClick={() => {
+                              setSelectedPokemon('');
+                              setGlobalSearchResults([]);
+                              setGlobalSearchError('');
+                            }}
+                          >
+                            ← Back to Pokédex
+                          </button>
+                          <button className="btn-cancel" type="button" onClick={handleBackToTcgPicker}>
+                            Back to TCGs
+                          </button>
+                          <div className="search-view-title">Cards matching “{selectedPokemon}”</div>
+                        </div>
+                        {globalSearchLoading ? (
+                          <div className="loading-ring" />
+                        ) : globalSearchResults.length ? (
+                          <div className="card-grid">
+                            {globalSearchResults.map(card => (
+                              <SearchResultCard
+                                key={`pokedex-${card.apiId || `${card.name}-${card.setCode}`}`}
+                                card={card}
+                                inList={isInList(card, targetList)}
+                                existingCard={getExistingCard ? getExistingCard(card, targetList) : null}
+                                listId={targetList}
+                                listName={lists.find(l => l.id === targetList)?.name || ''}
+                                onAdd={addCardToList}
+                                onRemove={removeCardFromList}
+                                onEdit={card => onPreviewCard(card, globalSearchResults)}
+                                onPreview={card => onPreviewCard(card, globalSearchResults)}
+                              />
+                            ))}
+                          </div>
+                        ) : globalSearchError ? (
+                          <div className="error-msg">{globalSearchError}</div>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {!pokedexMode && !searchSwitchingGame && !searchLoadingSets && searchSetsAreCurrent && totalSearchSetPages > 1 ? (
+                  <div className="pagination-row">
+                    <button className="btn-cancel" onClick={() => changeSetsPage(searchSetsPage - 1)} disabled={searchSetsPage <= 1}>Prev</button>
+                    <span className="pagination-label">Sets page {searchSetsPage} / {totalSearchSetPages}</span>
+                    <button className="btn-cancel" onClick={() => changeSetsPage(Math.min(totalSearchSetPages, searchSetsPage + 1))} disabled={searchSetsPage >= totalSearchSetPages}>Next</button>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
         </>
-      ) : (advancedSearch && !globalSearchViewOpen ? (
+      ) : null}
+
+      {!globalSearchViewOpen && selectedSearchSet ? (
         <>
           <div className="toolbar" style={{ alignItems:'center' }}>
             <button className="add-btn" type="button" onClick={onBackToSets}>← Back to sets</button>
+            <button className="btn-cancel" type="button" onClick={handleBackToTcgPicker}>Back to TCGs</button>
             <div className="search-view-title">{selectedSearchSetObj?.name || 'Selected Set'} {selectedSearchSetObj?.code ? `(${selectedSearchSetObj.code})` : ''}</div>
             <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               {(() => {
@@ -797,8 +1308,8 @@ function SearchTab({
                         className="search-result-item"
                         onMouseDown={() => handleCardSuggestionSelect(card, setSearchSetQuery, setSetViewAutoCompleteOpen)}
                       >
-                        {card?.imageUrl ? (
-                          <img className="sri-thumb" src={card.imageUrl} alt={card?.name || 'Card'} loading="lazy" />
+                        {card?.setLogo ? (
+                          <img className="sri-thumb" src={card.setLogo} alt={card?.name || 'Card'} loading="lazy" />
                         ) : (
                           <div className="sri-thumb-ph">🃏</div>
                         )}
@@ -837,8 +1348,9 @@ function SearchTab({
               filteredSearchCards.length === 0 ? (
                 <div className="empty"><div className="empty-icon">♣</div><h3>No cards in this set</h3><p>Try a different filter or go back and select another set.</p></div>
               ) : (
-                <div className="card-grid">
-                  {filteredSearchCards.map(card => (
+                <VirtualCardGrid
+                  cards={filteredSearchCards}
+                  renderCard={(card) => (
                     <SearchResultCard key={card.apiId || `${card.name}-${card.setCode}`}
                       card={card}
                       inList={isInList(card, targetList)}
@@ -850,23 +1362,63 @@ function SearchTab({
                       onEdit={card => onPreviewCard(card, filteredSearchCards)}
                       onPreview={card => onPreviewCard(card, filteredSearchCards)}
                     />
-                  ))}
-                </div>
+                  )}
+                />
               )
             )}
           </div>
         </>
-      ) : null)}
-
+      ) : null}
     </>
   );
 }
 
-// Sentinel element that triggers `onVisible` when it intersects the viewport.
-// Used for infinite-scroll pagination in the global card search view.
+// ── VirtualCardGrid ─────────────────────────────────────────────────
+const VIRTUAL_PAGE_SIZE = 40;
+
+function VirtualCardGrid({ cards, renderCard }) {
+  const [visibleCount, setVisibleCount] = React.useState(VIRTUAL_PAGE_SIZE);
+  const sentinelRef = React.useRef(null);
+
+  React.useEffect(() => {
+    setVisibleCount(VIRTUAL_PAGE_SIZE);
+  }, [cards]);
+
+  React.useEffect(() => {
+    if (!sentinelRef.current || typeof IntersectionObserver === 'undefined') return;
+    const node = sentinelRef.current;
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          setVisibleCount((prev) => Math.min(prev + VIRTUAL_PAGE_SIZE, cards.length));
+        }
+      }
+    }, { rootMargin: '300px 0px' });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [cards.length]);
+
+  const visible = cards.slice(0, visibleCount);
+  const hasMore = visibleCount < cards.length;
+
+  return (
+    <>
+      <div className="card-grid">
+        {visible.map(renderCard)}
+      </div>
+      {hasMore && (
+        <div ref={sentinelRef} style={{ padding: '16px 0', display: 'flex', justifyContent: 'center' }}>
+          <div className="loading-ring" />
+        </div>
+      )}
+    </>
+  );
+}
+
+// ── SearchLoadMoreSentinel ──────────────────────────────────────────
 function SearchLoadMoreSentinel({ onVisible, loading }) {
-  const ref = useRef(null);
-  useEffect(() => {
+  const ref = React.useRef(null);
+  React.useEffect(() => {
     if (!ref.current || typeof IntersectionObserver === 'undefined') return;
     const node = ref.current;
     const observer = new IntersectionObserver((entries) => {
