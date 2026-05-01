@@ -690,7 +690,7 @@ function App() {
           getExistingCard={findExistingCard}
           addCardToList={openAddCardConfirm}
           removeCardFromList={removeCardFromList}
-          onPreviewCard={setPreviewCard}
+          onPreviewCard={openPreview}
         />
       )}
 
@@ -734,7 +734,7 @@ function App() {
         <SocialsTab
           nickname={nickname}
           showToast={showToast}
-          onPreviewCard={setPreviewCard}
+          onPreviewCard={openPreview}
           newPostsCount={newPostsCount}
           onFeedViewed={() => {
             localStorage.setItem('loot.lastSeenPosts', new Date().toISOString());
