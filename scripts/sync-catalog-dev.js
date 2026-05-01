@@ -416,24 +416,29 @@ async function buildUpsertOperations(rawCard, writeCache = null) {
 
   const setCache = writeCache?.setKeys;
   const langCache = writeCache?.setLangKeys;
+  const setReleaseDateCache = writeCache?.setReleaseDateKeys;
   const langKey = setDoc.languageAvailability?.[0];
   const langCacheKey = langKey ? `${setDoc.setKey}:${langKey}` : null;
 
   const shouldWriteSetMeta = !(setCache instanceof Set) || !setCache.has(setDoc.setKey);
   const shouldWriteLang = langCacheKey && (!(langCache instanceof Set) || !langCache.has(langCacheKey));
+  const shouldBackfillSetReleaseDate = Boolean(setDoc.releaseDate)
+    && (!(setReleaseDateCache instanceof Set) || !setReleaseDateCache.has(setDoc.setKey));
 
-  if (shouldWriteSetMeta || shouldWriteLang) {
-    const setUpdate = compactUpdate({
+  if (shouldWriteSetMeta || shouldWriteLang || shouldBackfillSetReleaseDate) {
+    const setFields = compactObject({
       ...(shouldWriteSetMeta ? {
-        $set: compactObject({
-          game: setDoc.game,
-          setCode: setDoc.setCode,
-          setName: setDoc.setName,
-          releaseDate: setDoc.releaseDate,
-          providerSetIds: setDoc.providerSetIds,
-          ...(setDoc.setLogo ? { setLogo: setDoc.setLogo } : {}),
-        }),
+        game: setDoc.game,
+        setCode: setDoc.setCode,
+        setName: setDoc.setName,
+        providerSetIds: setDoc.providerSetIds,
+        ...(setDoc.setLogo ? { setLogo: setDoc.setLogo } : {}),
       } : {}),
+      ...(shouldWriteSetMeta || shouldBackfillSetReleaseDate ? { releaseDate: setDoc.releaseDate } : {}),
+    });
+
+    const setUpdate = compactUpdate({
+      ...(Object.keys(setFields).length ? { $set: setFields } : {}),
       $setOnInsert: { createdAt: new Date() },
       ...(shouldWriteLang && setDoc.languageAvailability?.length ? {
         $addToSet: { languageAvailability: { $each: setDoc.languageAvailability } },
@@ -449,6 +454,7 @@ async function buildUpsertOperations(rawCard, writeCache = null) {
     };
     if (shouldWriteSetMeta && setCache instanceof Set) setCache.add(setDoc.setKey);
     if (shouldWriteLang && langCache instanceof Set) langCache.add(langCacheKey);
+    if (shouldBackfillSetReleaseDate && setReleaseDateCache instanceof Set) setReleaseDateCache.add(setDoc.setKey);
   }
 
   const isEnglish = keys.language === "en";
@@ -537,7 +543,8 @@ async function buildUpsertOperations(rawCard, writeCache = null) {
   return operations;
 }
 
-async function executeBulkCollection(targetDb, collectionName, operations, config, stats, game) {
+async function executeBulkCollection(targetDb, collectionName, operations, config, stats, game, options = {}) {
+  const onChunkCompleted = typeof options.onChunkCompleted === "function" ? options.onChunkCompleted : null;
   const chunks = chunkArray(operations, config.bulkBatchSize);
   await processWithConcurrency(chunks, config.concurrency, async (chunk) => {
     let result = null;
@@ -552,6 +559,7 @@ async function executeBulkCollection(targetDb, collectionName, operations, confi
       if (!config.continueOnError) throw err;
     }
     bumpBulkWrite(stats, game, collectionName, chunk.length, result, errorCount);
+    if (onChunkCompleted) onChunkCompleted(chunk.length);
   });
 }
 
@@ -603,7 +611,7 @@ async function run() {
   console.log("──────────────────────────────────────────────────────────\n");
 
   const stats = newStats();
-  const writeCache = { setKeys: new Set(), setLangKeys: new Set() };
+  const writeCache = { setKeys: new Set(), setLangKeys: new Set(), setReleaseDateKeys: new Set() };
   const targetConn = config.dryRun ? null : await mongoose.createConnection(config.uri).asPromise();
   const targetDb = targetConn?.db;
   const fetchProgress = createProgressReporter("  -> fetching games:", config.games.length);
@@ -678,12 +686,30 @@ async function run() {
           }
         });
 
+        const totalBulkOps = setOps.length + cardOps.length + printingOps.length + variantOps.length;
+        const writeProgress = createProgressReporter(`  -> writing  ${game} ${batchLabel}:`, Math.max(1, totalBulkOps));
+        let writtenOps = 0;
+        const onChunkCompleted = (delta = 0) => {
+          writtenOps += Math.max(0, Number(delta) || 0);
+          writeProgress.render(Math.min(writtenOps, Math.max(1, totalBulkOps)));
+        };
+
+        if (totalBulkOps === 0) {
+          writeProgress.done("no-op");
+        } else {
+          writeProgress.render(0);
+        }
+
         await Promise.all([
-          executeBulkCollection(targetDb, "catalog_sets", setOps, config, stats, game),
-          executeBulkCollection(targetDb, "catalog_cards", cardOps, config, stats, game),
-          executeBulkCollection(targetDb, "catalog_printings", printingOps, config, stats, game),
-          executeBulkCollection(targetDb, "catalog_variants", variantOps, config, stats, game),
+          executeBulkCollection(targetDb, "catalog_sets", setOps, config, stats, game, { onChunkCompleted }),
+          executeBulkCollection(targetDb, "catalog_cards", cardOps, config, stats, game, { onChunkCompleted }),
+          executeBulkCollection(targetDb, "catalog_printings", printingOps, config, stats, game, { onChunkCompleted }),
+          executeBulkCollection(targetDb, "catalog_variants", variantOps, config, stats, game, { onChunkCompleted }),
         ]);
+
+        if (totalBulkOps > 0) {
+          writeProgress.done();
+        }
 
         stats.processed += processedForBatch;
         gameStats.processed += processedForBatch;

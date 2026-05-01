@@ -58,8 +58,25 @@ router.get("/api/users/search", async (req, res) => {
 
 router.get("/api/users/:userId", async (req, res) => {
   try {
-    const user = await User.findOne({ userId: req.params.userId }).lean();
-    if (!user) return res.status(404).json({ error: "User not found" });
+    const userId = String(req.params.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+
+    const user = await User.findOneAndUpdate(
+      { userId },
+      {
+        $setOnInsert: {
+          userId,
+          nickname: "",
+          nicknameLower: "",
+          profilePicture: "",
+          plan: "free",
+          scanCount: 0,
+          scanDate: "",
+        },
+      },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    ).lean();
+
     const today = new Date().toISOString().slice(0, 10);
     const scansUsedToday = user.scanDate === today ? (user.scanCount || 0) : 0;
     const scansLimit = user.plan === 'premium' ? 100 : 3;

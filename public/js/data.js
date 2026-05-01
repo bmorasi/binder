@@ -5,8 +5,8 @@ const LANGUAGES  = ['EN','DE','FR','IT','ES','PT','JP','KO','ZH','RU'];
 const SET_LANGUAGES = ['EN','JP','KO','ZH','FR','DE'];
 const TCG_GAMES  = ['Pokémon','One Piece','MTG','Lorcana','Riftbound'];
 const SEARCHABLE = new Set(['MTG','Pokémon','Lorcana']);
-const CLIENT_ID_KEY = 'tcg-vault-user-id';
-const CLIENT_ID_COOKIE = 'tcg-vault-uid';
+const CLIENT_ID_KEY = 'loot-user-id';
+const CLIENT_ID_COOKIE = 'loot-uid';
 
 function setClientIdCookie(id) {
   const exp = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toUTCString();
@@ -17,7 +17,7 @@ function setClientIdCookie(id) {
 }
 
 function getClientIdCookie() {
-  const m = document.cookie.match(/(?:^|;\s*)tcg-vault-uid=([^;]+)/);
+  const m = document.cookie.match(/(?:^|;\s*)loot-uid=([^;]+)/);
   return m ? decodeURIComponent(m[1]) : null;
 }
 
@@ -88,9 +88,10 @@ const API = {
   getLiveShareCards:      (code) => requestJson(`/api/share/${code}/cards`),
   addCardToLiveShare:     (code, card) => requestJson(`/api/share/${code}/cards`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(card) }),
   deleteCardFromLiveShare:(code, cardId) => requestJson(`/api/share/${code}/cards/${cardId}`, { method:'DELETE' }),
-  searchCards:  (q, game='MTG', allGames=false, options={}, limit='', offset='') => requestJson(appendQuery('/api/search-card', {
+  searchCards:  (q, game='MTG', allGames=false, options={}, limit='', offset='', lang='EN') => requestJson(appendQuery('/api/search-card', {
     q,
     game,
+    lang,
     allGames: allGames ? 'true' : '',
     limit: limit ? String(limit) : '',
     offset: offset ? String(offset) : '',
@@ -102,9 +103,10 @@ const API = {
     if (payload && Array.isArray(payload.results)) return payload.results;
     return [];
   }),
-  searchCardsPaged: (q, game='MTG', allGames=false, options={}, limit=120, offset=0) => requestJson(appendQuery('/api/search-card', {
+  searchCardsPaged: (q, game='MTG', allGames=false, options={}, limit=120, offset=0, lang='EN') => requestJson(appendQuery('/api/search-card', {
     q,
     game,
+    lang,
     allGames: allGames ? 'true' : '',
     limit: String(Math.max(1, Number(limit) || 120)),
     offset: String(Math.max(0, Number(offset) || 0)),

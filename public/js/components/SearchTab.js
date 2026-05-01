@@ -1225,9 +1225,6 @@ function SearchTab({
                           >
                             ← Back to Pokédex
                           </button>
-                          <button className="btn-cancel" type="button" onClick={handleBackToTcgPicker}>
-                            Back to TCGs
-                          </button>
                           <div className="search-view-title">Cards matching “{selectedPokemon}”</div>
                         </div>
                         {globalSearchLoading ? (

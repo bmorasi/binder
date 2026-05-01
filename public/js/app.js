@@ -1,6 +1,6 @@
 function App() {
   const { useState, useEffect } = React;
-  const STORAGE_KEY = `tcg-vault-state-${CLIENT_ID}`;
+  const STORAGE_KEY = `loot-state-${CLIENT_ID}`;
   const [tab, setTab] = useState(() => {
     try {
       const data = JSON.parse(localStorage.getItem(STORAGE_KEY));

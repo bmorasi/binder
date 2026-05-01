@@ -13,6 +13,51 @@ const COLLECTIONS = [
   { name: "catalog_variants", keyField: "variantKey" },
 ];
 
+const DEFAULT_RETRY_ATTEMPTS = 5;
+const DEFAULT_RETRY_BASE_DELAY_MS = 800;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableMongoError(err) {
+  const message = String(err?.message || "").toLowerCase();
+  if (!message) return false;
+  return [
+    "econnrefused",
+    "etimedout",
+    "timed out",
+    "connection",
+    "network",
+    "server selection",
+    "topology",
+    "closed",
+    "not primary",
+    "node is recovering",
+  ].some((token) => message.includes(token));
+}
+
+async function withRetry(task, { label = "operation", attempts = DEFAULT_RETRY_ATTEMPTS, baseDelayMs = DEFAULT_RETRY_BASE_DELAY_MS } = {}) {
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await task();
+    } catch (err) {
+      lastError = err;
+      const retryable = isRetryableMongoError(err);
+      if (!retryable || attempt >= attempts) break;
+
+      const jitter = Math.floor(Math.random() * 300);
+      const waitMs = baseDelayMs * (2 ** (attempt - 1)) + jitter;
+      console.warn(`[retry] ${label} failed (attempt ${attempt}/${attempts}): ${err.message}. Retrying in ${waitMs}ms...`);
+      await sleep(waitMs);
+    }
+  }
+
+  throw lastError;
+}
+
 function createProgressReporter(label, total) {
   const canRedraw = Boolean(process.stdout && process.stdout.isTTY);
   const safeTotal = Math.max(1, Number(total) || 1);
@@ -237,7 +282,10 @@ async function syncCollection({ srcDb, dstDb, collectionName, keyField, dryRun, 
       .map((doc) => doc?.[keyField])
       .filter((value) => value !== undefined && value !== null && String(value).trim() !== "");
 
-    const targetDocs = await targetCollection.find({ [keyField]: { $in: keys } }).toArray();
+    const targetDocs = await withRetry(
+      () => targetCollection.find({ [keyField]: { $in: keys } }).toArray(),
+      { label: `${collectionName} target lookup` },
+    );
     const targetByKey = new Map(targetDocs.map((doc) => [String(doc[keyField]), doc]));
 
     const operations = [];
@@ -267,7 +315,10 @@ async function syncCollection({ srcDb, dstDb, collectionName, keyField, dryRun, 
 
     if (!operations.length || dryRun) return;
 
-    const result = await targetCollection.bulkWrite(operations, { ordered: false });
+    const result = await withRetry(
+      () => targetCollection.bulkWrite(operations, { ordered: false }),
+      { label: `${collectionName} bulkWrite` },
+    );
     stats.inserted += Number(result?.upsertedCount || 0);
     stats.updated += Number(result?.modifiedCount || 0);
   }
@@ -309,8 +360,14 @@ async function run() {
   console.log("  Collections:", selectedCollections.map((entry) => entry.name).join(", "));
   console.log("──────────────────────────────────────────────────────────\n");
 
-  const sourceConn = await mongoose.createConnection(SOURCE_URI).asPromise();
-  const targetConn = await mongoose.createConnection(TARGET_URI).asPromise();
+  const sourceConn = await withRetry(
+    () => mongoose.createConnection(SOURCE_URI).asPromise(),
+    { label: "connect source", attempts: 6, baseDelayMs: 1000 },
+  );
+  const targetConn = await withRetry(
+    () => mongoose.createConnection(TARGET_URI).asPromise(),
+    { label: "connect target", attempts: 6, baseDelayMs: 1000 },
+  );
 
   try {
     const sourceDb = sourceConn.db;
@@ -318,7 +375,10 @@ async function run() {
 
     const docCounts = await Promise.all(
       selectedCollections.map(async (entry) => {
-        const count = await sourceDb.collection(entry.name).countDocuments(query);
+        const count = await withRetry(
+          () => sourceDb.collection(entry.name).countDocuments(query),
+          { label: `${entry.name} countDocuments` },
+        );
         return { name: entry.name, count };
       }),
     );

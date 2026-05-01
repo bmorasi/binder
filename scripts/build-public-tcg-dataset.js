@@ -46,6 +46,7 @@ const POKEMON_LOCALES = [
   { locale: 'pt', language: 'PT' },
   { locale: 'ja', language: 'JP' },
   { locale: 'ko', language: 'KO' },
+  { locale: 'zh-cn', language: 'ZH' },
   { locale: 'zh-tw', language: 'ZH' },
 ];
 
@@ -510,15 +511,26 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
   await processWithConcurrency(allSets, setConcurrency, async (set, idx) => {
     console.log(`[Pokémon] (${idx + 1}/${allSets.length}) Processing set: ${set.id} – ${set.name}`);
     let addedCount = 0;
+    let resolvedSetReleaseDate = String(set.releaseDate || '').trim();
 
     // English set details (needed for card mapping)
     let enSetDetail = { cards: [] };
     try {
       enSetDetail = await fetchJson(`https://api.tcgdex.net/v2/en/sets/${set.id}`);
       if (!enSetDetail.cards) enSetDetail = { cards: [] };
+      if (!resolvedSetReleaseDate && enSetDetail?.releaseDate) {
+        resolvedSetReleaseDate = String(enSetDetail.releaseDate).trim();
+      }
     } catch (err) {
       if (!err.message.includes('404')) {
         console.warn(`  → English set details not available: ${err.message}`);
+      }
+    }
+
+    if (resolvedSetReleaseDate && !set.releaseDate) {
+      set.releaseDate = resolvedSetReleaseDate;
+      if (set.localizedReleaseDates && typeof set.localizedReleaseDates === 'object' && !set.localizedReleaseDates.EN) {
+        set.localizedReleaseDates.EN = resolvedSetReleaseDate;
       }
     }
 
@@ -570,7 +582,7 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
         setCode: set.id,
         setName: set.name,
         setLogo: set.logo,
-        releaseDate: set.releaseDate,
+        releaseDate: resolvedSetReleaseDate,
       }));
     };
 
@@ -591,6 +603,13 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
     await processWithConcurrency(NON_EN_LOCALES, localeConcurrency, async (localeConfig) => {
       try {
         const localeDetail = await fetchJson(`https://api.tcgdex.net/v2/${localeConfig.locale}/sets/${set.id}`);
+        if (!resolvedSetReleaseDate && localeDetail?.releaseDate) {
+          resolvedSetReleaseDate = String(localeDetail.releaseDate).trim();
+          set.releaseDate = resolvedSetReleaseDate;
+        }
+        if (resolvedSetReleaseDate && set.localizedReleaseDates && typeof set.localizedReleaseDates === 'object' && !set.localizedReleaseDates[localeConfig.language]) {
+          set.localizedReleaseDates[localeConfig.language] = resolvedSetReleaseDate;
+        }
         const localeCards = (localeDetail.cards || []).slice(0, perSetLimit);
         let matched = 0, standalone = 0;
         for (const c of localeCards) {
@@ -614,7 +633,7 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
               setCode: set.id,
               setName: set.name,        // using English primary name (can be changed later)
               setLogo: set.logo,
-              releaseDate: set.releaseDate,
+              releaseDate: resolvedSetReleaseDate,
             }));
             matched++;
           } else {
@@ -636,7 +655,7 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
               setCode: set.id,
               setName: set.name,
               setLogo: set.logo,
-              releaseDate: set.releaseDate,
+              releaseDate: resolvedSetReleaseDate,
             }));
             standalone++;
           }
