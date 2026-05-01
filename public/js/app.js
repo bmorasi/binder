@@ -1,6 +1,8 @@
 function App() {
   const { useState, useEffect } = React;
   const STORAGE_KEY = `loot-state-${CLIENT_ID}`;
+  const settingsHydratedRef = React.useRef(false);
+  const settingsSaveTimerRef = React.useRef(null);
   const [tab, setTab] = useState(() => {
     try {
       const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -362,6 +364,78 @@ function App() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ tab, activeList, targetList, manualLists, theme, customTheme, currency }));
   }, [tab, activeList, targetList, manualLists, theme, customTheme, currency]);
 
+  // Load account-scoped settings from the server so they travel across devices.
+  useEffect(() => {
+    let cancelled = false;
+    let shouldSeedRemoteSettings = false;
+    API.getUserSettings()
+      .then((payload) => {
+        if (cancelled) return;
+        const settings = payload?.settings && typeof payload.settings === 'object' ? payload.settings : {};
+        shouldSeedRemoteSettings = Object.keys(settings).length === 0;
+
+        if (typeof settings.tab === 'string' && settings.tab) setTab(settings.tab);
+        if (typeof settings.activeList === 'string') setActiveList(settings.activeList);
+        if (typeof settings.targetList === 'string') setTargetList(settings.targetList);
+        if (Array.isArray(settings.manualLists)) setManualLists(settings.manualLists);
+        if (typeof settings.theme === 'string' && THEME_OPTIONS.some(option => option.id === settings.theme)) setTheme(settings.theme);
+        if (settings.customTheme && typeof settings.customTheme === 'object') setCustomTheme(normalizeCustomTheme(settings.customTheme));
+        if (typeof settings.currency === 'string' && ['usd','eur','gbp','jpy','cad','aud'].includes(settings.currency)) setCurrency(settings.currency);
+        if (typeof settings.tutorialDone === 'boolean') {
+          if (settings.tutorialDone) localStorage.setItem('loot.tutorialDone', '1');
+          else localStorage.removeItem('loot.tutorialDone');
+          setTutorialOpen(!settings.tutorialDone);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (cancelled) return;
+        settingsHydratedRef.current = true;
+        if (shouldSeedRemoteSettings) {
+          API.saveUserSettings({
+            tab,
+            activeList,
+            targetList,
+            manualLists,
+            theme,
+            customTheme,
+            currency,
+            tutorialDone: !tutorialOpen,
+          }).catch(() => {});
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist app settings to the account so linked devices share preferences.
+  useEffect(() => {
+    if (!settingsHydratedRef.current) return;
+    const settings = {
+      tab,
+      activeList,
+      targetList,
+      manualLists,
+      theme,
+      customTheme,
+      currency,
+      tutorialDone: !tutorialOpen,
+    };
+    if (settingsSaveTimerRef.current) clearTimeout(settingsSaveTimerRef.current);
+    settingsSaveTimerRef.current = setTimeout(() => {
+      API.saveUserSettings(settings).catch(() => {});
+    }, 450);
+
+    return () => {
+      if (settingsSaveTimerRef.current) {
+        clearTimeout(settingsSaveTimerRef.current);
+        settingsSaveTimerRef.current = null;
+      }
+    };
+  }, [tab, activeList, targetList, manualLists, theme, customTheme, currency, tutorialOpen]);
+
   // Fetch exchange rates from Frankfurter (free, no key). Rates are relative to 1 EUR.
   useEffect(() => {
     const RATES_KEY = 'loot.exchangeRates';
@@ -417,6 +491,14 @@ function App() {
     API.getUser(CLIENT_ID)
       .then((data) => {
         if (!data || data.error) return;
+        if (data.nickname && !String(nickname || '').trim()) {
+          saveNickname(data.nickname);
+          setNickname(data.nickname);
+        }
+        if (data.profilePicture && !String(profilePicture || '').trim()) {
+          saveProfilePicture(data.profilePicture);
+          setProfilePicture(data.profilePicture);
+        }
         window.LOOT_PLAN = (data.plan || 'free').toLowerCase();
       })
       .catch(() => {});

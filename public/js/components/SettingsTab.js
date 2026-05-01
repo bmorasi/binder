@@ -14,6 +14,7 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
   const [adoptInput, setAdoptInput] = useState('');
   const [adoptError, setAdoptError] = useState('');
   const [adoptLoading, setAdoptLoading] = useState(false);
+  const [adoptListChoice, setAdoptListChoice] = useState(null);
 
   async function handleGenerateLinkCode() {
     setLinkCodeLoading(true);
@@ -28,24 +29,63 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
     }
   }
 
-  async function handleAdoptCode(e) {
-    e.preventDefault();
-    const code = adoptInput.trim().toUpperCase();
-    if (!code) return;
+  async function submitAdoptCode(code, keepListKeys = null) {
     setAdoptError('');
     setAdoptLoading(true);
     try {
-      const result = await API.adoptLinkCode(code);
+      const result = await API.adoptLinkCode(code, keepListKeys);
       if (result.userId === CLIENT_ID) {
         setAdoptError('That code belongs to this account already.');
         return;
       }
+      setAdoptListChoice(null);
       adoptUserId(result.userId);
     } catch (err) {
-      setAdoptError(err.message || 'Invalid or expired code.');
+      const payload = err?.payload || null;
+      if (payload?.requiresListSelection && Array.isArray(payload.candidates)) {
+        const picked = payload.candidates.filter((c) => c.preselected).map((c) => c.key);
+        setAdoptListChoice({
+          code,
+          userId: payload.userId,
+          limit: Number(payload.limit || 0),
+          candidates: payload.candidates,
+          selectedKeys: picked,
+        });
+      } else {
+        setAdoptError(err.message || 'Invalid or expired code.');
+      }
     } finally {
       setAdoptLoading(false);
     }
+  }
+
+  async function handleAdoptCode(e) {
+    e.preventDefault();
+    const code = adoptInput.trim().toUpperCase();
+    if (!code) return;
+    await submitAdoptCode(code);
+  }
+
+  function toggleAdoptListChoice(key) {
+    setAdoptListChoice((prev) => {
+      if (!prev) return prev;
+      const selected = new Set(prev.selectedKeys || []);
+      if (selected.has(key)) selected.delete(key);
+      else selected.add(key);
+      return { ...prev, selectedKeys: Array.from(selected) };
+    });
+  }
+
+  function selectedAdoptListCount() {
+    if (!adoptListChoice) return 0;
+    const selected = new Set(adoptListChoice.selectedKeys || []);
+    const nameSet = new Set();
+    (adoptListChoice.candidates || []).forEach((candidate) => {
+      if (!selected.has(candidate.key)) return;
+      const name = String(candidate.name || '').trim().toLowerCase();
+      if (name) nameSet.add(name);
+    });
+    return nameSet.size;
   }
 
   const CUSTOM_THEME_FIELDS = [
@@ -376,6 +416,54 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
             </form>
             {adoptError && (
               <p style={{ marginTop: 8, fontSize: 12, color: 'var(--red)' }}>{adoptError}</p>
+            )}
+
+            {adoptListChoice && (
+              <div style={{ marginTop: 12, border: '1px solid var(--border)', borderRadius: 10, padding: 12, background: 'var(--bg)' }}>
+                <div style={{ fontSize: 12, color: 'var(--text2)', marginBottom: 8, lineHeight: 1.4 }}>
+                  This account merge has more lists than your plan allows. Choose which lists to keep.
+                </div>
+                <div style={{ fontSize: 12, marginBottom: 8, color: selectedAdoptListCount() > adoptListChoice.limit ? 'var(--red)' : 'var(--text3)' }}>
+                  Selected: {selectedAdoptListCount()} / {adoptListChoice.limit}
+                </div>
+                <div style={{ maxHeight: 220, overflowY: 'auto', display: 'grid', gap: 6, paddingRight: 4 }}>
+                  {adoptListChoice.candidates.map((c) => {
+                    const checked = (adoptListChoice.selectedKeys || []).includes(c.key);
+                    return (
+                      <label key={c.key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text2)' }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleAdoptListChoice(c.key)}
+                        />
+                        <span style={{ flex: 1 }}>
+                          {c.name || '(Unnamed list)'}
+                          <span style={{ color: 'var(--text3)', marginLeft: 6 }}>
+                            [{c.source}] {Number(c.cardCount || 0)} cards
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                  <button
+                    className="add-btn"
+                    type="button"
+                    disabled={adoptLoading || selectedAdoptListCount() > adoptListChoice.limit}
+                    onClick={() => submitAdoptCode(adoptListChoice.code, adoptListChoice.selectedKeys)}
+                  >
+                    {adoptLoading ? 'Linking…' : 'Continue With Selected Lists'}
+                  </button>
+                  <button
+                    className="btn-cancel"
+                    type="button"
+                    onClick={() => setAdoptListChoice(null)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
             )}
           </div>
 

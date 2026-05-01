@@ -42,13 +42,27 @@ function adoptUserId(newId) {
 
 const CLIENT_ID = getClientId();
 
-const NICKNAME_KEY = 'tcg-vault-nickname';
-function getNickname() { return localStorage.getItem(NICKNAME_KEY) || ''; }
-function saveNickname(name) { localStorage.setItem(NICKNAME_KEY, String(name || '').trim()); }
+const LEGACY_NICKNAME_KEY = 'tcg-vault-nickname';
+function getNicknameKey() { return `tcg-vault-nickname:${CLIENT_ID}`; }
+function getNickname() {
+  return localStorage.getItem(getNicknameKey()) || localStorage.getItem(LEGACY_NICKNAME_KEY) || '';
+}
+function saveNickname(name) {
+  const trimmed = String(name || '').trim();
+  localStorage.setItem(getNicknameKey(), trimmed);
+  if (localStorage.getItem(LEGACY_NICKNAME_KEY) !== null) localStorage.removeItem(LEGACY_NICKNAME_KEY);
+}
 
-const PROFILE_PICTURE_KEY = 'tcg-vault-profile-picture';
-function getProfilePicture() { return localStorage.getItem(PROFILE_PICTURE_KEY) || ''; }
-function saveProfilePicture(url) { localStorage.setItem(PROFILE_PICTURE_KEY, String(url || '')); }
+const LEGACY_PROFILE_PICTURE_KEY = 'tcg-vault-profile-picture';
+function getProfilePictureKey() { return `tcg-vault-profile-picture:${CLIENT_ID}`; }
+function getProfilePicture() {
+  return localStorage.getItem(getProfilePictureKey()) || localStorage.getItem(LEGACY_PROFILE_PICTURE_KEY) || '';
+}
+function saveProfilePicture(url) {
+  const safe = String(url || '');
+  localStorage.setItem(getProfilePictureKey(), safe);
+  if (localStorage.getItem(LEGACY_PROFILE_PICTURE_KEY) !== null) localStorage.removeItem(LEGACY_PROFILE_PICTURE_KEY);
+}
 
 function appendQuery(url, params = {}) {
   const q = new URLSearchParams();
@@ -70,7 +84,9 @@ async function requestJson(url, options = {}) {
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const err = data?.error || data?.message || res.statusText || 'Request failed';
-    throw new Error(err);
+    const wrapped = new Error(err);
+    wrapped.payload = data;
+    throw wrapped;
   }
   return data;
 }
@@ -208,6 +224,11 @@ const API = {
     body: JSON.stringify({ userId: CLIENT_ID, lists }),
   }),
   getMyLists: () => requestJson('/api/lists'),
+  getUserSettings: () => requestJson('/api/users/settings'),
+  saveUserSettings: (settings) => requestJson('/api/users/settings', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, settings: settings || {} }),
+  }),
   uploadListLogo: (file) => {
     const form = new FormData();
     form.append('logo', file);
@@ -353,9 +374,9 @@ const API = {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: CLIENT_ID }),
   }),
-  adoptLinkCode: (code) => requestJson('/api/account/adopt', {
+  adoptLinkCode: (code, keepListKeys = null) => requestJson('/api/account/adopt', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code }),
+    body: JSON.stringify({ code, fromUserId: CLIENT_ID, keepListKeys: Array.isArray(keepListKeys) ? keepListKeys : undefined }),
   }),
 };
 
