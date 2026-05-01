@@ -1,5 +1,5 @@
 window.APP_BRAND = {
-  appName: "YourAppName",
+  appName: "appName",
   tagline: "Your Digital Card Binder",
   supportEmail: "support@example.com",
 };
