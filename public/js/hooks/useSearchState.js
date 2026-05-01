@@ -1,4 +1,6 @@
 function useSearchState({ cards, isWishlistCard }) {
+  const { useState, useEffect, useRef, useMemo, useCallback } = React;
+
   const [searchGame, setSearchGame] = useState('MTG');
   const [searchSetLanguage, setSearchSetLanguage] = useState('EN');
   const [searchSets, setSearchSets] = useState([]);
@@ -18,8 +20,12 @@ function useSearchState({ cards, isWishlistCard }) {
   const searchSetsRequestRef = useRef(0);
   const searchCardsRequestRef = useRef(0);
 
+  // Guards against unnecessary refetches
+  const lastSetParamsRef = useRef('');
+  const loadingSetRef = useRef(false);
+
   async function loadSearchSets(game, lang, options = {}) {
-    const { resetSetFilter = true } = options;
+    const { resetSetFilter = false, query = '' } = options;
     const requestId = ++searchSetsRequestRef.current;
     searchCardsRequestRef.current += 1;
     setSearchSwitchingGame(true);
@@ -31,7 +37,7 @@ function useSearchState({ cards, isWishlistCard }) {
     setSelectedSearchSet('');
     setSearchSetCards([]);
     try {
-      const sets = await API.getSets(game, lang);
+      const sets = await API.getSets(game, lang, searchSetsSort, query);
       if (requestId !== searchSetsRequestRef.current) return;
       setSearchSets(Array.isArray(sets) ? sets : []);
       setSearchSetsSource({ game, lang });
@@ -104,7 +110,8 @@ function useSearchState({ cards, isWishlistCard }) {
     // Always refresh set list after leaving card view to avoid stale set data.
     setSearchSets([]);
     setSearchSetsSource({ game: '', lang: '' });
-    loadSearchSets(searchGame, searchSetLanguage);
+    loadSearchSets(searchGame, searchSetLanguage, { query: searchSetFilter });
+    //loadSearchSets(searchGame, searchSetLanguage);
   }
 
   function handleSearchSetsPageChange(nextPage) {
@@ -121,8 +128,7 @@ function useSearchState({ cards, isWishlistCard }) {
 
     const gamePrefix = {
       MTG: 'magic-the-gathering',
-        'Pokémon': 'pokemon',
-      'Yu-Gi-Oh!': 'yugioh',
+      'Pokémon': 'pokemon',
       Lorcana: 'lorcana',
       'One Piece': 'one-piece',
       Riftbound: 'riftbound',
@@ -135,14 +141,10 @@ function useSearchState({ cards, isWishlistCard }) {
     return `https://card-binder.com/products/${gamePrefix}-${slug}-booster-pack`;
   }
 
-  useEffect(() => {
-    if (!selectedSearchSet) return;
-    const selectedSet = searchSets.find(set => set.id === selectedSearchSet);
-    loadSearchSetCards(searchGame, selectedSet?.code || selectedSearchSet, searchSetLanguage, selectedSet?.name || '');
-  }, [cardsSort, cardsSortDir]);
+  // ── Effects ──
 
+   // Reset card-view when game/language changes
   useEffect(() => {
-    // Always reset card-view state when source game/language changes.
     searchCardsRequestRef.current += 1;
     setSelectedSearchSet('');
     setSearchSetCards([]);
@@ -151,61 +153,113 @@ function useSearchState({ cards, isWishlistCard }) {
     setSearchLoadingCards(false);
   }, [searchGame, searchSetLanguage]);
 
+  // Load sets when game/language changes
   useEffect(() => {
-    loadSearchSets(searchGame, searchSetLanguage);
-  }, [searchGame, searchSetLanguage]);
+    loadSearchSets(searchGame, searchSetLanguage, { query: searchSetFilter, resetSetFilter: true });
+  }, [searchGame, searchSetLanguage, searchSetFilter]);
 
+  // Load cards when a set is selected (with guard)
   useEffect(() => {
-    setSearchSetQuery('');
     if (!selectedSearchSet) {
       setSearchSetCards([]);
       setSearchLoadingCards(false);
+      lastSetParamsRef.current = '';   // ★ reset guard when leaving a set
       return;
     }
-    const selectedSet = searchSets.find(set => set.id === selectedSearchSet);
-    loadSearchSetCards(searchGame, selectedSet?.code || selectedSearchSet, searchSetLanguage, selectedSet?.name || '');
-  }, [selectedSearchSet]);
 
-  useEffect(() => {
-    if (!selectedSearchSet) return;
     const selectedSet = searchSets.find(set => set.id === selectedSearchSet);
     if (!selectedSet) return;
-    const buyUrl = getCardBinderUrl(searchGame, selectedSet.code || selectedSet.id, selectedSet.name);
-    if (!buyUrl) return;
-    if (validCardBinderUrls.has(buyUrl)) return;
 
-    const checkUrl = async () => {
-      try {
-        const res = await fetch(buyUrl, { method: 'HEAD', mode: 'no-cors' });
-        if (res.ok || res.status === 0) {
-          setValidCardBinderUrls(p => new Set([...p, buyUrl]));
-        }
-      } catch {
-        // URL is invalid or unreachable
+    const paramKey = JSON.stringify({
+      selectedSearchSet,
+      searchGame,
+      searchSetLanguage,
+    });
+
+  if (lastSetParamsRef.current === paramKey) return;
+    lastSetParamsRef.current = paramKey;
+
+    if (loadingSetRef.current) return;
+    loadingSetRef.current = true;
+    setSearchSetQuery('');
+
+    loadSearchSetCards(
+      searchGame,
+      selectedSet.code || selectedSearchSet,
+      searchSetLanguage,
+      selectedSet.name || ''
+    ).finally(() => { loadingSetRef.current = false; });
+  }, [selectedSearchSet, searchGame, searchSetLanguage, searchSets]);
+
+  // 🔁 Local sort – no network call, instant cards re‑order
+  useEffect(() => {
+    if (!selectedSearchSet || !searchSetCards.length) return;
+
+    const dir = cardsSortDir === 'desc' ? -1 : 1;
+    const sorted = [...searchSetCards].sort((a, b) => {
+      if (cardsSort === 'rarity') {
+        const rarityDiff = rarityRank(searchGame, a.rarity) - rarityRank(searchGame, b.rarity);
+        if (rarityDiff !== 0) return rarityDiff * dir;
+        return String(a.rarity || '').localeCompare(String(b.rarity || '')) * dir;
       }
-    };
-    checkUrl();
-  }, [selectedSearchSet, searchGame, searchSets, validCardBinderUrls]);
+      if (cardsSort === 'number') {
+        const aNum = parseInt(String(a.number || '').replace(/[^0-9]/g, ''), 10);
+        const bNum = parseInt(String(b.number || '').replace(/[^0-9]/g, ''), 10);
+        if (!Number.isNaN(aNum) && !Number.isNaN(bNum) && aNum !== bNum) return (aNum - bNum) * dir;
+        return String(a.number || '').localeCompare(String(b.number || '')) * dir;
+      }
+      return String(a[cardsSort] || '').localeCompare(String(b[cardsSort] || '')) * dir;
+    });
 
-  const filteredSearchSets = searchSets.filter(set => {
-    const q = searchSetFilter.toLowerCase();
-    return !q
-      || String(set.name || '').toLowerCase().includes(q)
-      || String(set.code || '').toLowerCase().includes(q);
-  });
+    setSearchSetCards(sorted);
+  }, [cardsSort, cardsSortDir, selectedSearchSet, searchGame]);
 
-  const sortedSearchSets = [...filteredSearchSets].sort((a, b) => {
-    const aTs = Number.isFinite(Date.parse(String(a?.releaseDate || ''))) ? Date.parse(String(a?.releaseDate || '')) : null;
-    const bTs = Number.isFinite(Date.parse(String(b?.releaseDate || ''))) ? Date.parse(String(b?.releaseDate || '')) : null;
+  // ── Derived data (all memoized for stability) ──
 
-    if (aTs !== null && bTs !== null && aTs !== bTs) {
-      return searchSetsSort === 'oldest' ? aTs - bTs : bTs - aTs;
+  const filteredSearchSets = useMemo(() =>
+    searchSets.filter(set => {
+      const q = searchSetFilter.toLowerCase();
+      return !q
+        || String(set.name || '').toLowerCase().includes(q)
+        || String(set.code || '').toLowerCase().includes(q);
+    }),
+    [searchSets, searchSetFilter]
+  );
+
+  const sortedSearchSets = useMemo(() => {
+    const sorted = [...filteredSearchSets];
+    const sortMode = searchSetsSort;
+
+    // Name A‑Z
+    if (sortMode === 'name_asc') {
+      sorted.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     }
-    if (aTs !== null && bTs === null) return -1;
-    if (aTs === null && bTs !== null) return 1;
-    return String(a?.name || '').localeCompare(String(b?.name || ''));
-  });
+    // Name Z‑A
+    else if (sortMode === 'name_desc') {
+      sorted.sort((a, b) => (b.name || '').localeCompare(a.name || ''));
+    }
+    // Newest / Oldest (by release date)
+    else if (sortMode === 'newest' || sortMode === 'oldest') {
+      sorted.sort((a, b) => {
+        const aTs = Number.isFinite(Date.parse(String(a?.releaseDate || ''))) ? Date.parse(String(a?.releaseDate || '')) : null;
+        const bTs = Number.isFinite(Date.parse(String(b?.releaseDate || ''))) ? Date.parse(String(b?.releaseDate || '')) : null;
+        if (aTs !== null && bTs !== null && aTs !== bTs) {
+          return sortMode === 'newest' ? bTs - aTs : aTs - bTs;
+        }
+        if (aTs !== null && bTs === null) return -1;
+        if (aTs === null && bTs !== null) return 1;
+        return (a.name || '').localeCompare(b.name || '');
+      });
+    }
+    // Fallback (should not happen)
+    else {
+      sorted.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    }
 
+    return sorted;
+  }, [filteredSearchSets, searchSetsSort]);
+
+  // Reset set-page when filters change
   useEffect(() => {
     setSearchSetsPage(1);
   }, [searchSetFilter, searchGame, searchSetLanguage, searchSetsSort]);
@@ -213,36 +267,54 @@ function useSearchState({ cards, isWishlistCard }) {
   const searchSetsAreCurrent =
     searchSetsSource.game === searchGame && searchSetsSource.lang === searchSetLanguage;
 
-  const selectedSearchSetObj = searchSets.find(set => set.id === selectedSearchSet);
+  const selectedSearchSetObj = useMemo(
+    () => searchSets.find(set => set.id === selectedSearchSet),
+    [searchSets, selectedSearchSet]
+  );
 
-  const collectionCardsForGame = cards.filter(card => card.game === searchGame && !isWishlistCard(card));
-  const ownedSetCounts = collectionCardsForGame.reduce((acc, card) => {
-    const codeKey = String(card.setCode || '').trim().toLowerCase();
-    const nameKey = String(card.set || '').trim().toLowerCase();
-    if (codeKey) acc.byCode.set(codeKey, (acc.byCode.get(codeKey) || 0) + 1);
-    if (nameKey) acc.byName.set(nameKey, (acc.byName.get(nameKey) || 0) + 1);
-    return acc;
-  }, { byCode: new Map(), byName: new Map() });
+  const collectionCardsForGame = useMemo(
+    () => cards.filter(card => card.game === searchGame && !isWishlistCard(card)),
+    [cards, searchGame, isWishlistCard]
+  );
 
-  function getOwnedCountForSet(set) {
+  const ownedSetCounts = useMemo(() => {
+    const byCode = new Map();
+    const byName = new Map();
+    for (const card of collectionCardsForGame) {
+      const codeKey = String(card.setCode || '').trim().toLowerCase();
+      const nameKey = String(card.set || '').trim().toLowerCase();
+      if (codeKey) byCode.set(codeKey, (byCode.get(codeKey) || 0) + 1);
+      if (nameKey) byName.set(nameKey, (byName.get(nameKey) || 0) + 1);
+    }
+    return { byCode, byName };
+  }, [collectionCardsForGame]);
+
+  const getOwnedCountForSet = useCallback((set) => {
     const codeKey = String(set?.code || set?.id || '').trim().toLowerCase();
     const nameKey = String(set?.name || '').trim().toLowerCase();
     if (codeKey && ownedSetCounts.byCode.has(codeKey)) return ownedSetCounts.byCode.get(codeKey) || 0;
     if (nameKey && ownedSetCounts.byName.has(nameKey)) return ownedSetCounts.byName.get(nameKey) || 0;
     return 0;
-  }
+  }, [ownedSetCounts]);
 
-  const filteredSearchCards = searchSetCards.filter(card => {
+  // ⭐ The key fix: filteredSearchCards keeps the same reference unless data or query changes
+  const filteredSearchCards = useMemo(() => {
     const q = searchSetQuery.toLowerCase();
-    const name = String(card?.name || '').toLowerCase();
-    const set = String(card?.set || '').toLowerCase();
-    return !q || name.includes(q) || set.includes(q);
-  });
+    if (!q) return searchSetCards;          // no filter → return stable reference
+    return searchSetCards.filter(card => {
+      const name = String(card?.name || '').toLowerCase();
+      const set = String(card?.set || '').toLowerCase();
+      return name.includes(q) || set.includes(q);
+    });
+  }, [searchSetCards, searchSetQuery]);
 
   const SEARCH_SETS_PER_PAGE = 24;
   const totalSearchSetPages = Math.max(1, Math.ceil(sortedSearchSets.length / SEARCH_SETS_PER_PAGE));
   const safeSearchSetsPage = Math.min(searchSetsPage, totalSearchSetPages);
-  const paginatedSearchSets = sortedSearchSets.slice((safeSearchSetsPage - 1) * SEARCH_SETS_PER_PAGE, safeSearchSetsPage * SEARCH_SETS_PER_PAGE);
+  const paginatedSearchSets = sortedSearchSets.slice(
+    (safeSearchSetsPage - 1) * SEARCH_SETS_PER_PAGE,
+    safeSearchSetsPage * SEARCH_SETS_PER_PAGE
+  );
 
   return {
     searchGame,

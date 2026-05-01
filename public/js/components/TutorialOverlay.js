@@ -13,7 +13,7 @@ const TUTORIAL_STEPS = [
   {
     icon: '🔍',
     title: 'Search',
-    body: 'Search across MTG, Pokémon, Yu-Gi-Oh!, Lorcana, Riftbound, and One Piece. Type a card name for a global search, or switch to Browse Sets to find every card in a specific set.',
+    body: 'Search across MTG, Pokémon, Lorcana, Riftbound, and One Piece. Type a card name for a global search, or switch to Browse Sets to find every card in a specific set.',
     tab: 'search',
   },
   {
@@ -41,7 +41,7 @@ const TUTORIAL_STEPS = [
   },
 ];
 
-const TUTORIAL_KEY = 'tcgvault.tutorialDone';
+const TUTORIAL_KEY = 'loot.tutorialDone';
 
 function TutorialOverlay({ onClose, onNavigate }) {
   const [step, setStep] = React.useState(0);

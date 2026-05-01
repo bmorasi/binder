@@ -150,6 +150,11 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 .tag-priority-med{background:#2a1e20;color:#e0a030;border:1px solid #4a3e4e}
 .tag-priority-low{background:var(--bg3);color:var(--text2);border:1px solid var(--border)}
 .tag-price{background:#1e2a20;color:var(--green);border:1px solid #2e4a30}
+.tag-variant {
+  background: var(--purple, #9b7fe8);
+  color: #fff;
+  font-size: 10px;
+}
 .card-notes{font-size:10px;color:var(--text3);margin-top:5px;font-style:italic;line-height:1.4}
 .market-row{display:flex;gap:8px;margin-top:7px;flex-wrap:wrap}
 .market-link{font-size:10px;color:var(--gold);text-decoration:none;font-family:'DM Mono';opacity:.65;transition:opacity .15s}
@@ -173,10 +178,23 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 .set-pill:hover{border-color:var(--gold);color:var(--text);background:var(--bg4)}
 .set-pill.active{background:var(--gold);color:#000;border-color:var(--gold2)}
 .set-picker-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
-.set-picker-card{background:var(--bg2);border:1px solid var(--border);border-radius:var(--r);padding:12px;cursor:pointer;text-align:left;transition:all .15s;color:var(--text);position:relative;overflow:hidden;isolation:isolate}
-.set-picker-card:hover{border-color:var(--gold);transform:translateY(-2px);background:var(--bg3)}
-.set-picker-card.has-logo{background-image:linear-gradient(rgba(15,17,23,.66),rgba(15,17,23,.78)),var(--set-bg);background-size:cover,contain;background-position:center,center;background-repeat:no-repeat,no-repeat}
-.set-picker-card.has-logo::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(15,17,23,.15),rgba(15,17,23,.32));z-index:-1;pointer-events:none}
+.tcg-picker-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.set-picker-card{background:linear-gradient(155deg,var(--bg2),#1a202d);border:1px solid var(--border);border-radius:var(--r);padding:0;cursor:pointer;text-align:left;transition:all .15s;color:var(--text);position:relative;overflow:hidden;display:flex;flex-direction:column}
+.set-picker-card:hover{border-color:var(--gold);transform:translateY(-2px);background:linear-gradient(155deg,#1b2232,var(--bg3))}
+.tcg-picker-card{background:linear-gradient(155deg,var(--bg2),#1a202d);border:1px solid var(--border);border-radius:var(--r);padding:0;cursor:pointer;text-align:left;transition:all .15s;color:var(--text);position:relative;overflow:hidden;display:flex;flex-direction:column}
+.tcg-picker-card:hover,.tcg-picker-card.is-active{border-color:var(--gold);transform:translateY(-2px);background:linear-gradient(155deg,#1b2232,var(--bg3))}
+.tcg-picker-thumb{position:relative;aspect-ratio:16/9;background:linear-gradient(180deg,#121724,#1b2232);display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--border);padding:16px}
+.tcg-picker-thumb img{width:100%;height:100%;object-fit:contain;display:block;filter:drop-shadow(0 2px 8px rgba(0,0,0,.35))}
+.tcg-picker-fallback{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:10px;text-align:center;font-size:14px;font-family:'DM Serif Display',serif;color:var(--gold2);letter-spacing:.02em}
+.tcg-picker-thumb.is-broken .tcg-picker-fallback{display:flex}
+.tcg-picker-thumb.is-broken img{display:none}
+.tcg-picker-name{padding:10px 12px 12px;text-align:center;font-size:13px;font-weight:600;color:var(--gold3);font-family:'DM Serif Display',serif;line-height:1.2}
+.set-picker-thumb{position:relative;aspect-ratio:16/9;background:linear-gradient(180deg,#121724,#1b2232);display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--border);padding:12px}
+.set-picker-thumb img{width:100%;height:100%;object-fit:cover;display:block;filter:drop-shadow(0 2px 8px rgba(0,0,0,.35))}
+.set-picker-fallback{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:10px;text-align:center;font-size:14px;font-family:'DM Serif Display',serif;color:var(--gold2);letter-spacing:.02em}
+.set-picker-thumb.is-broken .set-picker-fallback{display:flex}
+.set-picker-thumb.is-broken img{display:none}
+.set-picker-body{padding:10px 12px 12px}
 .set-picker-title{font-size:14px;font-weight:600;color:var(--gold3);line-height:1.3;font-family:'DM Serif Display',serif}
 .set-picker-meta{font-size:11px;color:var(--text3);margin-top:4px;font-family:'DM Mono',monospace}
 .set-picker-count{font-size:11px;color:var(--green);margin-top:8px;font-family:'DM Mono',monospace}
@@ -665,3 +683,125 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 }
 .undo-toast-btn:hover { background: rgba(77,163,255,0.12); }
 @media (max-width: 600px) { .undo-toast { bottom: 120px; } }
+
+.pokemon-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.pokemon-picker-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 8px;
+  cursor: pointer;
+  transition: border-color 0.2s, transform 0.1s;
+  text-align: center;
+}
+.pokemon-picker-card:hover {
+  border-color: var(--gold);
+  transform: scale(0.98);
+}
+
+.pokemon-picker-thumb {
+  width: 64px;
+  height: 64px;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg3);
+  border-radius: 32px;
+}
+
+.pokemon-picker-fallback {
+  font-size: 32px;
+}
+
+.pokemon-picker-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.pokemon-image-silhouette {
+  filter: brightness(0);         /* Turns the image completely black */
+  opacity: 0.3;                  /* Slight transparency for a ghosted look */
+  transition: filter 0.2s ease;
+}
+
+.pokemon-image-colored {
+  filter: brightness(1);
+  opacity: 1;
+  transition: filter 0.2s ease, opacity 0.2s ease;
+}
+
+.pokemon-picker-number {
+  font-size: 11px;
+  color: var(--text2);
+  margin-top: 4px;
+  font-family: monospace;
+}
+
+.pokedex-completion-wrap {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 24px;
+  background: var(--bg2);
+  border-radius: 20px;
+  padding: 16px;
+  border: 1px solid var(--border);
+}
+
+.pokedex-completion-ring {
+  width: 64px;
+  height: 64px;
+}
+
+.pokedex-completion-svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.pokedex-completion-text {
+  transform: rotate(90deg);
+  font-size: 6px;
+  font-weight: bold;
+  fill: var(--text);
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+
+.pokedex-completion-stats {
+  flex: 1;
+}
+
+.pokedex-completion-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text2);
+  margin-bottom: 4px;
+}
+
+.pokedex-completion-count {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--gold);
+}
+
+@media (max-width: 500px) {
+  .pokedex-completion-ring {
+    width: 48px;
+    height: 48px;
+  }
+  .pokedex-completion-count {
+    font-size: 16px;
+  }
+}

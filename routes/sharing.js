@@ -1,6 +1,7 @@
 // ─── Routes: Share codes + profile picture upload ─────────────────────────────
 
 const path   = require("path");
+const { randomUUID } = require("crypto");
 const { Router } = require("express");
 const { v4: uuidv4 } = require("uuid");
 const { Card, Share, ListModel } = require("../lib/db");
@@ -66,7 +67,7 @@ router.post("/api/profile-picture", profilePictureUpload.single("profilePicture"
     }
 
     const ext       = path.extname(req.file.originalname) || ".jpg";
-    const key       = `profile-${userId}-${Date.now()}${ext}`;
+    const key       = `profile-${userId}-${randomUUID()}${ext}`;
     const publicUrl = await uploadToR2(req.file.buffer, key, req.file.mimetype);
 
     await Share.updateMany({ userId, type: "profile" }, { $set: { profilePicture: publicUrl } });
