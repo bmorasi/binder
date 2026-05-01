@@ -1,15 +1,60 @@
 function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists = [], defaultListId = '', onAddCard, onRemoveCard }) {
   if (!card) return null;
 
-  // Strip known variant suffixes to find the base card name for grouping.
-  // "parallel art" must come before "parallel" so the longer form matches first.
-  const stripVariantSuffix = (name) => String(name || '')
-    .replace(/\s*\((alternate art|parallel art|parallel|red super alternate art|wanted|manga|showcase|overnumbered|signature)\)\s*/gi, '')
-    .trim();
+  const hasText = (value) => String(value || '').trim().length > 0;
+  const normalizeLang = (value) => String(value || 'EN').toUpperCase();
+  const normalizeType = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const baseApiId = (value) => String(value || '').split('@')[0].split('|')[0];
+  const variantAwareApiId = (value) => {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    const [base, scoped = ''] = raw.split('@');
+    if (!scoped) return base;
+    const pipeIdx = scoped.indexOf('|');
+    if (pipeIdx === -1) return base;
+    const variantTag = scoped.slice(pipeIdx + 1).trim();
+    return variantTag ? `${base}|${variantTag}` : base;
+  };
+  const normalizeName = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const resolveImageUrl = (candidate) => {
+    if (!candidate) return '';
+    const lang = String(candidate.language || 'EN').toLowerCase();
+    const fromMap = candidate.imageUrls && typeof candidate.imageUrls === 'object'
+      ? (candidate.imageUrls[lang] || candidate.imageUrls.en || candidate.imageUrls.EN || '')
+      : '';
+    return String(
+      candidate.imageUrl
+      || candidate.images?.normal
+      || candidate.images?.large
+      || candidate.images?.small
+      || fromMap
+      || ''
+    ).trim();
+  };
+
+  const isNonVariantParenthetical = (value) => {
+    const text = String(value || '').trim();
+    if (!text) return true;
+    // Keep collector-number / set-code style parentheticals as non-variant info.
+    if (/^\d+$/.test(text)) return true;
+    if (/^(?:[a-z]{1,4}\d{1,4}-\d{1,4}[a-z]?)$/i.test(text)) return true;
+    return false;
+  };
+
+  // Generic variant suffix stripping: removes variant-like trailing parentheticals
+  // across games (Parallel, Alternate Art, SP, future labels), while preserving
+  // non-variant trailing identifiers like (015) or (OP01-024).
+  const stripVariantSuffix = (name) => {
+    const source = String(name || '').trim();
+    if (!source) return '';
+    return source.replace(/\s*\(([^)]+)\)\s*/g, (full, inner) => {
+      return isNonVariantParenthetical(inner) ? full : ' ';
+    }).replace(/\s+/g, ' ').trim();
+  };
 
   // Key used to group sibling variants regardless of language.
   //   printKey → server-assigned stable print key (most reliable; set on all
-  //              Pokémon cards once the anchor fires, also on MTG/YGO).
+  //              Pokémon cards once the anchor fires, also on MTG).
   //   MTG      → oracleId (same across all language prints of the same card)
   //   One Piece → apiId with @LANG suffix AND |variant-slug stripped, so
   //              "OP01-024", "OP01-024|parallel", "OP01-024|alternate-art"
@@ -17,6 +62,7 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   //   Fallback → English name + set
   const groupKeyFor = (c) => {
     if (!c) return '';
+    if (c.groupId) return String(c.groupId);
     if (c.printKey) return c.printKey;
     if (c.oracleId) return `oracle:${c.oracleId}`;
     const apiId = String(c.apiId || '');
@@ -30,11 +76,13 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   // ("sv3pt5-245@EN") for the same language into one entry, while keeping EN and
   // FR copies of the same print distinct.
   const cardPoolKey = (c) => {
+    const explicit = String(c?.cardId || '').trim();
+    if (explicit) return explicit;
     const raw = String(c?.apiId || '');
-    const base = raw.split('@')[0];
-    if (!base) return `${c?.name || ''}-${c?.setCode || c?.set || ''}`;
+    const variantScoped = variantAwareApiId(raw);
+    if (!variantScoped) return `${c?.name || ''}-${c?.setCode || c?.set || ''}`;
     const lang = String(c?.language || 'EN').toUpperCase();
-    return `${base}@${lang}`;
+    return `${variantScoped}@${lang}`;
   };
 
   // Compute sibling variants from the passed list (match by language-agnostic key,
@@ -43,26 +91,34 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   const cardSetCode = card.setCode || card.set || '';
   const cardGroupKey = groupKeyFor(card);
   const currentPoolKey = cardPoolKey(card);
+  const baseCardType = normalizeType(card.typeLine || card.type || card.card_type || '');
+  const baseCardNumber = String(card.number || card.localId || card.cardSetId || '').trim().toLowerCase();
+  const requiresTypeMatch = String(card.game || '').toLowerCase() === 'one piece';
 
-  // Build a merged pool: collection entries first (they have _id/quantity), then
-  // any search-result variants not already represented. This ensures collection
-  // siblings are always visible even when infinite-scroll hasn't loaded them yet.
+  // Build a merged pool with search-result variants first so ordering remains
+  // stable while collection state updates after add/remove.
   // cardPoolKey normalizes @LANG so "sv3pt5-245" and "sv3pt5-245@EN" collapse to one.
   const seenPoolKeys = new Set();
   const siblingPool = [];
-  for (const c of (allCards || [])) {
-    const k = cardPoolKey(c);
-    if (!seenPoolKeys.has(k)) { seenPoolKeys.add(k); siblingPool.push(c); }
-  }
   for (const v of (variants || [])) {
     const k = cardPoolKey(v);
     if (!seenPoolKeys.has(k)) { seenPoolKeys.add(k); siblingPool.push(v); }
   }
+  for (const c of (allCards || [])) {
+    const k = cardPoolKey(c);
+    if (!seenPoolKeys.has(k)) { seenPoolKeys.add(k); siblingPool.push(c); }
+  }
 
   const siblings = siblingPool.filter(v => {
-    if (groupKeyFor(v) === cardGroupKey) return true;
+      const candidateType = normalizeType(v.typeLine || v.type || v.card_type || '');
+      if (requiresTypeMatch && baseCardType && candidateType && baseCardType !== candidateType) return false;
+      if (groupKeyFor(v) === cardGroupKey) return true;
+      const candidateNumber = String(v.number || v.localId || v.cardSetId || '').trim().toLowerCase();
+      const sameNumber = !baseCardNumber || !candidateNumber || baseCardNumber === candidateNumber;
     return stripVariantSuffix(v.englishName || v.name) === baseCardName &&
-           (v.setCode || v.set || '') === cardSetCode;
+        (v.setCode || v.set || '') === cardSetCode &&
+        sameNumber &&
+        (!requiresTypeMatch || !baseCardType || !candidateType || baseCardType === candidateType);
   });
   // Ensure the current card is in the list (it might be from a collection, not search results)
   const allVariants = siblings.some(v => cardPoolKey(v) === currentPoolKey)
@@ -75,13 +131,18 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   // collection cards saved without suffix ("sv3pt5-245"), and checks language too.
   function findCollectionEntry(ac) {
     if (!ac) return null;
-    const acBase = String(ac.apiId || '').split('@')[0];
+    const acCardId = String(ac.cardId || '').trim();
+    if (acCardId) {
+      const byCardId = allCards.find(c => String(c.cardId || '').trim() === acCardId);
+      if (byCardId) return byCardId;
+    }
+    const acVariantScoped = variantAwareApiId(ac.apiId);
     const acLang = String(ac.language || 'EN').toUpperCase();
     return allCards.find(c => {
-      if (acBase && c.apiId) {
-        const cBase = String(c.apiId).split('@')[0];
+      if (acVariantScoped && c.apiId) {
+        const cVariantScoped = variantAwareApiId(c.apiId);
         const cLang = String(c.language || 'EN').toUpperCase();
-        return cBase === acBase && cLang === acLang;
+        return cVariantScoped === acVariantScoped && cLang === acLang;
       }
       return ac.name === c.name && (ac.set || ac.setCode) && (ac.set === c.set || ac.setCode === c.setCode) && ac.game === c.game;
     }) || null;
@@ -111,6 +172,8 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   const [localId, setLocalId] = useState(initial._id);
   const [linkReported, setLinkReported] = useState(false);
   const [linkReporting, setLinkReporting] = useState(false);
+  const [enrichedCard, setEnrichedCard] = useState(null);
+  const [enriching, setEnriching] = useState(false);
 
   // Reset all form state when the card prop changes (new card opened)
   useEffect(() => {
@@ -142,6 +205,161 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
     setLinkReported(false);
   }
 
+function chooseBestEnrichedCard(target, results) {
+  if (!Array.isArray(results) || !results.length) return null;
+  const targetApiId = String(target?.apiId || "").trim();
+  const targetPrintKey = String(target?.printKey || "").trim();
+  const targetLang = normalizeLang(target?.language);
+  const targetName = normalizeName(target?.name || target?.englishName);
+  const targetSetCode = String(target?.setCode || "").trim().toLowerCase();
+  const targetSet = String(target?.set || "").trim().toLowerCase();
+  const targetNumber = String(target?.number || "").trim().toLowerCase();
+
+  const scored = results.map((candidate) => {
+    let score = 0;
+    const candApiId = String(candidate?.apiId || "").trim();
+    const candLang = normalizeLang(candidate?.language);
+    const candName = normalizeName(candidate?.name || candidate?.englishName);
+    const candSetCode = String(candidate?.setCode || "").trim().toLowerCase();
+    const candSet = String(candidate?.set || "").trim().toLowerCase();
+    const candNumber = String(candidate?.number || "").trim().toLowerCase();
+    const candPrintKey = String(candidate?.printKey || "").trim();
+
+    // Exact variant match (apiId identical) → huge bonus
+    if (targetApiId && candApiId && targetApiId === candApiId) score += 500;
+    else if (targetApiId && candApiId) {
+      // Base match (same base id) → 120
+      if (baseApiId(targetApiId) === baseApiId(candApiId)) score += 120;
+    }
+    if (targetPrintKey && candPrintKey && targetPrintKey === candPrintKey) score += 100;
+    if (targetLang && candLang && targetLang === candLang) score += 20;
+    if (targetName && candName && targetName === candName) score += 40;
+    if (targetSetCode && candSetCode && targetSetCode === candSetCode) score += 18;
+    if (!targetSetCode && targetSet && candSet && targetSet === candSet) score += 12;
+    if (targetNumber && candNumber && targetNumber === candNumber) score += 14;
+    if (hasText(candidate?.typeLine)) score += 3;
+    if (hasText(candidate?.description)) score += 3;
+    const strongIdentityMatch =
+      (targetApiId && candApiId && targetApiId === candApiId) ||
+      (targetPrintKey && candPrintKey && targetPrintKey === candPrintKey) ||
+      (
+        targetSetCode && candSetCode && targetSetCode === candSetCode &&
+        targetNumber && candNumber && targetNumber === candNumber &&
+        (!targetLang || !candLang || targetLang === candLang)
+      );
+    return { candidate, score, strongIdentityMatch };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+    // Only accept if the best has a strong identity match and a positive score
+    return scored[0]?.strongIdentityMatch && scored[0]?.score > 0 ? scored[0].candidate : null;
+  }
+
+  // Fill sparse collection cards with catalog/search metadata for display only.
+  useEffect(() => {
+    let cancelled = false;
+    setEnrichedCard(null);
+
+    const needsEnrichment = !hasText(activeCard?.typeLine)
+      || !hasText(activeCard?.rarity)
+      || !hasText(activeCard?.number)
+      || !hasText(activeCard?.setCode)
+      || !hasText(activeCard?.description)
+      || !hasText(resolveImageUrl(activeCard));
+    if (!needsEnrichment || typeof API?.searchCards !== 'function') return;
+
+    const preciseQuery = [activeCard?.setCode || activeCard?.set, activeCard?.number]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    const fallbackQuery = [activeCard?.englishName || activeCard?.name, activeCard?.setCode || activeCard?.set, activeCard?.number]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    const query = preciseQuery || fallbackQuery;
+    if (!query) return;
+
+    (async () => {
+      setEnriching(true);
+      try {
+        let results = await API.searchCards(query, activeCard?.game || 'MTG', false);
+        let best = chooseBestEnrichedCard(displayCard, results);
+        if (!best && fallbackQuery && fallbackQuery !== query) {
+          results = await API.searchCards(fallbackQuery, activeCard?.game || 'MTG', false);
+          best = chooseBestEnrichedCard(displayCard, results);
+        }
+        if (cancelled) return;
+        setEnrichedCard(best || null);
+      } catch {
+        if (!cancelled) setEnrichedCard(null);
+      } finally {
+        if (!cancelled) setEnriching(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCard?.apiId, activeCard?.name, activeCard?.game, activeCard?.setCode, activeCard?.set, activeCard?.number, activeCard?.language]);
+
+  const displayCard = {
+    ...enrichedCard,
+    ...activeCard,
+    name: stripVariantSuffix(hasText(enrichedCard?.name) ? enrichedCard.name : (activeCard?.name || '')),
+    set: hasText(enrichedCard?.set) ? enrichedCard.set : (activeCard?.set || ''),
+    setCode: hasText(enrichedCard?.setCode) ? enrichedCard.setCode : (activeCard?.setCode || ''),
+    number: hasText(enrichedCard?.number) ? enrichedCard.number : (activeCard?.number || ''),
+    rarity: hasText(enrichedCard?.rarity) ? enrichedCard.rarity : (activeCard?.rarity || ''),
+    typeLine: hasText(enrichedCard?.typeLine) ? enrichedCard.typeLine : (activeCard?.typeLine || ''),
+    description: hasText(enrichedCard?.description) ? enrichedCard.description : (activeCard?.description || ''),
+    imageUrl: (enrichedCard && String(enrichedCard.apiId || "") === String(activeCard.apiId || "") ? resolveImageUrl(enrichedCard) : resolveImageUrl(activeCard)),
+    printKey: hasText(enrichedCard?.printKey) ? enrichedCard.printKey : (activeCard?.printKey || ''),
+    englishName: hasText(enrichedCard?.englishName) ? enrichedCard.englishName : (activeCard?.englishName || ''),
+    cardmarketUrl: hasText(enrichedCard?.cardmarketUrl) ? enrichedCard.cardmarketUrl : (activeCard?.cardmarketUrl || ''),
+    apiId: hasText(enrichedCard?.apiId) ? enrichedCard.apiId : (activeCard?.apiId || ''),
+    marketPrice: activeCard?.price ?? activeCard?.marketPrice ?? activeCard?.market_price ?? enrichedCard?.marketPrice ?? enrichedCard?.market_price ?? null,
+    marketPriceCurrency: activeCard?.marketPriceCurrency || activeCard?.market_price_currency || enrichedCard?.marketPriceCurrency || enrichedCard?.market_price_currency || '',
+    marketPriceSource: activeCard?.marketPriceSource || activeCard?.market_price_source || enrichedCard?.marketPriceSource || enrichedCard?.market_price_source || '',
+    // Pass priceHistory through so PriceTrend can render a time-series line chart.
+    // activeCard owns this — enrichedCard is a search result and won't have it.
+    priceHistory: activeCard?.priceHistory || null,
+    price: activeCard?.price || null,
+  };
+
+  const marketPriceNumber = Number(displayCard.marketPrice);
+  const marketPriceDisplay = Number.isFinite(marketPriceNumber) && marketPriceNumber > 0
+    ? `${String(displayCard.marketPriceCurrency || '$').trim() || '$'}${marketPriceNumber.toFixed(2)}${displayCard.marketPriceSource ? ` (${displayCard.marketPriceSource})` : ''}`
+    : '';
+
+  async function handleListChange(nextListId) {
+    const newListId = String(nextListId || '');
+    if (newListId === selectedListId) return;
+
+    const previousListId = selectedListId;
+    setSelectedListId(newListId);
+
+    // Only move persisted owned cards automatically.
+    if (!newListId || !localId || quantity <= 0 || typeof onAddCard !== 'function') return;
+
+    setAdding(true);
+    try {
+      const cardForMove = { ...activeCard, _id: localId };
+      const saved = await onAddCard(cardForMove, newListId, {
+        quantity: String(quantity),
+        condition,
+        priority,
+      });
+      if (!saved) {
+        setSelectedListId(previousListId);
+        return;
+      }
+      if (saved?._id) setLocalId(saved._id);
+      if (saved?.listId) setSelectedListId(saved.listId);
+    } finally {
+      setAdding(false);
+    }
+  }
+
   async function handleStep(newQty) {
     if (!selectedListId) return;
     setQuantity(newQty);
@@ -153,6 +371,7 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
         setLocalId(null);
       } else {
         const cardForAdd = localId ? { ...activeCard, _id: localId } : { ...activeCard, _id: undefined };
+
         const saved = typeof onAddCard === 'function' ? await onAddCard(cardForAdd, selectedListId, { quantity: String(newQty), condition, priority }) : null;
         if (saved?._id) setLocalId(saved._id);
       }
@@ -164,15 +383,15 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   const isWishlistTarget = !!selectedList?.isWishlist || String(selectedList?.name || '').toLowerCase() === 'wishlist';
 
   const cardmarketGamePath = {
-    MTG: 'Magic',
-    'Pokémon': 'Pokemon',
-    'Yu-Gi-Oh!': 'Yugioh',
-    Lorcana: 'Lorcana',
-    Riftbound: 'riftbound',
-    'One Piece': 'OnePiece',
-  }[activeCard.game] || 'Pokemon';
-  const cardmarketQuery = [activeCard.name, activeCard.setCode || activeCard.set].filter(Boolean).join(' ').trim();
-  const cardmarketUrl = activeCard.cardmarketUrl || `https://www.cardmarket.com/en/${cardmarketGamePath}/Products/Search?searchString=${encodeURIComponent(cardmarketQuery)}`;
+    MTG: 'Magic',         mtg: 'Magic',
+    'Pokémon': 'Pokemon', pokemon: 'Pokemon',
+    Lorcana: 'Lorcana',   lorcana: 'Lorcana',
+    Riftbound: 'Riftbound', riftbound: 'Riftbound',
+    'One Piece': 'OnePiece', onepiece: 'OnePiece',
+    }[displayCard.game] || 'Magic';
+
+  const cardmarketQuery = [displayCard.name, displayCard.setCode || displayCard.set].filter(Boolean).join(' ').trim();
+  const cardmarketUrl = displayCard.cardmarketUrl || `https://www.cardmarket.com/en/${cardmarketGamePath}/Products/Search?searchString=${encodeURIComponent(cardmarketQuery)}`;
 
   async function handleReportBrokenLink(e) {
     e.preventDefault();
@@ -183,9 +402,9 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          game: activeCard.game || '',
-          cardName: activeCard.name || '',
-          setCode: activeCard.setCode || activeCard.set || '',
+          game: displayCard.game || '',
+          cardName: displayCard.name || '',
+          setCode: displayCard.setCode || displayCard.set || '',
           cardmarketUrl,
         }),
       });
@@ -196,21 +415,21 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   }
 
   const details = [
-    { label: 'Name', value: activeCard.name },
-    { label: 'Set', value: activeCard.set },
-    { label: 'Set Code', value: activeCard.setCode },
-    { label: 'Number', value: activeCard.number },
-    { label: 'Rarity', value: activeCard.rarity },
-    { label: 'Type', value: activeCard.typeLine },
-    { label: 'Language', value: activeCard.language && activeCard.language !== 'EN' ? activeCard.language : '' },
-    { label: 'Image', value: activeCard.imageFallbackUsed ? `Fallback (${activeCard.imageFallbackLabel || activeCard.imageLanguage || 'EN'})` : '' },
-    { label: 'Foil', value: activeCard.foil ? 'Yes' : '' },
-    { label: 'Priority', value: activeCard.priority },
-    { label: 'Max Price', value: activeCard.maxPrice ? String(activeCard.maxPrice) : '' },
+    { label: 'Name', value: displayCard.name },
+    { label: 'Set', value: displayCard.set },
+    { label: 'Set Code', value: displayCard.setCode },
+    { label: 'Number', value: displayCard.number },
+    { label: 'Rarity', value: displayCard.rarity },
+    { label: 'Type', value: displayCard.typeLine },
+    { label: 'Language', value: displayCard.language && displayCard.language !== 'EN' ? displayCard.language : '' },
+    { label: 'Image', value: displayCard.imageFallbackUsed ? `Fallback (${displayCard.imageFallbackLabel || displayCard.imageLanguage || 'EN'})` : '' },
+    { label: 'Foil', value: displayCard.foil ? 'Yes' : '' },
+    { label: 'Priority', value: displayCard.priority },
+    { label: 'Max Price', value: displayCard.maxPrice ? String(displayCard.maxPrice) : '' },
   ].filter(item => String(item.value || '').trim());
 
-  const description = String(activeCard.description || '').trim();
-  const notes = String(activeCard.notes || '').trim();
+  const description = String(displayCard.description || '').trim();
+  const notes = String(displayCard.notes || '').trim();
 
   return (
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
@@ -303,7 +522,7 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
 
         <div className="card-details-content">
           <div className="card-details-image-wrap">
-            <CardImage card={activeCard} />
+            <CardImage card={displayCard} />
           </div>
 
           {typeof onAddCard === 'function' ? (
@@ -312,7 +531,7 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
             <div className="field-row">
               <div className="field">
                 <label>List</label>
-                <select value={selectedListId} onChange={e => setSelectedListId(e.target.value)}>
+                <select value={selectedListId} onChange={e => handleListChange(e.target.value)}>
                   <option value="">Select a list…</option>
                   {lists.map(list => <option key={list.id} value={list.id}>{list.name}</option>)}
                 </select>
@@ -348,7 +567,9 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
           </div>
         ) : null}
 
-          <PriceTrend card={activeCard} />
+          <PriceTrend card={displayCard} />
+
+          {enriching ? <div className="card-details-value" style={{ marginBottom: 8 }}>Loading full card metadata…</div> : null}
 
           <div className="card-details-grid">
             {details.map(item => (

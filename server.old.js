@@ -239,7 +239,6 @@ function matchTcgplayerCategory(categories, game) {
   const aliases = {
     MTG: ["magic", "magic the gathering"],
     "Pokémon": ["pokemon"],
-    "Yu-Gi-Oh!": ["yugioh", "yu gi oh"],
     Lorcana: ["lorcana"],
     "One Piece": ["one piece"],
     Riftbound: ["riftbound"],
@@ -1607,7 +1606,6 @@ function normalizeGameName(value) {
   if (!g) return "";
   if (g.includes("one piece") || g === "optcg") return "One Piece";
   if (g.includes("pokemon") || g.includes("pokémon")) return "Pokémon";
-  if (g.includes("yu-gi") || g.includes("yugioh")) return "Yu-Gi-Oh!";
   if (g.includes("magic") || g === "mtg") return "MTG";
   if (g.includes("lorcana")) return "Lorcana";
   if (g.includes("riftbound")) return "Riftbound";
@@ -2191,7 +2189,6 @@ const cmSlug = (s) =>
 const CM_GAME_PATH = {
   MTG: "Magic",
   "Pokémon": "Pokemon",
-  "Yu-Gi-Oh!": "YuGiOh",
   Lorcana: "Lorcana",
   Riftbound: "Riftbound",
   "One Piece": "OnePiece",

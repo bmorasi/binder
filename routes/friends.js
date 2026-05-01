@@ -3,6 +3,7 @@
 const { Router } = require("express");
 const { Friend, FriendRequest, User, Card, ListModel } = require("../lib/db");
 const { areFriends, sortPair, listFriendIds, pushNotification } = require("../lib/social");
+const { getIo } = require("../lib/socketIo");
 
 const router = Router();
 
@@ -25,6 +26,8 @@ router.post("/api/friends/request", async (req, res) => {
 
     const doc    = await FriendRequest.create({ fromUserId, toUserId, status: "pending" });
     const sender = await User.findOne({ userId: fromUserId }).lean();
+    const io = getIo();
+    if (io) io.to(toUserId).emit("notif:refresh");
     pushNotification(toUserId, "friend_request", {
       fromUserId,
       fromNickname:        sender?.nickname        || "",
@@ -44,18 +47,29 @@ router.post("/api/friends/respond", async (req, res) => {
     const accept    = !!req.body.accept;
     if (!requestId || !userId) return res.status(400).json({ error: "Missing parameters" });
 
-    const doc = await FriendRequest.findById(requestId);
-    if (!doc) return res.status(404).json({ error: "Request not found" });
-    if (doc.toUserId !== userId)   return res.status(403).json({ error: "Not the recipient" });
-    if (doc.status !== "pending")  return res.status(400).json({ error: "Request already handled" });
+    // Atomically transition status from "pending" → accepted/declined.
+    // The status:"pending" filter ensures only one concurrent response wins.
+    const newStatus = accept ? "accepted" : "declined";
+    const doc = await FriendRequest.findOneAndUpdate(
+      { _id: requestId, toUserId: userId, status: "pending" },
+      { $set: { status: newStatus } },
+      { returnDocument: "after" },
+    );
 
-    doc.status = accept ? "accepted" : "declined";
-    await doc.save();
+    if (!doc) {
+      // Distinguish between "not found / wrong recipient" and "already handled".
+      const existing = await FriendRequest.findById(requestId).lean();
+      if (!existing) return res.status(404).json({ error: "Request not found" });
+      if (existing.toUserId !== userId) return res.status(403).json({ error: "Not the recipient" });
+      return res.status(400).json({ error: "Request already handled" });
+    }
 
     if (accept) {
       const [a, b] = sortPair(doc.fromUserId, doc.toUserId);
       await Friend.updateOne({ userA: a, userB: b }, { $setOnInsert: { userA: a, userB: b } }, { upsert: true });
       const accepter = await User.findOne({ userId }).lean();
+      const io = getIo();
+      if (io) io.to(doc.fromUserId).emit("notif:refresh");
       pushNotification(doc.fromUserId, "friend_accepted", {
         byUserId:        userId,
         byNickname:      accepter?.nickname       || "",
