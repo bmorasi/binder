@@ -126,6 +126,8 @@ function SearchTab({
   setSearchGame,
   searchSetLanguage,
   setSearchSetLanguage,
+  onePieceSetCategory,
+  setOnePieceSetCategory,
   targetList,
   setTargetList,
   lists,
@@ -203,6 +205,14 @@ function SearchTab({
   const [pokedexOptions, setPokedexOptions] = React.useState([]);
   const [pokedexLoading, setPokedexLoading] = React.useState(false);
   const [selectedPokemon, setSelectedPokemon] = React.useState('');
+
+  function isOnePieceStarterSet(set = {}) {
+    const code = String(set?.code || set?.id || '').trim().toUpperCase();
+    const name = String(set?.name || set?.englishName || '').trim().toLowerCase();
+    if (/^ST-?\d{1,3}$/i.test(code)) return true;
+    if (name.includes('starter deck')) return true;
+    return false;
+  }
 
   // ── Refs for cancelling requests ────────────────────────────────
   const globalSearchInFlightRef = React.useRef(false);
@@ -465,7 +475,11 @@ function SearchTab({
   const setSuggestions = (() => {
     const q = String(searchSetFilter || '').trim().toLowerCase();
     if (q.length < 1) return [];
-    const source = Array.isArray(searchSets) ? searchSets : [];
+    const source = (Array.isArray(searchSets) ? searchSets : []).filter((set) => {
+      if (selectedSearchGame !== 'One Piece') return true;
+      const isStarter = isOnePieceStarterSet(set);
+      return onePieceSetCategory === 'starter-decks' ? isStarter : !isStarter;
+    });
     return source
       .filter((set) => String(set?.name || '').toLowerCase().includes(q) || String(set?.code || '').toLowerCase().includes(q))
       .slice(0, 8)
@@ -758,6 +772,7 @@ function SearchTab({
     setSelectedSearchSet('');
     setSearchSetFilter('');
     setSearchSetQuery('');
+    setOnePieceSetCategory('sets');
     setPokedexMode(false);
     setSelectedPokemon('');
     setGlobalSearchViewOpen(false);
@@ -1026,6 +1041,28 @@ function SearchTab({
                     ) : null}
                   </div>
                 </label>
+
+                {selectedSearchGame === 'One Piece' ? (
+                  <label className="search-inline-filter search-inline-filter-wide">
+                    <span>One Piece View</span>
+                    <div className="search-set-type-toggle" role="group" aria-label="One Piece set type filter">
+                      <button
+                        type="button"
+                        className={`search-set-type-btn${onePieceSetCategory === 'sets' ? ' is-active' : ''}`}
+                        onClick={() => setOnePieceSetCategory('sets')}
+                      >
+                        Sets
+                      </button>
+                      <button
+                        type="button"
+                        className={`search-set-type-btn${onePieceSetCategory === 'starter-decks' ? ' is-active' : ''}`}
+                        onClick={() => setOnePieceSetCategory('starter-decks')}
+                      >
+                        Starter Decks
+                      </button>
+                    </div>
+                  </label>
+                ) : null}
               </>
             ) : null}
           </div>

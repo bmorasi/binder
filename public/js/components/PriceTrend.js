@@ -16,6 +16,16 @@ function PriceTrend({ card }) {
     return pipe !== -1 ? apiId.slice(pipe + 1).toLowerCase() : '';
   }
 
+  function normalizeVariantToken(value) {
+    return String(value || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .replace(/-l(?:-standard)?$/, '')
+      .replace(/-standard$/, '');
+  }
+
   React.useEffect(() => {
     if (!card?.game || !card?.name) return;
     const key = `${card.game}|${card.apiId || card.name}|${card.setCode || ''}`;
@@ -61,32 +71,52 @@ function PriceTrend({ card }) {
           const segments = variantSuffix.split('-');
           const finish   = segments[0] || '';
           const hasArt   = artKeywords.some(kw => variantSuffix.includes(kw));
+          const normalizedSuffix = normalizeVariantToken(variantSuffix);
 
           const filteredSources = d.sources.filter(src => {
             const payload = d[src];
             if (!payload?.variants) return false;
-            const kept = {};
+            let kept = {};
 
+            // Prefer strict token matching so the chart reflects only the selected print variant.
             Object.entries(payload.variants).forEach(([vKey, val]) => {
-              const lowerKey = vKey.toLowerCase();
+              const normalizedKey = normalizeVariantToken(vKey);
+              if (normalizedKey === normalizedSuffix) {
+                kept[vKey] = val;
+              }
+            });
 
-              if (hasArt) {
-                const found = artKeywords.filter(kw => lowerKey.includes(kw));
-                if (found.length && found.some(kw => variantSuffix.includes(kw))) {
+            if (!Object.keys(kept).length) {
+              Object.entries(payload.variants).forEach(([vKey, val]) => {
+                const normalizedKey = normalizeVariantToken(vKey);
+                if (normalizedKey.includes(normalizedSuffix) || normalizedSuffix.includes(normalizedKey)) {
                   kept[vKey] = val;
                 }
-              } else {
-                if (finish === 'normal') {
-                  if (lowerKey === 'normal' || lowerKey === 'normal-normal') {
+              });
+            }
+
+            if (!Object.keys(kept).length) {
+              Object.entries(payload.variants).forEach(([vKey, val]) => {
+                const lowerKey = vKey.toLowerCase();
+
+                if (hasArt) {
+                  const found = artKeywords.filter(kw => lowerKey.includes(kw));
+                  if (found.length && found.some(kw => variantSuffix.includes(kw))) {
                     kept[vKey] = val;
                   }
                 } else {
-                  if (lowerKey.includes(finish)) {
-                    kept[vKey] = val;
+                  if (finish === 'normal') {
+                    if (lowerKey === 'normal' || lowerKey === 'normal-normal') {
+                      kept[vKey] = val;
+                    }
+                  } else {
+                    if (lowerKey.includes(finish)) {
+                      kept[vKey] = val;
+                    }
                   }
                 }
-              }
-            });
+              });
+            }
 
             if (Object.keys(kept).length) {
               d[src] = { ...payload, variants: kept };

@@ -324,6 +324,8 @@ function App() {
     setSearchGame,
     searchSetLanguage,
     setSearchSetLanguage,
+    onePieceSetCategory,
+    setOnePieceSetCategory,
     searchSetFilter,
     setSearchSetFilter,
     searchSetsSort,
@@ -784,6 +786,8 @@ function App() {
           setSearchGame={setSearchGame}
           searchSetLanguage={searchSetLanguage}
           setSearchSetLanguage={setSearchSetLanguage}
+          onePieceSetCategory={onePieceSetCategory}
+          setOnePieceSetCategory={setOnePieceSetCategory}
           targetList={targetList}
           setTargetList={setTargetList}
           lists={lists}

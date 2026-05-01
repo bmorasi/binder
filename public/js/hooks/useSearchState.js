@@ -1,8 +1,17 @@
 function useSearchState({ cards, isWishlistCard }) {
   const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
+  function getOnePieceSetCategory(set = {}) {
+    const code = String(set?.code || set?.id || '').trim().toUpperCase();
+    const name = String(set?.name || set?.englishName || '').trim().toLowerCase();
+    if (/^ST-?\d{1,3}$/i.test(code)) return 'starter-decks';
+    if (name.includes('starter deck')) return 'starter-decks';
+    return 'sets';
+  }
+
   const [searchGame, setSearchGame] = useState('MTG');
   const [searchSetLanguage, setSearchSetLanguage] = useState('EN');
+  const [onePieceSetCategory, setOnePieceSetCategory] = useState('sets');
   const [searchSets, setSearchSets] = useState([]);
   const [searchSetsSource, setSearchSetsSource] = useState({ game: '', lang: '' });
   const [searchSetFilter, setSearchSetFilter] = useState('');
@@ -127,6 +136,9 @@ function useSearchState({ cards, isWishlistCard }) {
     setSearchSetsPage(1);
     setSearchLoadingCards(false);
     setSearchSetFilter('');
+    if (searchGame !== 'One Piece') {
+      setOnePieceSetCategory('sets');
+    }
   }, [searchGame, searchSetLanguage]);
 
   // Load sets when game/language changes only — filter is handled client-side
@@ -194,13 +206,17 @@ function useSearchState({ cards, isWishlistCard }) {
 
   const filteredSearchSets = useMemo(() =>
     searchSets.filter(set => {
+      if (searchGame === 'One Piece') {
+        const setCategory = getOnePieceSetCategory(set);
+        if (setCategory !== onePieceSetCategory) return false;
+      }
       const q = searchSetFilter.toLowerCase();
       return !q
         || String(set.name || '').toLowerCase().includes(q)
         || String(set.englishName || '').toLowerCase().includes(q)
         || String(set.code || '').toLowerCase().includes(q);
     }),
-    [searchSets, searchSetFilter]
+    [searchSets, searchSetFilter, searchGame, onePieceSetCategory]
   );
 
   const sortedSearchSets = useMemo(() => {
@@ -239,7 +255,7 @@ function useSearchState({ cards, isWishlistCard }) {
   // Reset set-page when filters change
   useEffect(() => {
     setSearchSetsPage(1);
-  }, [searchSetFilter, searchGame, searchSetLanguage, searchSetsSort]);
+  }, [searchSetFilter, searchGame, searchSetLanguage, searchSetsSort, onePieceSetCategory]);
 
   const searchSetsAreCurrent =
     searchSetsSource.game === searchGame && searchSetsSource.lang === searchSetLanguage;
@@ -298,6 +314,8 @@ function useSearchState({ cards, isWishlistCard }) {
     setSearchGame,
     searchSetLanguage,
     setSearchSetLanguage,
+    onePieceSetCategory,
+    setOnePieceSetCategory,
     searchSetFilter,
     setSearchSetFilter,
     searchSetsSort,
