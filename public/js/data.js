@@ -139,6 +139,15 @@ const API = {
     return res.json();
   },
   getSetCards:  (game, setCode, lang='EN', setName='') => requestJson(`/api/set-cards?game=${encodeURIComponent(game)}&setCode=${encodeURIComponent(setCode || '')}&setName=${encodeURIComponent(setName || '')}&lang=${encodeURIComponent(lang)}`),
+  getSetCardVariants: (params = {}) => requestJson(appendQuery('/api/set-card-variants', {
+    game: params.game || 'MTG',
+    setCode: params.setCode || '',
+    setName: params.setName || '',
+    cardId: params.cardId || '',
+    name: params.name || '',
+    number: params.number || '',
+    languages: Array.isArray(params.languages) ? params.languages.join(',') : (params.languages || ''),
+  })),
   getTcgplayerMarketPrice: (q, game='MTG', setCode='', number='') => requestJson(appendQuery('/api/tcgplayer/market-price', {
     q,
     game,
