@@ -1,12 +1,14 @@
 // ─── Routes: Users, Account linking, Lists, List logos ───────────────────────
 
 const path   = require("path");
+const { randomUUID } = require("crypto");
 const { Router } = require("express");
 const { User, LinkCode, ListModel } = require("../lib/db");
 const { uploadToR2, listLogoUpload } = require("../lib/r2");
 
 const router = Router();
 
+const ADMIN_KEY        = process.env.ADMIN_KEY || "";
 const LINK_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I
 
 // ── User profiles ──────────────────────────────────────────────────────────────
@@ -147,7 +149,7 @@ router.post("/api/list-logo", listLogoUpload.single("logo"), async (req, res) =>
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
     const userId = req.body.userId || "unknown";
     const ext    = path.extname(req.file.originalname) || ".jpg";
-    const key    = `listlogo-${userId}-${Date.now()}${ext}`;
+    const key    = `listlogo-${userId}-${randomUUID()}${ext}`;
     const publicUrl = await uploadToR2(req.file.buffer, key, req.file.mimetype);
     res.json({ logoUrl: publicUrl });
   } catch (err) {

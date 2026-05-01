@@ -9,6 +9,7 @@ const {
   CatalogVariant,
 } = require("../lib/db");
 const { findTcgplayerMarketPrice } = require("../lib/tcgplayer");
+const { toCatalogGameKey } = require("../lib/catalogKeys");
 
 const router = Router();
 
@@ -24,17 +25,6 @@ async function pLimit(tasks, limit = 10) {
   }
   await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
   return results;
-}
-
-// ── Game key mapping (must match toCatalogGameKey in catalog.js) ──────────────
-function toCatalogGameKey(game = "") {
-  const normalized = String(game || "").trim().toLowerCase().replace(/\s+/g, "");
-  if (normalized === "mtg") return "mtg";
-  if (normalized === "pokémon" || normalized === "pokemon") return "pokemon";
-  if (normalized === "lorcana") return "lorcana";
-  if (normalized === "one piece" || normalized === "onepiece") return "onepiece";
-  if (normalized === "riftbound") return "riftbound";
-  return normalized || "other";
 }
 
 // ── Database price lookup ─────────────────────────────────────────────────────
