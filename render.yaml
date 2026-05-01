@@ -1,0 +1,88 @@
+services:
+  # ── Web service (Express + Socket.io) ─────────────────────────────────────
+  - type: web
+    name: babel-web
+    runtime: node
+    plan: starter          # upgrade to standard for always-on WebSocket support
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        generateValue: false   # Render injects PORT automatically
+      - key: MONGODB_URI
+        sync: false            # set manually in Render dashboard
+      - key: MONGODB_URI_SOCIAL
+        sync: false
+      - key: MONGODB_URI_CATALOG
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ANTHROPIC_SCAN_MODEL
+        value: claude-opus-4-5
+      - key: R2_ENDPOINT
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_PUBLIC_URL
+        sync: false
+
+  # ── Daily catalog refresh (cron) ──────────────────────────────────────────
+  # Runs at 03:00 UTC every day, one game at a time to limit blast radius.
+  # Each game is a separate cron job so individual failures do not block others.
+
+  - type: cron
+    name: babel-sync-mtg
+    runtime: node
+    schedule: "0 3 * * *"
+    buildCommand: npm install
+    startCommand: node scripts/sync-catalog-dev.js --games="MTG" --max-sets-per-game=0 --max-cards-per-set=0
+    envVars:
+      - key: MONGODB_URI_CATALOG
+        sync: false
+
+  - type: cron
+    name: babel-sync-pokemon
+    runtime: node
+    schedule: "40 3 * * *"
+    buildCommand: npm install
+    startCommand: node scripts/sync-catalog-dev.js --games="Pokémon" --max-sets-per-game=0 --max-cards-per-set=0
+    envVars:
+      - key: MONGODB_URI_CATALOG
+        sync: false
+
+  - type: cron
+    name: babel-sync-lorcana
+    runtime: node
+    schedule: "0 4 * * *"
+    buildCommand: npm install
+    startCommand: node scripts/sync-catalog-dev.js --games="Lorcana" --max-sets-per-game=0 --max-cards-per-set=0
+    envVars:
+      - key: MONGODB_URI_CATALOG
+        sync: false
+
+  - type: cron
+    name: babel-sync-onepiece
+    runtime: node
+    schedule: "20 4 * * *"
+    buildCommand: npm install
+    startCommand: node scripts/sync-catalog-dev.js --games="One Piece" --max-sets-per-game=0 --max-cards-per-set=0
+    envVars:
+      - key: MONGODB_URI_CATALOG
+        sync: false
+
+  - type: cron
+    name: babel-sync-riftbound
+    runtime: node
+    schedule: "40 4 * * *"
+    buildCommand: npm install
+    startCommand: node scripts/sync-catalog-dev.js --games="Riftbound" --max-sets-per-game=0 --max-cards-per-set=0
+    envVars:
+      - key: MONGODB_URI_CATALOG
+        sync: false

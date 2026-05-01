@@ -1,12 +1,14 @@
 // ─── Routes: Users, Account linking, Lists, List logos ───────────────────────
 
 const path   = require("path");
+const { randomUUID } = require("crypto");
 const { Router } = require("express");
 const { User, LinkCode, ListModel } = require("../lib/db");
 const { uploadToR2, listLogoUpload } = require("../lib/r2");
 
 const router = Router();
 
+const ADMIN_KEY        = process.env.ADMIN_KEY || "";
 const LINK_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I
 
 // ── User profiles ──────────────────────────────────────────────────────────────
@@ -147,12 +149,29 @@ router.post("/api/list-logo", listLogoUpload.single("logo"), async (req, res) =>
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
     const userId = req.body.userId || "unknown";
     const ext    = path.extname(req.file.originalname) || ".jpg";
-    const key    = `listlogo-${userId}-${Date.now()}${ext}`;
+    const key    = `listlogo-${userId}-${randomUUID()}${ext}`;
     const publicUrl = await uploadToR2(req.file.buffer, key, req.file.mimetype);
     res.json({ logoUrl: publicUrl });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+});
+
+// PUT /api/admin/users/:userId/plan
+router.put("/api/admin/users/:userId/plan", async (req, res) => {
+  const authKey = String(req.headers["x-admin-key"] || "").trim();
+  if (!ADMIN_KEY || authKey !== ADMIN_KEY) return res.status(403).json({ error: "Forbidden" });
+
+  const { userId } = req.params;
+  const { plan } = req.body;
+  if (!['free', 'premium'].includes(plan)) return res.status(400).json({ error: "Invalid plan" });
+
+  const user = await User.findOneAndUpdate(
+    { userId },
+    { $set: { plan } },
+    { new: true, upsert: true }
+  ).lean();
+  res.json(user);
 });
 
 module.exports = router;

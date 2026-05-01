@@ -1,10 +1,248 @@
 // ─── Routes: Card CRUD, Stats, pHash ─────────────────────────────────────────
 
 const { Router } = require("express");
-const { Card, ListModel, CardImageHash } = require("../lib/db");
+const { Card, ListModel, CardImageHash, CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = require("../lib/db");
 const { dhash: computeDhash, hammingDistance, THRESHOLD } = require("../lib/phash");
+const { toCatalogGameKey, getLocalizedText } = require("../lib/catalogKeys");
 
 const router = Router();
+
+function compactIdentityPart(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function baseApiId(value) {
+  return String(value || "").trim().split("@")[0].split("|")[0];
+}
+
+function resolveCatalogProviderApiId({ card = {}, printing = {} } = {}) {
+  return String(
+    printing.providerPrintIds?.optcgCardId
+    || printing.providerPrintIds?.externalId
+    || printing.providerPrintIds?.apiId
+    || printing.providerPrintIds?.scryfallId
+    || printing.providerPrintIds?.cardId
+    || card.providerIds?.optcgId
+    || card.providerIds?.externalId
+    || ""
+  );
+}
+
+// ── Catalog enrichment helpers ─────────────────────────────────────────────────
+
+/** Build the $or conditions used to find CatalogPrintings for a batch of cards. */
+function buildCatalogQueryConditions(gameKey, gameCards) {
+  const apiBases = Array.from(new Set(gameCards.map((card) => baseApiId(card?.apiId)).filter(Boolean)));
+  const setCodes = Array.from(new Set(gameCards.map((card) => String(card?.setCode || "").trim()).filter(Boolean)));
+  const printingOr = [];
+  if (apiBases.length) {
+    printingOr.push({ printingKey: { $in: apiBases } });
+    printingOr.push({ "providerPrintIds.externalId": { $in: apiBases } });
+    printingOr.push({ "providerPrintIds.apiId": { $in: apiBases } });
+    printingOr.push({ "providerPrintIds.scryfallId": { $in: apiBases } });
+    printingOr.push({ "providerPrintIds.cardId": { $in: apiBases } });
+    printingOr.push({ "providerPrintIds.optcgCardId": { $in: apiBases } });
+  }
+  return { apiBases, setCodes, printingOr };
+}
+
+/** Build the enriched data object for a single catalog variant. */
+function buildEnrichedVariant({ variant, printing, catalogCard, setDoc, language }) {
+  const providerApiId = resolveCatalogProviderApiId({ card: catalogCard, printing });
+  const variantTag = [variant.finish, variant.rarity, variant.edition, variant.artVersion]
+    .map((value) => String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""))
+    .filter(Boolean)
+    .join("-");
+  const publicApiId = variant.variantKey
+    ? `${providerApiId}@${language}${variantTag ? `|${variantTag}` : ""}`
+    : providerApiId;
+
+  return {
+    publicApiId,
+    data: {
+      name: getLocalizedText(catalogCard.names, language.toLowerCase()) || catalogCard.canonicalName || "",
+      set: String(setDoc?.setName || ""),
+      setCode: String(setDoc?.setCode || ""),
+      number: String(printing.number || printing.metadata?.localId || ""),
+      imageUrl: String(
+        variant.imageOverride?.normal
+        || variant.imageOverride?.large
+        || printing.images?.normal
+        || getLocalizedText(catalogCard.imageUrls, language.toLowerCase())
+        || getLocalizedText(catalogCard.imageUrls, "en")
+        || ""
+      ),
+      typeLine: String(printing.metadata?.typeLine || catalogCard.cardType || ""),
+      rarity: String(variant.rarity || catalogCard.rarityHint || ""),
+      description: getLocalizedText(catalogCard.effects, language.toLowerCase()) || "",
+      englishName: getLocalizedText(catalogCard.names, "en") || catalogCard.canonicalName || "",
+      apiId: publicApiId || providerApiId || "",
+      variantLabel: String(variant.variantLabel || ""),
+      artVariantLabel: String(variant.artVariantLabel || ""),
+      variantType: String(variant.artVersion || ""),
+      price: variant.price,
+      priceHistory: variant.priceHistory,
+      marketPrice: variant.priceStatus?.market ?? null,
+      marketPriceCurrency: variant.priceStatus?.currency ?? "",
+      marketPriceSource: variant.priceStatus?.source ?? "",
+    },
+  };
+}
+
+async function enrichOwnedCards(cards = []) {
+  const list = Array.isArray(cards) ? cards : [];
+  if (!list.length) return list;
+
+  const byGame = new Map();
+  for (const card of list) {
+    const gameKey = toCatalogGameKey(card?.game || "");
+    if (!byGame.has(gameKey)) byGame.set(gameKey, []);
+    byGame.get(gameKey).push(card);
+  }
+
+  const enrichedByKey = new Map();
+
+  // Run per-game catalog lookups in parallel.
+  await Promise.all(
+    Array.from(byGame.entries()).map(async ([gameKey, gameCards]) => {
+    const { setCodes, printingOr } = buildCatalogQueryConditions(gameKey, gameCards);
+
+    let setDocs = [];
+    if (setCodes.length) {
+      setDocs = await CatalogSet.find({
+        game: gameKey,
+        $or: [
+          { setCode: { $in: setCodes } },
+          { setCode: { $in: setCodes.map((value) => value.toUpperCase()) } },
+          { setCode: { $in: setCodes.map((value) => value.toLowerCase()) } },
+        ],
+      }).lean();
+      const setKeys = setDocs.map((setDoc) => String(setDoc.setKey || "")).filter(Boolean);
+      if (setKeys.length) printingOr.push({ setKey: { $in: setKeys } });
+    }
+
+    if (!printingOr.length) return;
+
+    const printings = await CatalogPrinting.find({
+      game: gameKey,
+      $or: printingOr,
+    }).lean();
+    if (!printings.length) return;
+
+    const printingByKey = new Map(printings.map((printing) => [String(printing.printingKey || ""), printing]));
+    const printingKeys = Array.from(printingByKey.keys());
+    const oracleKeys = Array.from(new Set(printings.map((printing) => String(printing.oracleKey || "")).filter(Boolean)));
+    const setByKey = new Map(setDocs.map((setDoc) => [String(setDoc.setKey || ""), setDoc]));
+
+    const [variants, catalogCards] = await Promise.all([
+      CatalogVariant.find({ printingKey: { $in: printingKeys } }).lean(),
+      CatalogCard.find({ oracleKey: { $in: oracleKeys } }).lean(),
+    ]);
+
+    const cardByOracle = new Map(catalogCards.map((card) => [String(card.oracleKey || ""), card]));
+    const exactApiMap = new Map();
+    const fallbackMap = new Map();
+
+    for (const variant of variants) {
+      const printing = printingByKey.get(String(variant.printingKey || ""));
+      const catalogCard = cardByOracle.get(String(printing?.oracleKey || ""));
+      if (!printing || !catalogCard) continue;
+
+      const language = String(variant.language || "en").toUpperCase();
+      const setDoc = setByKey.get(String(printing.setKey || ""));
+      const { publicApiId, data: enriched } = buildEnrichedVariant({ variant, printing, catalogCard, setDoc, language });
+
+      if (publicApiId) exactApiMap.set(publicApiId, enriched);
+
+      // Fallback key (setCode + number + language) – used only when no exact match exists.
+      const fallbackKey = [
+        gameKey,
+        String(setDoc?.setCode || "").trim().toLowerCase(),
+        String(printing.number || printing.metadata?.localId || "").trim().toLowerCase(),
+        language,
+      ].join("|");
+      if (!fallbackMap.has(fallbackKey)) fallbackMap.set(fallbackKey, []);
+      fallbackMap.get(fallbackKey).push(enriched);
+    }
+
+    for (const card of gameCards) {
+      const cardApiId = String(card?.apiId || "").trim();
+      const exact = exactApiMap.get(cardApiId);
+      if (exact) {
+        enrichedByKey.set(String(card?._id || card?.cardId || ""), exact);
+        continue;
+      }
+
+      // For One Piece the apiId encodes the variant; skip generic fallback to avoid mixing variants.
+      if (gameKey !== "onepiece") {
+        const fallbackKey = [
+          gameKey,
+          String(card?.setCode || "").trim().toLowerCase(),
+          String(card?.number || card?.localId || card?.cardSetId || "").trim().toLowerCase(),
+          String(card?.language || "EN").toUpperCase(),
+        ].join("|");
+        const fallbacks = fallbackMap.get(fallbackKey);
+        if (fallbacks && fallbacks.length) {
+          enrichedByKey.set(String(card?._id || card?.cardId || ""), fallbacks[0]);
+        }
+      }
+    }
+  })
+  );
+
+  return list.map((card) => {
+    const enriched = enrichedByKey.get(String(card?._id || card?.cardId || ""));
+    return enriched ? { ...card.toObject?.() || card, ...enriched } : card;
+  });
+}
+
+function deriveCardId(input = {}) {
+  const explicit = String(input.cardId || "").trim();
+  if (explicit) return explicit;
+
+  const apiId = String(input.apiId || "").trim();
+  if (apiId) return apiId;
+
+  const game = compactIdentityPart(input.game || "MTG") || "mtg";
+  const setCode = compactIdentityPart(input.setCode || input.set || "") || "set";
+  const number = compactIdentityPart(input.number || input.localId || input.cardSetId || "") || "na";
+  const name = compactIdentityPart(input.name || "") || "card";
+  const lang = compactIdentityPart(input.language || "EN") || "en";
+  const foil = input.foil ? "foil" : "normal";
+  return `${game}:${setCode}:${number}:${name}:${lang}:${foil}`;
+}
+
+function deriveGroupId(input = {}) {
+  const explicit = String(input.groupId || "").trim();
+  if (explicit) return explicit;
+
+  const printKey = String(input.printKey || "").trim();
+  if (printKey) return printKey;
+
+  const variantGroupKey = String(input.variantGroupKey || "").trim();
+  if (variantGroupKey) return variantGroupKey;
+
+  const base = baseApiId(input.apiId);
+  if (base) return base;
+
+  const game = compactIdentityPart(input.game || "MTG") || "mtg";
+  const setCode = compactIdentityPart(input.setCode || input.set || "") || "set";
+  const number = compactIdentityPart(input.number || input.localId || input.cardSetId || "") || "na";
+  const name = compactIdentityPart(input.name || "") || "card";
+  return `${game}:${setCode}:${number}:${name}`;
+}
+
+function ensureCardIdentity(input = {}) {
+  const payload = { ...input };
+  payload.cardId = deriveCardId(payload);
+  payload.groupId = deriveGroupId(payload);
+  payload.oracleId = String(payload.oracleId || "").trim();
+  return payload;
+}
 
 // ── Card CRUD ─────────────────────────────────────────────────────────────────
 
@@ -16,7 +254,8 @@ router.get("/api/cards", async (req, res) => {
     if (req.query.listId) filter.listId = req.query.listId;
     else if (req.query.list) filter.list = req.query.list;
     const cards = await Card.find(filter).sort({ createdAt: -1 });
-    res.json(cards);
+    const enrichedCards = await enrichOwnedCards(cards);
+    res.json(enrichedCards);
   } catch (err) {
     console.error("[cards] GET error:", err.message);
     res.status(500).json({ error: err.message });
@@ -26,7 +265,8 @@ router.get("/api/cards", async (req, res) => {
 router.post("/api/cards", async (req, res) => {
   try {
     if (!req.body.userId) return res.status(400).json({ error: "Missing userId" });
-    const card = await Card.create(req.body);
+    const payload = ensureCardIdentity(req.body);
+    const card = await Card.create(payload);
     console.log(`[cards] POST userId=${req.body.userId} name="${req.body.name}" game=${req.body.game} id=${card._id}`);
     res.status(201).json(card);
   } catch (err) {
@@ -38,9 +278,10 @@ router.post("/api/cards", async (req, res) => {
 router.put("/api/cards/:id", async (req, res) => {
   try {
     if (!req.body.userId) return res.status(400).json({ error: "Missing userId" });
+    const payload = ensureCardIdentity(req.body);
     const card = await Card.findOneAndUpdate(
       { _id: req.params.id, userId: req.body.userId },
-      req.body,
+      payload,
       { new: true, runValidators: true }
     );
     if (!card) return res.status(404).json({ error: "Card not found" });

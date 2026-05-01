@@ -1,10 +1,10 @@
 // ─── Routes: Posts, feed, impressions, feed events ───────────────────────────
 
-const path = require("path");
-const { Router } = require("express");
+const path = require("path");const { randomUUID } = require("crypto");const { Router } = require("express");
 const { Post, User, Friend, NotifPrefs, Impression, Card } = require("../lib/db");
 const { uploadToR2, deleteFromR2, postImageUpload } = require("../lib/r2");
 const { pushNotification, listFriendIds, attachAuthors } = require("../lib/social");
+const { getIo } = require("../lib/socketIo");
 const {
   logFeedEvent,
   getUserWeights,
@@ -23,7 +23,7 @@ router.post("/api/posts/image", postImageUpload.single("image"), async (req, res
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
     const userId = req.body.userId || "unknown";
     const ext    = path.extname(req.file.originalname) || ".jpg";
-    const key    = `post-${userId}-${Date.now()}${ext}`;
+    const key    = `post-${userId}-${randomUUID()}${ext}`;
     const publicUrl = await uploadToR2(req.file.buffer, key, req.file.mimetype);
     res.json({ imageUrl: publicUrl });
   } catch (err) {
@@ -62,6 +62,10 @@ router.post("/api/posts", async (req, res) => {
         const explicitFollowers = await NotifPrefs.find({ followedUsers: userId }).lean();
         const extraIds   = explicitFollowers.map(p => p.userId);
         const recipients = Array.from(new Set([...friendIds, ...extraIds])).filter(id => id !== userId);
+        const io = getIo();
+        if (io) {
+          for (const rid of recipients) io.to(rid).emit("notif:refresh");
+        }
         for (const rid of recipients) {
           pushNotification(rid, "new_post", {
             byUserId:        userId,
@@ -278,14 +282,26 @@ router.post("/api/posts/:postId/like", async (req, res) => {
     const postId = req.params.postId;
     const userId = String(req.body?.userId || "").trim();
     if (!userId) return res.status(400).json({ error: "Missing userId" });
-    const post = await Post.findById(postId);
-    if (!post) return res.status(404).json({ error: "Post not found" });
-    const has = post.likes.includes(userId);
-    if (has) post.likes = post.likes.filter(u => u !== userId);
-    else post.likes.push(userId);
-    await post.save();
-    if (!has) logFeedEvent(userId, post, "like").catch(() => {});
-    res.json({ liked: !has, likes: post.likes.length });
+
+    // Attempt to like atomically – only succeeds if userId is not already present.
+    const liked = await Post.findOneAndUpdate(
+      { _id: postId, likes: { $ne: userId } },
+      { $addToSet: { likes: userId } },
+      { returnDocument: "after" },
+    );
+    if (liked) {
+      logFeedEvent(userId, liked, "like").catch(() => {});
+      return res.json({ liked: true, likes: liked.likes.length });
+    }
+
+    // Already liked – remove it atomically.
+    const unliked = await Post.findOneAndUpdate(
+      { _id: postId, likes: userId },
+      { $pull: { likes: userId } },
+      { returnDocument: "after" },
+    );
+    if (!unliked) return res.status(404).json({ error: "Post not found" });
+    res.json({ liked: false, likes: unliked.likes.length });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
