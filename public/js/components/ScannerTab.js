@@ -62,7 +62,7 @@ function ScannerTab({
     setCameraOpen(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        video: { facingMode, width: { ideal: 1080 }, height: { ideal: 1920 } },
       });
       setCameraStream(stream);
       if (videoRef.current) {
@@ -103,7 +103,7 @@ function ScannerTab({
     setFacingMode(next);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: next, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        video: { facingMode: next, width: { ideal: 1080 }, height: { ideal: 1920 } },
       });
       setCameraStream(stream);
       if (videoRef.current) {
@@ -276,20 +276,32 @@ function ScannerTab({
 
       {cameraOpen && (
         <div className="overlay" onClick={e => e.target === e.currentTarget && closeCamera()}>
-          <div className="modal" style={{ width: 'min(560px, 95vw)', padding: 0, overflow: 'hidden' }}>
-            <div style={{ position: 'relative', background: '#000', aspectRatio: '16/9', width: '100%' }}>
+          <div className="modal" style={{ width: 'min(420px, 92vw)', padding: 0, overflow: 'hidden' }}>
+            <div style={{ position: 'relative', background: '#000', aspectRatio: '3 / 4', width: '100%' }}>
               <video ref={videoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
               <canvas ref={canvasRef} style={{ display: 'none' }} />
+              <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
+                <div style={{ width: '72%', maxWidth: 300, aspectRatio: '2.5 / 3.5', border: '2px dashed rgba(255, 215, 0, 0.95)', borderRadius: 12, boxShadow: '0 0 0 9999px rgba(0,0,0,0.22)', position: 'relative' }}>
+                  <div style={{ position: 'absolute', top: -26, left: '50%', transform: 'translateX(-50%)', whiteSpace: 'nowrap', fontSize: 12, fontWeight: 700, color: '#ffe07a', textShadow: '0 1px 2px rgba(0,0,0,0.7)' }}>
+                    Align one card inside this frame
+                  </div>
+                </div>
+              </div>
               {cameraError && (
                 <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,.7)', color: '#f66', fontSize: 14, padding: 16, textAlign: 'center' }}>
                   {cameraError}
                 </div>
               )}
             </div>
-            <div style={{ display: 'flex', gap: 8, padding: '12px 16px', background: 'var(--bg2)', justifyContent: 'space-between', alignItems: 'center' }}>
-              <button type="button" className="btn-cancel" onClick={closeCamera}>Cancel</button>
-              <button type="button" className="scanner-upload-btn" onClick={flipCamera} title="Flip camera" style={{ padding: '8px 12px' }}>🔄 Flip</button>
-              <button type="button" className="scan-button" onClick={captureFrame} disabled={!!cameraError}>📸 Capture</button>
+            <div style={{ padding: '10px 16px', background: 'var(--bg2)', borderTop: '1px solid var(--border2)' }}>
+              <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--text2)' }}>
+                Tip: Keep the card fully visible and avoid glare or shadows.
+              </div>
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'space-between', alignItems: 'center' }}>
+                <button type="button" className="btn-cancel" onClick={closeCamera}>Cancel</button>
+                <button type="button" className="scanner-upload-btn" onClick={flipCamera} title="Flip camera" style={{ padding: '8px 12px' }}>🔄 Flip</button>
+                <button type="button" className="scan-button" onClick={captureFrame} disabled={!!cameraError}>📸 Capture</button>
+              </div>
             </div>
           </div>
         </div>
