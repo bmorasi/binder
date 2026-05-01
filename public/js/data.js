@@ -160,6 +160,10 @@ const API = {
   }),
   searchUsers: (q) => requestJson(appendQuery('/api/users/search', { q, excludeId: CLIENT_ID })),
   getUser: (userId) => requestJson(`/api/users/${encodeURIComponent(userId)}`),
+  submitFeedback: (message, category = 'general') => requestJson('/api/feedback', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, message, category }),
+  }),
   syncLists: (lists) => requestJson('/api/lists', {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: CLIENT_ID, lists }),

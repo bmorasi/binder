@@ -8,6 +8,14 @@ function ScannerTab({
   removeCardFromList,
   onPreviewCard,
 }) {
+  const brand = window.APP_BRAND || {};
+  const plan = window.APP_PLAN || {};
+  const supportEmail = brand.supportEmail || 'support@example.com';
+  const proPlanName = plan.proName || 'Pro';
+  const freePlanName = plan.freeName || 'Free';
+  const proScanLimitMonthly = plan.proScanLimitMonthly || 30;
+  const upgradeHref = `mailto:${supportEmail}?subject=${encodeURIComponent(`${proPlanName}%20Upgrade`)}`;
+
   const [scanFile, setScanFile] = useState(null);
   const [scanLoading, setScanLoading] = useState(false);
   const [scanError, setScanError] = useState('');
@@ -21,6 +29,20 @@ function ScannerTab({
   const canvasRef = useRef(null);
 
   const [wipDismissed, setWipDismissed] = useState(false);
+
+  const [scanPlan, setScanPlan] = useState('free');
+  const [scansUsedToday, setScansUsedToday] = useState(0);
+  const [scansLimit, setScansLimit] = useState(3);
+
+  useEffect(() => {
+    if (!CLIENT_ID) return;
+    API.getUser(CLIENT_ID).then(data => {
+      if (!data || data.error) return;
+      setScanPlan(data.plan || 'free');
+      setScansUsedToday(data.scansUsedToday || 0);
+      setScansLimit(data.scansLimit || 3);
+    }).catch(() => {});
+  }, []);
 
   async function openCamera() {
     setCameraError('');
@@ -107,12 +129,18 @@ function ScannerTab({
 
     try {
       const response = await API.scanCard(scanFile);
+      if (response?.error === 'scan_limit_reached') {
+        setScanError(`Scan limit reached. Upgrade to ${proPlanName} for more scans.`);
+        setScanInfo(null);
+        return;
+      }
       const detections = Array.isArray(response?.detections) ? response.detections : [];
       if (!detections.length) {
         setScanError('No cards detected in that image.');
         setScanDetections([]);
       } else {
         setScanDetections(detections);
+        setScansUsedToday(prev => Math.min(prev + 1, scansLimit));
       }
       setScanInfo(null);
     } catch (err) {
@@ -196,31 +224,60 @@ function ScannerTab({
           </div>
         </div>
 
+        {scanPlan === 'free' && (
+          <div style={{ marginTop: 8, marginBottom: 4 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+              <span style={{ fontSize: 12, color: 'var(--text2)' }}>
+                {scansUsedToday} / {scansLimit} scans used today
+              </span>
+              {scansUsedToday >= scansLimit && (
+                <span style={{ fontSize: 12, color: 'var(--gold2)', fontWeight: 600 }}>Limit reached</span>
+              )}
+            </div>
+            <div style={{ height: 4, borderRadius: 2, background: 'var(--bg3)', overflow: 'hidden' }}>
+              <div style={{ height: '100%', borderRadius: 2, background: scansUsedToday >= scansLimit ? 'var(--red, #e55)' : 'var(--gold2)', width: `${Math.min(100, (scansUsedToday / scansLimit) * 100)}%`, transition: 'width 0.3s' }} />
+            </div>
+          </div>
+        )}
+
         <div className="scanner-actions-row">
           <button
             onClick={runScan}
-            disabled={!scanFile || scanLoading}
+            disabled={!scanFile || scanLoading || scansUsedToday >= scansLimit}
             className="scan-button"
           >
             {scanLoading ? 'Scanning...' : 'Scan Card'}
           </button>
         </div>
 
+        <AdPlaceholder placement="scannerTop" />
+
+        {scansUsedToday >= scansLimit && (
+          <div style={{ marginTop: 8, background: 'var(--bg3)', border: '1px solid var(--border2)', borderRadius: 'var(--r)', padding: '10px 14px', textAlign: 'center' }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold2)', marginBottom: 4 }}>Daily limit reached</div>
+            <div style={{ fontSize: 12, color: 'var(--text2)', marginBottom: 8 }}>{freePlanName} accounts get {scansLimit} scans for this period. Upgrade to {proPlanName} for up to {proScanLimitMonthly} scans per month.</div>
+            <a href={upgradeHref} style={{ fontSize: 12, color: 'var(--gold2)', fontWeight: 600, textDecoration: 'underline' }}>Contact us to upgrade →</a>
+          </div>
+        )}
+
         {scanInfo && <div className="scan-info">{scanInfo}</div>}
         {scanError && <div className="scan-error">{scanError}</div>}
       </div>
 
       {scanDetections.length > 0 && (
-        <ScannerResults
-          detections={scanDetections}
-          onSelectCard={handleSelectCard}
-          onClose={closeScannerResults}
-          targetList={targetList}
-          lists={lists}
-          isInList={isInList}
-          addCardToList={addCardToList}
-          removeCardFromList={removeCardFromList}
-        />
+        <>
+          <ScannerResults
+            detections={scanDetections}
+            onSelectCard={handleSelectCard}
+            onClose={closeScannerResults}
+            targetList={targetList}
+            lists={lists}
+            isInList={isInList}
+            addCardToList={addCardToList}
+            removeCardFromList={removeCardFromList}
+          />
+          <AdPlaceholder placement="scannerBottom" />
+        </>
       )}
 
       {cameraOpen && (

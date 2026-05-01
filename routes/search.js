@@ -1200,7 +1200,7 @@ function isStrongSearchCardMatch(card, query = "", score = 0) {
 
 // ── Scan helpers ───────────────────────────────────────────────────────────────
 
-const ANTHROPIC_MODEL   = process.env.ANTHROPIC_SCAN_MODEL || "claude-opus-4-5";
+const ANTHROPIC_MODEL   = process.env.ANTHROPIC_SCAN_MODEL || "claude-haiku-4-5";
 const ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages";
 const VISION_PROMPT = [
   "You are an expert trading card identifier.",
@@ -2199,8 +2199,24 @@ router.post("/api/scan-card", upload.single("image"), async (req, res) => {
   if (!apiKey) return res.status(503).json({ error: "Vision scanner not configured", detail: "ANTHROPIC_API_KEY is not set on the server." });
 
   try {
-    const mediaType   = detectImageMediaType(req.file.buffer, req.file.mimetype);
-    const base64Image = req.file.buffer.toString("base64");
+    // Resize to max 1024px on the longest side before sending to the vision API.
+    // Typical phone photos are 3–12MP; this alone cuts token count 4–8x.
+    const sharp = require("sharp");
+    const SCAN_MAX_PX = 1024;
+    let imageBuffer = req.file.buffer;
+    try {
+      const meta = await sharp(imageBuffer).metadata();
+      if ((meta.width || 0) > SCAN_MAX_PX || (meta.height || 0) > SCAN_MAX_PX) {
+        imageBuffer = await sharp(imageBuffer)
+          .resize(SCAN_MAX_PX, SCAN_MAX_PX, { fit: "inside", withoutEnlargement: true })
+          .jpeg({ quality: 85 })
+          .toBuffer();
+      }
+    } catch {
+      // If sharp fails (e.g. unsupported format) fall back to the original buffer
+    }
+    const mediaType   = detectImageMediaType(imageBuffer, req.file.mimetype);
+    const base64Image = imageBuffer.toString("base64");
     const extractions = await extractCardsWithAnthropic({ apiKey, base64Image, mediaType, hintedGame: game || "" });
     const gamesToSearch = ["MTG", "Pokémon", "Lorcana", "Riftbound", "One Piece"];
 

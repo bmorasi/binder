@@ -16,7 +16,6 @@ function useSearchState({ cards, isWishlistCard }) {
   const [searchLoadingCards, setSearchLoadingCards] = useState(false);
   const [searchSwitchingGame, setSearchSwitchingGame] = useState(false);
   const [searchSetQuery, setSearchSetQuery] = useState('');
-  const [validCardBinderUrls, setValidCardBinderUrls] = useState(new Set());
   const searchSetsRequestRef = useRef(0);
   const searchCardsRequestRef = useRef(0);
 
@@ -116,29 +115,6 @@ function useSearchState({ cards, isWishlistCard }) {
 
   function handleSearchSetsPageChange(nextPage) {
     setSearchSetsPage(Math.max(1, Number(nextPage) || 1));
-  }
-
-  function getCardBinderUrl(game, setCode, setName) {
-    if (!setName) return null;
-    const slug = String(setName || '')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '');
-
-    const gamePrefix = {
-      MTG: 'magic-the-gathering',
-      'Pokémon': 'pokemon',
-      Lorcana: 'lorcana',
-      'One Piece': 'one-piece',
-      Riftbound: 'riftbound',
-    }[game];
-
-    if (!gamePrefix) return null;
-    if (game === 'One Piece') {
-      return `https://card-binder.com/products/${gamePrefix}-${setCode}-${slug}-booster-pack`;
-    }
-    return `https://card-binder.com/products/${gamePrefix}-${slug}-booster-pack`;
   }
 
   // ── Effects ──
@@ -345,8 +321,6 @@ function useSearchState({ cards, isWishlistCard }) {
     totalSearchSetPages,
     setSearchSetsPage,
     handleSearchSetsPageChange,
-    validCardBinderUrls,
-    getCardBinderUrl,
     searchCardsRequestRef,
     setSearchSetCards,
     setSearchLoadingCards,

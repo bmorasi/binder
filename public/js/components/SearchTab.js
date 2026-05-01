@@ -154,8 +154,6 @@ function SearchTab({
   totalSearchSetPages,
   setSearchSetsPage,
   onSearchSetsPageChange,
-  validCardBinderUrls,
-  getCardBinderUrl,
   searchCardsRequestRef,
   setSearchSetCards,
   setSearchLoadingCards,
@@ -1278,16 +1276,7 @@ function SearchTab({
             <button className="add-btn" type="button" onClick={onBackToSets}>← Back to sets</button>
             <button className="btn-cancel" type="button" onClick={handleBackToTcgPicker}>Back to TCGs</button>
             <div className="search-view-title">{selectedSearchSetObj?.name || 'Selected Set'} {selectedSearchSetObj?.code ? `(${selectedSearchSetObj.code})` : ''}</div>
-            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-              {(() => {
-                const buyUrl = selectedSearchSetObj ? getCardBinderUrl(searchGame, selectedSearchSetObj.code || selectedSearchSetObj.id, selectedSearchSetObj.name) : null;
-                return buyUrl && validCardBinderUrls.has(buyUrl) ? (
-                  <a className="add-btn" href={buyUrl} target="_blank" rel="noreferrer noopener">
-                    Find this set on Card-Binder.com
-                  </a>
-                ) : null;
-              })()}
-            </div>
+            <div style={{ marginLeft: 'auto' }} />
           </div>
           <div className="search-inline-filters" style={{ marginTop: 10 }}>
             <label className="search-inline-filter search-inline-filter-wide">

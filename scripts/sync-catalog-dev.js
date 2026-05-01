@@ -103,6 +103,7 @@ function parseArgs(argv) {
   const envMaxSets = Number(process.env.npm_config_max_sets_per_game || "");
   const envMaxCards = Number(process.env.npm_config_max_cards_per_set || "");
   const envConcurrency = Number(process.env.npm_config_concurrency || "");
+  const envGameConcurrency = Number(process.env.npm_config_game_concurrency || "");
   const envBulkBatchSize = Number(process.env.npm_config_bulk_batch_size || "");
   const envUri = String(process.env.npm_config_uri || "").trim();
 
@@ -112,6 +113,7 @@ function parseArgs(argv) {
     maxSetsPerGame: Number.isFinite(envMaxSets) ? envMaxSets : DEFAULT_MAX_SETS_PER_GAME,
     maxCardsPerSet: Number.isFinite(envMaxCards) ? envMaxCards : DEFAULT_MAX_CARDS_PER_SET,
     concurrency: getConcurrency(envConcurrency, 8),
+    gameConcurrency: getConcurrency(envGameConcurrency, 2),
     bulkBatchSize: getBulkBatchSize(envBulkBatchSize, 250),
     continueOnError: !argv.includes("--fail-fast"),
     uri: envUri || process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG || "",
@@ -133,6 +135,8 @@ function parseArgs(argv) {
       args.concurrency = getConcurrency(arg.replace("--concurrency=", ""), args.concurrency);
     } else if (arg.startsWith("--bulk-batch-size=")) {
       args.bulkBatchSize = getBulkBatchSize(arg.replace("--bulk-batch-size=", ""), args.bulkBatchSize);
+    } else if (arg.startsWith("--game-concurrency=")) {
+      args.gameConcurrency = getConcurrency(arg.replace("--game-concurrency=", ""), args.gameConcurrency);
     } else if (arg === "--uri") {
       args.uri = String(argv[i + 1] || "").trim();
       i += 1;
@@ -579,7 +583,7 @@ async function run() {
   const setLimitLabel = Number.isFinite(config.maxSetsPerGame) && config.maxSetsPerGame > 0 ? config.maxSetsPerGame : "unlimited";
   const cardLimitLabel = Number.isFinite(config.maxCardsPerSet) && config.maxCardsPerSet > 0 ? config.maxCardsPerSet : "unlimited";
   console.log("  Limits :", `sets/game=${setLimitLabel}, cards/set=${cardLimitLabel}`);
-  console.log("  Bulk writes:", `batch-size=${config.bulkBatchSize}, concurrency=${config.concurrency}`);
+  console.log("  Bulk writes:", `batch-size=${config.bulkBatchSize}, concurrency=${config.concurrency}, game-concurrency=${config.gameConcurrency}`);
   console.log("  Mode   :", config.dryRun ? "dry-run" : "write");
   console.log("  Errors :", config.continueOnError ? "continue" : "fail-fast");
   console.log("──────────────────────────────────────────────────────────\n");
@@ -590,11 +594,11 @@ async function run() {
   const targetDb = targetConn?.db;
 
   try {
-    for (const game of config.games) {
+    await processWithConcurrency(config.games, config.gameConcurrency, async (game) => {
       const collector = GAME_COLLECTORS[game];
       if (!collector) {
         console.warn(`Skipping unsupported game: ${game}`);
-        continue;
+        return;
       }
 
       const gameStats = ensureGameStats(stats, game);
@@ -616,9 +620,9 @@ async function run() {
         console.warn(`  -> skipped ${cards.length - cardsToProcess.length} duplicate input rows for ${game}`);
       }
 
-      if (config.dryRun) continue;
+      if (config.dryRun) return;
 
-      async function processBatch(batch, batchLabel) {
+      const processBatch = async (batch, batchLabel) => {
         if (!batch.length) return;
 
         // No price pre‑fetching – removed completely
@@ -663,9 +667,8 @@ async function run() {
         progress.done();
       }
 
-      await processBatch(enCards, 'EN');
-      await processBatch(nonEnCards, 'non‑EN');
-    }
+      await Promise.all([processBatch(enCards, 'EN'), processBatch(nonEnCards, 'non\u2011EN')]);
+    });
   } finally {
     if (targetConn) await targetConn.close();
   }

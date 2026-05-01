@@ -212,8 +212,6 @@ function App() {
     totalSearchSetPages,
     setSearchSetsPage,
     handleSearchSetsPageChange,
-    validCardBinderUrls,
-    getCardBinderUrl,
     searchCardsRequestRef,
     setSearchSetCards,
     setSearchLoadingCards,
@@ -273,12 +271,30 @@ function App() {
     if (lists.length && !lists.some(list => list.id === targetList)) setTargetList(lists[0].id);
   }, [lists.map(list => list.id).join('|')]);
 
+  // Keep plan in a global so lightweight UI features (like ad placeholders)
+  // can gate without additional prop-drilling.
+  useEffect(() => {
+    window.LOOT_PLAN = 'free';
+    if (!CLIENT_ID) return;
+    API.getUser(CLIENT_ID)
+      .then((data) => {
+        if (!data || data.error) return;
+        window.LOOT_PLAN = (data.plan || 'free').toLowerCase();
+      })
+      .catch(() => {});
+  }, []);
+
   // Sync user profile (nickname + pfp) to server so others can find them.
   useEffect(() => {
     const trimmed = String(nickname || '').trim();
     if (!trimmed) return;
     const timer = setTimeout(() => {
-      API.upsertUser(trimmed, profilePicture || '').catch(() => {});
+      API.upsertUser(trimmed, profilePicture || '')
+        .then((data) => {
+          if (!data || data.error) return;
+          window.LOOT_PLAN = (data.plan || 'free').toLowerCase();
+        })
+        .catch(() => {});
     }, 400);
     return () => clearTimeout(timer);
   }, [nickname, profilePicture]);
@@ -660,8 +676,6 @@ function App() {
           totalSearchSetPages={totalSearchSetPages}
           setSearchSetsPage={setSearchSetsPage}
           onSearchSetsPageChange={handleSearchSetsPageChange}
-          validCardBinderUrls={validCardBinderUrls}
-          getCardBinderUrl={getCardBinderUrl}
           searchCardsRequestRef={searchCardsRequestRef}
           setSearchSetCards={setSearchSetCards}
           setSearchLoadingCards={setSearchLoadingCards}

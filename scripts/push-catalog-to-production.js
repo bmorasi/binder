@@ -13,13 +13,79 @@ const COLLECTIONS = [
   { name: "catalog_variants", keyField: "variantKey" },
 ];
 
+function createProgressReporter(label, total) {
+  const canRedraw = Boolean(process.stdout && process.stdout.isTTY);
+  const safeTotal = Math.max(1, Number(total) || 1);
+  let lastRenderedLength = 0;
+
+  function render(current, suffix = "") {
+    const clampedCurrent = Math.min(Math.max(0, Number(current) || 0), safeTotal);
+    const ratio = clampedCurrent / safeTotal;
+    const width = 28;
+    const filled = Math.round(ratio * width);
+    const bar = `[${"=".repeat(filled)}${".".repeat(Math.max(0, width - filled))}]`;
+    const line = `${label} ${bar} ${String(clampedCurrent).padStart(String(safeTotal).length)} / ${safeTotal} ${String(Math.round(ratio * 100)).padStart(3)}%${suffix ? ` ${suffix}` : ""}`;
+
+    if (!canRedraw) {
+      if (clampedCurrent === safeTotal) console.log(line);
+      return;
+    }
+
+    const padded = line.padEnd(lastRenderedLength, " ");
+    process.stdout.write(`\r${padded}`);
+    lastRenderedLength = Math.max(lastRenderedLength, line.length);
+  }
+
+  function done(suffix = "") {
+    render(safeTotal, suffix);
+    if (canRedraw) process.stdout.write("\n");
+  }
+
+  return { render, done };
+}
+
+function formatMiniProgress({ selectedCollections, countsByCollection, scannedByCollection }) {
+  const aliases = {
+    catalog_sets: "sets",
+    catalog_cards: "cards",
+    catalog_printings: "prints",
+    catalog_variants: "variants",
+  };
+
+  const parts = selectedCollections.map((entry) => {
+    const total = Math.max(0, Number(countsByCollection.get(entry.name) || 0));
+    const scanned = Math.max(0, Number(scannedByCollection.get(entry.name) || 0));
+    const percent = total > 0 ? Math.min(100, Math.round((scanned / total) * 100)) : 100;
+    const label = aliases[entry.name] || entry.name;
+    return `${label} ${String(percent).padStart(3)}%`;
+  });
+
+  return parts.join(" | ");
+}
+
 function parseArgs(argv) {
+  const collectionAliasMap = {
+    sets: "catalog_sets",
+    cards: "catalog_cards",
+    printings: "catalog_printings",
+    variants: "catalog_variants",
+  };
+  const normalizeCollection = (value = "") => {
+    const raw = String(value || "").trim().toLowerCase();
+    if (!raw) return "";
+    if (collectionAliasMap[raw]) return collectionAliasMap[raw];
+    if (raw.startsWith("catalog_")) return raw;
+    return `catalog_${raw}`;
+  };
+
   const args = {
     dryRun: argv.includes("--dry-run"),
     batchSize: 500,
     collections: COLLECTIONS.map((entry) => entry.name),
     sinceHours: null,
   };
+
+  const positionalCollections = [];
 
   for (const arg of argv.slice(2)) {
     if (arg.startsWith("--batch-size=")) {
@@ -28,13 +94,23 @@ function parseArgs(argv) {
     } else if (arg.startsWith("--collections=")) {
       const values = arg.replace("--collections=", "")
         .split(",")
-        .map((value) => value.trim())
+        .map((value) => normalizeCollection(value))
         .filter(Boolean);
       if (values.length) args.collections = values;
+    } else if (arg.startsWith("--collection=")) {
+      const value = normalizeCollection(arg.replace("--collection=", ""));
+      if (value) args.collections = [value];
     } else if (arg.startsWith("--since-hours=")) {
       const parsed = Number(arg.replace("--since-hours=", ""));
       if (Number.isFinite(parsed) && parsed > 0) args.sinceHours = parsed;
+    } else if (!arg.startsWith("--")) {
+      const value = normalizeCollection(arg);
+      if (value) positionalCollections.push(value);
     }
+  }
+
+  if (positionalCollections.length) {
+    args.collections = Array.from(new Set(positionalCollections));
   }
 
   return args;
@@ -88,7 +164,7 @@ function buildSinceQuery(sinceHours) {
   };
 }
 
-async function syncCollection({ srcDb, dstDb, collectionName, keyField, dryRun, batchSize, sinceQuery }) {
+async function syncCollection({ srcDb, dstDb, collectionName, keyField, dryRun, batchSize, sinceQuery, onBatchScanned }) {
   const sourceCollection = srcDb.collection(collectionName);
   const targetCollection = dstDb.collection(collectionName);
 
@@ -109,6 +185,7 @@ async function syncCollection({ srcDb, dstDb, collectionName, keyField, dryRun, 
 
     const docs = batch;
     batch = [];
+    if (typeof onBatchScanned === "function") onBatchScanned(docs.length);
 
     const keys = docs
       .map((doc) => doc?.[keyField])
@@ -167,7 +244,7 @@ async function run() {
 
   const selectedCollections = COLLECTIONS.filter((entry) => config.collections.includes(entry.name));
   if (!selectedCollections.length) {
-    throw new Error("No valid collections selected. Use --collections=catalog_sets,catalog_cards,...");
+    throw new Error("No valid collections selected. Use positional collections (e.g. catalog_sets catalog_cards) or --collections=... .");
   }
 
   const sinceQuery = buildSinceQuery(config.sinceHours);
@@ -189,6 +266,19 @@ async function run() {
     const sourceDb = sourceConn.db;
     const targetDb = targetConn.db;
 
+    const docCounts = await Promise.all(
+      selectedCollections.map(async (entry) => {
+        const count = await sourceDb.collection(entry.name).countDocuments(sinceQuery);
+        return { name: entry.name, count };
+      }),
+    );
+    const countsByCollection = new Map(docCounts.map((item) => [item.name, Number(item.count || 0)]));
+    const scannedByCollection = new Map(selectedCollections.map((entry) => [entry.name, 0]));
+    const totalDocs = docCounts.reduce((sum, item) => sum + Number(item.count || 0), 0);
+    let scannedSoFar = 0;
+    const progress = createProgressReporter("  Progress", totalDocs);
+    progress.render(0, `scanned | ${formatMiniProgress({ selectedCollections, countsByCollection, scannedByCollection })}`);
+
     const totals = {
       scanned: 0,
       unchanged: 0,
@@ -197,7 +287,7 @@ async function run() {
       updated: 0,
     };
 
-    for (const entry of selectedCollections) {
+    const collectionResults = await Promise.all(selectedCollections.map(async (entry) => {
       console.log(`Syncing ${entry.name}...`);
       const stats = await syncCollection({
         srcDb: sourceDb,
@@ -207,15 +297,25 @@ async function run() {
         dryRun: config.dryRun,
         batchSize: config.batchSize,
         sinceQuery,
+        onBatchScanned: (count) => {
+          const delta = Number(count || 0);
+          scannedSoFar += delta;
+          scannedByCollection.set(entry.name, Number(scannedByCollection.get(entry.name) || 0) + delta);
+          progress.render(scannedSoFar, `scanned | ${formatMiniProgress({ selectedCollections, countsByCollection, scannedByCollection })}`);
+        },
       });
+      console.log(`  ${entry.name}: scanned=${stats.scanned} unchanged=${stats.unchanged} changed=${stats.changed} inserted=${stats.inserted} updated=${stats.updated}`);
+      return stats;
+    }));
 
+    progress.done(`scanned | ${formatMiniProgress({ selectedCollections, countsByCollection, scannedByCollection })}`);
+
+    for (const stats of collectionResults) {
       totals.scanned += stats.scanned;
       totals.unchanged += stats.unchanged;
       totals.changed += stats.changed;
       totals.inserted += stats.inserted;
       totals.updated += stats.updated;
-
-      console.log(`  scanned=${stats.scanned} unchanged=${stats.unchanged} changed=${stats.changed} inserted=${stats.inserted} updated=${stats.updated}`);
     }
 
     console.log("\n  Summary");

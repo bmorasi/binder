@@ -98,15 +98,18 @@ function createProgressReporter(label, total) {
 const SUPPORTED_GAMES = ['mtg', 'pokemon', 'onepiece', 'lorcana', 'riftbound'];
 
 function parseArgs(argv) {
+  const isProd = argv.includes('--prod');
   const args = {
     dryRun: argv.includes('--dry-run') || argv.includes('--dryRun'),
     debug: argv.includes('--debug'),
+    prod: isProd,
     games: SUPPORTED_GAMES,
-    concurrency: getConcurrency(process.env.npm_config_concurrency, 16),
+    concurrency: getConcurrency(process.env.npm_config_concurrency, 32),
+    writeConcurrency: getConcurrency(process.env.npm_config_write_concurrency, 12),
     bulkBatchSize: getBulkBatchSize(process.env.npm_config_bulk_batch_size, 500),
     continueOnError: !argv.includes('--fail-fast'),
     uri: String(process.env.npm_config_uri || '').trim()
-      || process.env.MONGODB_URI_DEV_CATALOG
+      || (isProd ? null : process.env.MONGODB_URI_DEV_CATALOG)
       || process.env.MONGODB_URI_CATALOG
       || '',
   };
@@ -117,6 +120,8 @@ function parseArgs(argv) {
       args.games = arg.replace('--games=', '').split(',').map(v => v.trim()).filter(Boolean);
     else if (arg.startsWith('--concurrency='))
       args.concurrency = getConcurrency(arg.replace('--concurrency=', ''), args.concurrency);
+    else if (arg.startsWith('--write-concurrency='))
+      args.writeConcurrency = getConcurrency(arg.replace('--write-concurrency=', ''), args.writeConcurrency);
     else if (arg.startsWith('--bulk-batch-size='))
       args.bulkBatchSize = getBulkBatchSize(arg.replace('--bulk-batch-size=', ''), args.bulkBatchSize);
     else if (arg.startsWith('--uri='))
@@ -446,7 +451,8 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
   let written = 0;
   progress.render(0);
 
-  await Promise.all(chunks.map(async (chunk) => {
+  // Cap concurrent bulkWrite calls to avoid overwhelming Atlas connection pool.
+  await processWithConcurrency(chunks, config.writeConcurrency, async (chunk) => {
     try {
       await db.collection('catalog_variants').bulkWrite(chunk, { ordered: false });
     } catch (err) {
@@ -456,7 +462,7 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
     }
     written++;
     progress.render(written);
-  }));
+  });
 
   progress.done();
 }
@@ -472,8 +478,10 @@ async function run() {
   console.log('\n── Sync Prices (dev) ─────────────────────────────────────');
   console.log('  Target      :', config.uri ? config.uri.replace(/:\/\/.*@/, '://***@') : '(dry-run)');
   console.log('  Games       :', config.games.join(', '));
-  console.log('  Concurrency :', config.concurrency, '(Pokémon per-card fetches only)');
+  console.log('  Concurrency :', config.concurrency, '(per-card API fetches)');
+  console.log('  Write conc. :', config.writeConcurrency, '(DB bulkWrite workers)');
   console.log('  Batch size  :', config.bulkBatchSize);
+  console.log('  Target      :', config.prod ? 'PRODUCTION' : 'DEV');
   console.log('  Mode        :', config.dryRun ? 'dry-run' : 'write');
   if (config.debug) console.log('  Debug       : on');
   console.log('─────────────────────────────────────────────────────────\n');
@@ -486,11 +494,11 @@ async function run() {
   }
 
   try {
-    for (const rawGame of config.games) {
+    await Promise.all(config.games.map(async (rawGame) => {
       const game = String(rawGame || '').trim().toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
       if (!SUPPORTED_GAMES.includes(game)) {
         console.warn(`Skipping unsupported game for price sync: ${rawGame}`);
-        continue;
+        return;
       }
 
       console.log(`\nProcessing ${game}...`);
@@ -523,7 +531,7 @@ async function run() {
       if (!config.dryRun) {
         await syncGamePrices(db, game, priceMap, config, stats);
       }
-    }
+    }));
   } finally {
     if (conn) await conn.close();
   }

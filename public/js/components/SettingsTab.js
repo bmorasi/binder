@@ -1,4 +1,6 @@
 function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePicture, theme, setTheme, themeOptions, customTheme, setCustomTheme, themePresets, onOpenProfileShare, onRedoTutorial, currency, setCurrency, exchangeRates }) {
+  const brand = window.APP_BRAND || {};
+  const appName = brand.appName || 'YourAppName';
   const [draft, setDraft] = useState(nickname);
   const [saved, setSaved] = useState(false);
   const [currentProfilePicture, setCurrentProfilePicture] = useState(() => getProfilePicture());
@@ -127,7 +129,7 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
         </h2>
         <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, padding: '18px 20px' }}>
           <label style={{ display: 'block', fontSize: 13, color: 'var(--text2)', marginBottom: 8 }}>
-            Nickname <span style={{ color: 'var(--text3)', fontWeight: 400 }}>(shown in your Babel header)</span>
+            Nickname <span style={{ color: 'var(--text3)', fontWeight: 400 }}>(shown in your {appName} header)</span>
           </label>
           <form onSubmit={handleSave} style={{ display: 'flex', gap: 8 }}>
             <input
@@ -318,6 +320,8 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
             This ID is stored in your browser and in a cookie. Your cards are tied to it — use the Device Linking section below to move your account to another browser or device.
           </p>
         </div>
+
+        <AdPlaceholder placement="settings" />
       </section>
 
       <section>
@@ -398,6 +402,108 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
         <NotifPrefsSection />
       </section>
 
+      <FeedbackSection />
+
     </div>
+  );
+}
+
+function FeedbackSection() {
+  const CATEGORIES = [
+    { id: 'general', label: 'General' },
+    { id: 'bug',     label: 'Bug report' },
+    { id: 'feature', label: 'Feature request' },
+    { id: 'other',   label: 'Other' },
+  ];
+
+  const [message, setMessage] = useState('');
+  const [category, setCategory] = useState('general');
+  const [status, setStatus] = useState(null); // null | 'sending' | 'sent' | 'error'
+  const [errorMsg, setErrorMsg] = useState('');
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const trimmed = message.trim();
+    if (!trimmed) return;
+    setStatus('sending');
+    setErrorMsg('');
+    try {
+      const result = await API.submitFeedback(trimmed, category);
+      if (result?.error) throw new Error(result.error);
+      setStatus('sent');
+      setMessage('');
+      setCategory('general');
+    } catch (err) {
+      setStatus('error');
+      setErrorMsg(err.message || 'Something went wrong. Please try again.');
+    }
+  }
+
+  return (
+    <section style={{ marginTop: 32 }}>
+      <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 14 }}>
+        Feedback
+      </h2>
+      <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, padding: '18px 20px' }}>
+        {status === 'sent' ? (
+          <div style={{ textAlign: 'center', padding: '12px 0' }}>
+            <div style={{ fontSize: 22, marginBottom: 8 }}>✓</div>
+            <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--green)', marginBottom: 4 }}>Thanks for your feedback!</div>
+            <div style={{ fontSize: 12, color: 'var(--text3)', marginBottom: 12 }}>We read every submission.</div>
+            <button className="btn-cancel" type="button" onClick={() => setStatus(null)}>Send more</button>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit}>
+            <p style={{ fontSize: 12, color: 'var(--text3)', marginBottom: 12, lineHeight: 1.5 }}>
+              Found a bug, have an idea, or just want to say something? We'd love to hear from you.
+            </p>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+              {CATEGORIES.map(opt => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setCategory(opt.id)}
+                  style={{
+                    padding: '5px 12px',
+                    borderRadius: 20,
+                    border: `1.5px solid ${category === opt.id ? 'var(--gold2)' : 'var(--border)'}`,
+                    background: category === opt.id ? 'var(--bg3)' : 'var(--bg)',
+                    color: category === opt.id ? 'var(--gold2)' : 'var(--text2)',
+                    fontWeight: category === opt.id ? 700 : 400,
+                    fontSize: 12,
+                    cursor: 'pointer',
+                    transition: 'border-color 0.15s, color 0.15s',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <textarea
+              className="search-input"
+              style={{ width: '100%', minHeight: 100, resize: 'vertical', fontFamily: 'inherit', fontSize: 13, lineHeight: 1.5, boxSizing: 'border-box' }}
+              placeholder="Write your feedback here…"
+              value={message}
+              onChange={e => { setMessage(e.target.value); if (status === 'error') setStatus(null); }}
+              maxLength={2000}
+              disabled={status === 'sending'}
+            />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+              <span style={{ fontSize: 11, color: 'var(--text3)' }}>{message.length} / 2000</span>
+              <button
+                className="add-btn"
+                type="submit"
+                disabled={!message.trim() || status === 'sending'}
+              >
+                {status === 'sending' ? 'Sending…' : 'Send Feedback'}
+              </button>
+            </div>
+            {status === 'error' && (
+              <p style={{ marginTop: 8, fontSize: 12, color: 'var(--red)' }}>{errorMsg}</p>
+            )}
+          </form>
+        )}
+      </div>
+    </section>
   );
 }

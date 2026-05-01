@@ -24,7 +24,18 @@ router.post("/api/users/upsert", async (req, res) => {
       { userId, nickname, nicknameLower: nickname.toLowerCase(), profilePicture },
       { new: true, upsert: true, setDefaultsOnInsert: true }
     );
-    res.json({ userId: user.userId, nickname: user.nickname, profilePicture: user.profilePicture });
+    const today = new Date().toISOString().slice(0, 10);
+    const scansUsedToday = user.scanDate === today ? (user.scanCount || 0) : 0;
+    const scansLimit = user.plan === 'premium' ? 100 : 3;
+    res.json({
+      userId: user.userId,
+      nickname: user.nickname,
+      profilePicture: user.profilePicture,
+      plan: user.plan || 'free',
+      scansUsedToday,
+      scansLimit,
+      scansRemaining: Math.max(0, scansLimit - scansUsedToday),
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -49,7 +60,18 @@ router.get("/api/users/:userId", async (req, res) => {
   try {
     const user = await User.findOne({ userId: req.params.userId }).lean();
     if (!user) return res.status(404).json({ error: "User not found" });
-    res.json({ userId: user.userId, nickname: user.nickname, profilePicture: user.profilePicture });
+    const today = new Date().toISOString().slice(0, 10);
+    const scansUsedToday = user.scanDate === today ? (user.scanCount || 0) : 0;
+    const scansLimit = user.plan === 'premium' ? 100 : 3;
+    res.json({
+      userId: user.userId,
+      nickname: user.nickname,
+      profilePicture: user.profilePicture,
+      plan: user.plan || 'free',
+      scansUsedToday,
+      scansLimit,
+      scansRemaining: Math.max(0, scansLimit - scansUsedToday),
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

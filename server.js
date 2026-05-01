@@ -7,6 +7,7 @@ const path        = require("path");
 
 const { connectDB, startChangeStream } = require("./lib/db");
 const { setIo } = require("./lib/socketIo");
+const APP_NAME = process.env.APP_NAME || "YourAppName";
 
 // ─── App setup ────────────────────────────────────────────────────────────────
 const app    = express();
@@ -73,6 +74,7 @@ app.use(require("./routes/notifications"));
 app.use(require("./routes/conventions"));
 app.use(require("./routes/valuation"));
 app.use(require("./routes/search"));
+app.use(require("./routes/feedback"));
 
 // ─── SPA fallback ─────────────────────────────────────────────────────────────
 app.get("*", (_, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
@@ -97,5 +99,5 @@ io.on("connection", (socket) => {
 const PORT = process.env.PORT || 3000;
 connectDB().then(() => {
   startChangeStream(io);
-  server.listen(PORT, () => console.log(`\n  Babel  ->  http://localhost:${PORT}\n`));
+  server.listen(PORT, () => console.log(`\n  ${APP_NAME}  ->  http://localhost:${PORT}\n`));
 });
