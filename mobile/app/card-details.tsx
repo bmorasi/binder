@@ -59,7 +59,6 @@ export default function CardDetailsScreen() {
   const cardmarketGamePath: Record<string, string> = {
     MTG: 'Magic',
     'Pokémon': 'Pokemon',
-    'Yu-Gi-Oh!': 'Yugioh',
     Lorcana: 'Lorcana',
     Riftbound: 'riftbound',
     'One Piece': 'OnePiece',

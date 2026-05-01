@@ -78,18 +78,46 @@ router.post("/api/conventions", async (req, res) => {
 
 router.post("/api/conventions/:id/attend", async (req, res) => {
   try {
-    const id     = req.params.id;
-    const userId = String(req.body?.userId || "").trim();
+    const id        = req.params.id;
+    const userId    = String(req.body?.userId || "").trim();
     const attending = req.body?.attending;
     if (!userId) return res.status(400).json({ error: "Missing userId" });
-    const conv = await Convention.findById(id);
-    if (!conv) return res.status(404).json({ error: "Not found" });
-    const set  = new Set(conv.attendees || []);
-    const want = attending === undefined ? !set.has(userId) : !!attending;
-    if (want) set.add(userId); else set.delete(userId);
-    conv.attendees = Array.from(set);
-    await conv.save();
-    res.json({ ok: true, attending: want, attendeeCount: conv.attendees.length });
+
+    let updated;
+
+    if (attending === true) {
+      // Explicit join – atomic add.
+      updated = await Convention.findOneAndUpdate(
+        { _id: id },
+        { $addToSet: { attendees: userId } },
+        { returnDocument: "after" },
+      );
+    } else if (attending === false) {
+      // Explicit leave – atomic remove.
+      updated = await Convention.findOneAndUpdate(
+        { _id: id },
+        { $pull: { attendees: userId } },
+        { returnDocument: "after" },
+      );
+    } else {
+      // Toggle: try to add first; if the doc didn't change, remove instead.
+      updated = await Convention.findOneAndUpdate(
+        { _id: id, attendees: { $ne: userId } },
+        { $addToSet: { attendees: userId } },
+        { returnDocument: "after" },
+      );
+      if (!updated) {
+        updated = await Convention.findOneAndUpdate(
+          { _id: id, attendees: userId },
+          { $pull: { attendees: userId } },
+          { returnDocument: "after" },
+        );
+      }
+    }
+
+    if (!updated) return res.status(404).json({ error: "Not found" });
+    const nowAttending = (updated.attendees || []).includes(userId);
+    res.json({ ok: true, attending: nowAttending, attendeeCount: (updated.attendees || []).length });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

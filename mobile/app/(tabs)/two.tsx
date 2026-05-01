@@ -7,7 +7,7 @@ import { getCachedSets, setCachedSets } from '@/lib/offline';
 import { Theme } from '@/lib/theme';
 import { useTheme } from '@/lib/useTheme';
 
-const GAMES = ['MTG', 'Pokémon', 'Yu-Gi-Oh!', 'Lorcana', 'One Piece', 'Riftbound'];
+const GAMES = ['MTG', 'Pokémon', 'Lorcana', 'One Piece', 'Riftbound'];
 const LANGS = ['EN', 'JP', 'KO', 'ZH', 'FR', 'DE'];
 const SETS_PER_PAGE = 24;
 
