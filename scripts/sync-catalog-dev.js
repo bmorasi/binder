@@ -15,8 +15,6 @@ const {
 } = require("./build-public-tcg-dataset");
 const { buildCatalogKeysFromLegacyCard } = require("../lib/catalogKeys");
 
-const PRICE_LOOKUP_CACHE = new Map();
-
 function formatProgressBar(current, total, width = 28) {
   const safeTotal = Math.max(1, Number(total) || 1);
   const clampedCurrent = Math.min(Math.max(0, Number(current) || 0), safeTotal);
@@ -32,7 +30,6 @@ function createProgressReporter(label, total) {
   function render(current, suffix = "") {
     const line = `${label} ${formatProgressBar(current, total)}${suffix ? ` ${suffix}` : ""}`;
     if (!canRedraw) {
-      // Non-interactive terminals do not support carriage-return redraw.
       if (current === total) console.log(line);
       return;
     }
@@ -163,170 +160,6 @@ function compactUpdate(value) {
   return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined));
 }
 
-function getPriceCacheKey(card = {}) {
-  return [
-    String(card.game || "").trim(),
-    String(card.apiId || "").trim(),
-    String(card.name || "").trim().toLowerCase(),
-    String(card.setCode || "").trim().toLowerCase(),
-    String(card.number || "").trim(),
-    String(card.cardImageId || "").trim(),   // <-- NEW
-  ].join("|");
-}
-
-function setPriceCacheValue(cacheKey, value) {
-  PRICE_LOOKUP_CACHE.set(cacheKey, value);
-  if (PRICE_LOOKUP_CACHE.size > 5000) {
-    const firstKey = PRICE_LOOKUP_CACHE.keys().next().value;
-    if (firstKey) PRICE_LOOKUP_CACHE.delete(firstKey);
-  }
-}
-
-function compactPriceObject(value) {
-  return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined && entry !== null));
-}
-
-function parsePositiveNumber(value) {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed <= 0) return null;
-  return parsed;
-}
-
-function getBestValue(items = []) {
-  for (const item of items) {
-    const parsed = parsePositiveNumber(item);
-    if (parsed) return parsed;
-  }
-  return null;
-}
-
-function buildPriceResult(source, currency, market, extra = {}) {
-  if (!parsePositiveNumber(market)) return null;
-  return {
-    source,
-    currency,
-    market: Number(market),
-    details: compactPriceObject(extra),
-  };
-}
-
-async function fetchMtgPrice(card) {
-  const apiId = String(card.apiId || "").trim();
-  if (!apiId) return null;
-
-  const response = await fetch(`https://api.scryfall.com/cards/${encodeURIComponent(apiId)}`);
-  if (!response.ok) return null;
-
-  const payload = await response.json();
-  const prices = payload?.prices || {};
-  const usd = parsePositiveNumber(prices.usd);
-  const usdFoil = parsePositiveNumber(prices.usd_foil);
-  const eur = parsePositiveNumber(prices.eur);
-  const tix = parsePositiveNumber(prices.tix);
-
-  return buildPriceResult(
-    "scryfall",
-    usd || usdFoil ? "USD" : eur ? "EUR" : "USD",
-    usd || usdFoil || eur,
-    {
-      usd,
-      usdFoil,
-      eur,
-      tix,
-    }
-  );
-}
-
-async function fetchPokemonPrice(card) {
-  const apiId = String(card.apiId || "").trim();
-  if (!apiId) return null;
-
-  const response = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(apiId)}`);
-  if (!response.ok) return null;
-
-  const payload = await response.json();
-  const pricing = payload?.pricing || {};
-  const cardmarket = pricing.cardmarket || {};
-  const tcgplayer = pricing.tcgplayer || {};
-
-  const cardmarketAvg7 = parsePositiveNumber(cardmarket.avg7);
-  const cardmarketAvg1 = parsePositiveNumber(cardmarket.avg1);
-  const cardmarketAvg30 = parsePositiveNumber(cardmarket.avg30);
-  const cardmarketTrend = parsePositiveNumber(cardmarket.trend);
-
-  const tcgMarket = getBestValue([
-    tcgplayer.normal?.marketPrice,
-    tcgplayer.holofoil?.marketPrice,
-    tcgplayer["reverse-holofoil"]?.marketPrice,
-  ]);
-
-  if (cardmarketAvg7 || cardmarketAvg1 || cardmarketAvg30 || cardmarketTrend) {
-    return buildPriceResult(
-      "tcgdex",
-      "EUR",
-      cardmarketAvg7 || cardmarketAvg1 || cardmarketTrend || cardmarketAvg30,
-      {
-        cardmarketAvg7,
-        cardmarketAvg1,
-        cardmarketAvg30,
-        cardmarketTrend,
-        tcgplayerMarketUsd: tcgMarket,
-      }
-    );
-  }
-
-  if (tcgMarket) {
-    return buildPriceResult(
-      "tcgdex",
-      "USD",
-      tcgMarket,
-      {
-        tcgplayerMarketUsd: tcgMarket,
-      }
-    );
-  }
-
-  return null;
-}
-
-async function fetchOnePiecePrice(card) {
-  const marketPrice = parsePositiveNumber(card.marketPrice);
-  const inventoryPrice = parsePositiveNumber(card.inventoryPrice);
-  const market = marketPrice || inventoryPrice;
-  if (!market) return null;
-
-  return buildPriceResult(
-    "optcgapi",
-    "USD",
-    market,
-    {
-      marketPrice,
-      inventoryPrice,
-    }
-  );
-}
-
-async function fetchPriceIfAvailable(card) {
-  const cacheKey = getPriceCacheKey(card);
-  if (PRICE_LOOKUP_CACHE.has(cacheKey)) return PRICE_LOOKUP_CACHE.get(cacheKey);
-
-  let result = null;
-  try {
-    if (card.game === "MTG") {
-      result = await fetchMtgPrice(card);
-    } else if (card.game === "Pokémon") {
-      result = await fetchPokemonPrice(card);
-    } else if (card.game === "One Piece") {
-      result = await fetchOnePiecePrice(card);
-    }
-  } catch {
-    result = null;
-  }
-
-  setPriceCacheValue(cacheKey, result);
-  return result;
-}
-
 function normalizeCatalogCard(rawCard) {
   return {
     name: rawCard.name,
@@ -344,7 +177,6 @@ function normalizeCatalogCard(rawCard) {
     number: rawCard.number,
     localId: rawCard.localId || rawCard.card_set_id || "",
     cardSetId: rawCard.cardSetId || rawCard.card_set_id || "",
-    // NEW: carry the per-variant image ID
     cardImageId: rawCard.cardImageId || rawCard.card_image_id || "",
     inventoryPrice: rawCard.inventoryPrice || rawCard.inventory_price || null,
     marketPrice: rawCard.marketPrice || rawCard.market_price || null,
@@ -409,7 +241,7 @@ function buildSetDoc(card, keys) {
 }
 
 function buildCardDoc(card, keys) {
-  const langKey = String(keys.language || "en").toLowerCase();   // ← lowercase
+  const langKey = String(keys.language || "en").toLowerCase();
   return compactObject({
     game: keys.game,
     oracleKey: keys.oracleKey,
@@ -467,44 +299,13 @@ function buildPriceSnapshot() {
   };
 }
 
-function applyPriceToVariantDoc(variantDoc, priceResult) {
-  if (!priceResult?.source || !parsePositiveNumber(priceResult.market)) return variantDoc;
-
-  const nowIso = new Date().toISOString();
-  const mergedSources = {
-    ...(variantDoc.price?.sources || {}),
-    [priceResult.source]: compactPriceObject({
-      market: Number(priceResult.market),
-      currency: String(priceResult.currency || "USD").toUpperCase(),
-      ...priceResult.details,
-      updatedAt: nowIso,
-    }),
-  };
-
-  return {
-    ...variantDoc,
-    price: {
-      sources: mergedSources,
-      updatedAt: nowIso,
-    },
-    priceStatus: {
-      status: "available",
-      source: priceResult.source,
-      currency: String(priceResult.currency || "USD").toUpperCase(),
-      market: Number(priceResult.market),
-      updatedAt: nowIso,
-    },
-  };
-}
-
 function buildVariantDoc(card, keys) {
-  const langUpper = String(keys.language || "en").toUpperCase();  // still use uppercase for display if needed
-  const langKey = String(keys.language || "en").toLowerCase();    // lowercase for data keys
+  const langUpper = String(keys.language || "en").toUpperCase();
   return compactObject({
     game: keys.game,
     variantKey: keys.variantKey,
     printingKey: keys.printingKey,
-    language: langUpper,          // keep the display field uppercase (API lowercases for lookup)
+    language: langUpper,
     finish: card.foil ? "foil" : "normal",
     rarity: String(card.rarity || "").trim() || "unknown",
     edition: "standard",
@@ -591,11 +392,8 @@ async function buildUpsertOperations(rawCard, writeCache = null) {
   const setDoc = buildSetDoc(card, keys);
   const cardDoc = buildCardDoc(card, keys);
   const printingDoc = buildPrintingDoc(card, keys, setDoc);
-  let variantDoc = buildVariantDoc(card, keys);
-  const priceResult = await fetchPriceIfAvailable(card);
-  if (priceResult) {
-    variantDoc = applyPriceToVariantDoc(variantDoc, priceResult);
-  }
+  const variantDoc = buildVariantDoc(card, keys);
+  // No price fetching – prices will be inserted by a separate script later
 
   const operations = {
     game,
@@ -804,7 +602,6 @@ async function run() {
       const { cards } = await collector(getSetCap(config), getGameCardCap(config));
       const cardsToProcess = dedupeCatalogInputCards(cards);
 
-      // Separate English from non‑English
       const enCards = [];
       const nonEnCards = [];
       for (const card of cardsToProcess) {
@@ -821,20 +618,10 @@ async function run() {
 
       if (config.dryRun) continue;
 
-      // Reusable batch processor
       async function processBatch(batch, batchLabel) {
         if (!batch.length) return;
 
-        const priceProgress = createProgressReporter(`  -> pre-fetching prices for ${game} ${batchLabel}:`, batch.length);
-        let priceFetched = 0;
-        priceProgress.render(0);
-        await processWithConcurrency(batch, config.concurrency, async (rawCard) => {
-          const card = normalizeCatalogCard(rawCard);
-          await fetchPriceIfAvailable(card);
-          priceFetched += 1;
-          priceProgress.render(priceFetched);
-        });
-        priceProgress.done();
+        // No price pre‑fetching – removed completely
 
         const progress = createProgressReporter(`  -> upserting ${game} ${batchLabel}:`, batch.length);
         let processedForBatch = 0;
@@ -876,7 +663,6 @@ async function run() {
         progress.done();
       }
 
-      // English first, then other languages
       await processBatch(enCards, 'EN');
       await processBatch(nonEnCards, 'non‑EN');
     }

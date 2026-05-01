@@ -389,116 +389,228 @@ async function collectMtg(maxSets, maxCards, config = {}) {
 
 // ─── Pokémon (unchanged, includes all language fixes) ────────────────────────
 async function collectPokemon(maxSets, maxCards, config = {}) {
-  const setsData = await fetchJson('https://api.tcgdex.net/v2/en/sets/');
-  const sets = (setsData || []).slice(0, maxSets).map(s => ({
-    code: s.id, name: s.name, releaseDate: s.releaseDate, logo: `${s.logo}.webp`
-  }));
-  const perSetLimit = Number.isFinite(maxCards) && maxCards > 0 ? maxCards : Number.MAX_SAFE_INTEGER;
   const localeConcurrency = getConcurrency(config.localeConcurrency, 3);
+  const setListConcurrency = 3;
   const setConcurrency = getConcurrency(config.setFetchConcurrency, 4);
+  const CARD_FETCH_CONCURRENCY = 20;
+
+  // Fetch set lists from all locales concurrently
+  const allLocaleSetLists = await Promise.all(
+    POKEMON_LOCALES.map(async (localeConfig) => {
+      console.log(`[Pokémon] Fetching set list for ${localeConfig.locale}...`);
+      try {
+        const sets = await fetchJson(`https://api.tcgdex.net/v2/${localeConfig.locale}/sets/`);
+        return (Array.isArray(sets) ? sets : []).map(s => ({
+          ...s,
+          originalLocale: localeConfig.locale,
+          langCode: localeConfig.language,
+        }));
+      } catch (err) {
+        console.warn(`[Pokémon] Failed to fetch set list for ${localeConfig.locale}: ${err.message}`);
+        return [];
+      }
+    })
+  );
+
+  // Merge sets by ID, keeping all localized data
+  const setsMap = new Map(); // key: set.id -> merged object
+  for (const localeList of allLocaleSetLists) {
+    for (const set of localeList) {
+      const existing = setsMap.get(set.id);
+      const lang = set.langCode; // e.g., "EN", "JP"
+      if (!existing) {
+        setsMap.set(set.id, {
+          id: set.id,
+          // Primary fields: first encountered (English if present, otherwise first)
+          name: set.name,
+          releaseDate: set.releaseDate,
+          logo: set.logo ? `${set.logo}.webp` : '',
+          // Localized data
+          localizedNames: { [lang]: set.name },
+          localizedReleaseDates: { [lang]: set.releaseDate },
+          localizedLogos: { [lang]: set.logo ? `${set.logo}.webp` : '' },
+        });
+      } else {
+        // Add localized name if not already present
+        if (!existing.localizedNames[lang]) {
+          existing.localizedNames[lang] = set.name;
+        }
+        // Add localized release date if not already present
+        if (!existing.localizedReleaseDates[lang] && set.releaseDate) {
+          existing.localizedReleaseDates[lang] = set.releaseDate;
+        }
+        // Add localized logo if not already present
+        if (!existing.localizedLogos[lang] && set.logo) {
+          existing.localizedLogos[lang] = `${set.logo}.webp`;
+        }
+        // Optionally upgrade primary fields to English if we now encounter English
+        if (lang === 'EN') {
+          existing.name = set.name;
+          if (set.releaseDate) existing.releaseDate = set.releaseDate;
+          if (set.logo) existing.logo = `${set.logo}.webp`;
+        }
+      }
+    }
+  }
+
+  let allSets = Array.from(setsMap.values());
+  if (maxSets > 0 && maxSets < allSets.length) allSets = allSets.slice(0, maxSets);
+  console.log(`[Pokémon] Total unique sets after merging: ${allSets.length}`);
+
+  const perSetLimit = Number.isFinite(maxCards) && maxCards > 0 ? maxCards : Number.MAX_SAFE_INTEGER;
   const NON_EN_LOCALES = POKEMON_LOCALES.filter(l => l.locale !== 'en');
+  const allCards = [];
 
-  const cards = [];
-  console.log(`[Pokémon] sets discovered: ${sets.length}`);
+  await processWithConcurrency(allSets, setConcurrency, async (set, idx) => {
+    console.log(`[Pokémon] (${idx + 1}/${allSets.length}) Processing set: ${set.id} – ${set.name}`);
+    let addedCount = 0;
 
-  await processWithConcurrency(sets, setConcurrency, async (set, i) => {
-    console.log(`[Pokémon] (${i + 1}/${sets.length}) ${set.code || set.name}`);
-    let addedForSet = 0;
-
-    // Load English cards for this set (used as reference for matching)
-    const enCardMap = new Map(); // localId -> { name, id, imageUrl, rarity }
+    // English set details (needed for card mapping)
+    let enSetDetail = { cards: [] };
     try {
-      const enDetails = await fetchJson(`https://api.tcgdex.net/v2/en/sets/${encodeURIComponent(set.code)}`);
-      if (!set.releaseDate && enDetails?.releaseDate) {
-        set.releaseDate = enDetails.releaseDate;
-      }
-      const enSetCards = (enDetails.cards || []).slice(0, perSetLimit);
-      for (const c of enSetCards) {
-        const localIdKey = String(c.localId || '');
-        const imageUrl = c.image ? `${c.image}/high.webp` : '';
-        enCardMap.set(localIdKey, { name: c.name, id: c.id, imageUrl, rarity: c.rarity });
-        cards.push(normalizeCard({
-          id: c.id,
-          name: c.name,
-          canonicalName: c.name,
-          enId: c.id,
-          set: enDetails.name || set.name,
-          setCode: set.code,
-          image: imageUrl,
-          types: c.types,
-          rarity: c.rarity,
-          localId: c.localId,
-          flavorText: c.flavorText,
-          language: 'EN',
-        }, 'Pokémon', 'tcgdex', 'EN', { setCode: set.code, setName: set.name, setLogo: set.logo, releaseDate: set.releaseDate }));
-      }
-      addedForSet += enSetCards.length;
-      if (enSetCards.length > 0) {
-        console.log(`[Pokémon] ${set.code || set.name} EN: +${enSetCards.length}`);
-      }
+      enSetDetail = await fetchJson(`https://api.tcgdex.net/v2/en/sets/${set.id}`);
+      if (!enSetDetail.cards) enSetDetail = { cards: [] };
     } catch (err) {
-      console.warn(`[Pokémon] ${set.code || set.name} EN unavailable: ${err.message}`);
+      if (!err.message.includes('404')) {
+        console.warn(`  → English set details not available: ${err.message}`);
+      }
     }
 
-    // Process non‑English locales
+    const briefCards = enSetDetail.cards.slice(0, perSetLimit);
+    const enCardMap = new Map();
+
+    // Fetch full English cards in parallel
+    let englishCount = 0;
+    const fetchEnglishCard = async (brief) => {
+      const encodedId = encodeURIComponent(brief.id);
+      let fullCard;
+      try {
+        fullCard = await fetchJson(`https://api.tcgdex.net/v2/en/cards/${encodedId}`);
+      } catch (err) {
+        if (err.message.includes('404')) {
+          console.warn(`  → Card ${brief.id} not found (404), skipping.`);
+        } else {
+          console.warn(`  → Failed to fetch card ${brief.id}: ${err.message}`);
+        }
+        return;
+      }
+      if (!fullCard) return;
+
+      const localIdKey = String(fullCard.localId || '');
+      const imageUrl = fullCard.image ? `${fullCard.image}/high.webp` : '';
+      enCardMap.set(localIdKey, {
+        name: fullCard.name,
+        id: fullCard.id,
+        imageUrl,
+        rarity: fullCard.rarity || null,
+        types: fullCard.types || [],
+        hp: fullCard.hp,
+        stage: fullCard.stage,
+      });
+      allCards.push(normalizeCard({
+        id: fullCard.id,
+        name: fullCard.name,
+        canonicalName: fullCard.name,
+        enId: fullCard.id,
+        set: fullCard.set?.name || set.name,
+        setCode: set.id,
+        image: imageUrl,
+        types: fullCard.types,
+        rarity: fullCard.rarity,
+        localId: fullCard.localId,
+        flavorText: fullCard.flavorText,
+        language: 'EN',
+      }, 'Pokémon', 'tcgdex', 'EN', {
+        setCode: set.id,
+        setName: set.name,
+        setLogo: set.logo,
+        releaseDate: set.releaseDate,
+      }));
+    };
+
+    for (let i = 0; i < briefCards.length; i += CARD_FETCH_CONCURRENCY) {
+      const chunk = briefCards.slice(i, i + CARD_FETCH_CONCURRENCY);
+      await Promise.all(chunk.map(fetchEnglishCard));
+      englishCount += chunk.length;
+    }
+    addedCount += englishCount;
+    if (englishCount > 0) {
+      console.log(`  → EN cards: ${englishCount}`);
+    } else {
+      console.log(`  → No English cards found for this set: ${set.id} – ${set.name}`);
+    }
+
+    // Process non‑English locales; use the set’s primary name/logo/releaseDate (English) for consistency,
+    // but you could also pass localized data to normalizeCard if needed.
     await processWithConcurrency(NON_EN_LOCALES, localeConcurrency, async (localeConfig) => {
       try {
-        const details = await fetchJson(`https://api.tcgdex.net/v2/${localeConfig.locale}/sets/${encodeURIComponent(set.code)}`);
-        const setCards = (details.cards || []).slice(0, perSetLimit);
-        for (const c of setCards) {
+        const localeDetail = await fetchJson(`https://api.tcgdex.net/v2/${localeConfig.locale}/sets/${set.id}`);
+        const localeCards = (localeDetail.cards || []).slice(0, perSetLimit);
+        let matched = 0, standalone = 0;
+        for (const c of localeCards) {
           const localIdKey = String(c.localId || '');
           const enEntry = enCardMap.get(localIdKey);
           if (enEntry) {
-            // English match exists – use English as canonical
-            cards.push(normalizeCard({
+            allCards.push(normalizeCard({
               id: c.id,
               name: c.name,
               canonicalName: enEntry.name,
               enId: enEntry.id,
-              set: details.name || set.name,
-              setCode: set.code,
+              set: localeDetail.name || set.name,
+              setCode: set.id,
               image: enEntry.imageUrl || (c.image ? `${c.image}/high.webp` : ''),
-              types: c.types,
-              rarity: enEntry.rarity || c.rarity,
+              types: enEntry.types,
+              rarity: enEntry.rarity,
               localId: c.localId,
               flavorText: c.flavorText,
               language: localeConfig.language,
-            }, 'Pokémon', 'tcgdex', localeConfig.language, { setCode: set.code, setName: set.name, setLogo: set.logo, releaseDate: set.releaseDate }));
+            }, 'Pokémon', 'tcgdex', localeConfig.language, {
+              setCode: set.id,
+              setName: set.name,        // using English primary name (can be changed later)
+              setLogo: set.logo,
+              releaseDate: set.releaseDate,
+            }));
+            matched++;
           } else {
-            // No English match – create a standalone card using the local name as canonical
-            console.log(`[Pokémon] ${set.code || set.name} ${localeConfig.language} card ${c.id} (localId=${c.localId}) has no EN match; importing as standalone.`);
             const imageUrl = c.image ? `${c.image}/high.webp` : '';
-            cards.push(normalizeCard({
+            allCards.push(normalizeCard({
               id: c.id,
               name: c.name,
-              canonicalName: c.name,          // Use local name as canonical
-              enId: c.id,                     // No English ID – store local ID
-              set: details.name || set.name,
-              setCode: set.code,
+              canonicalName: c.name,
+              enId: c.id,
+              set: localeDetail.name || set.name,
+              setCode: set.id,
               image: imageUrl,
               types: c.types,
               rarity: c.rarity,
               localId: c.localId,
               flavorText: c.flavorText,
               language: localeConfig.language,
-            }, 'Pokémon', 'tcgdex', localeConfig.language, { setCode: set.code, setName: set.name, setLogo: set.logo, releaseDate: set.releaseDate }));
+            }, 'Pokémon', 'tcgdex', localeConfig.language, {
+              setCode: set.id,
+              setName: set.name,
+              setLogo: set.logo,
+              releaseDate: set.releaseDate,
+            }));
+            standalone++;
           }
         }
-        const matched = setCards.filter(c => enCardMap.has(String(c.localId || ''))).length;
-        const imported = setCards.length - matched;
-        addedForSet += setCards.length;   // Count all cards (matched + unmatched)
-        if (setCards.length > 0) {
-          console.log(`[Pokémon] ${set.code || set.name} ${localeConfig.language}: +${setCards.length} (${matched} with EN match, ${imported} standalone)`);
+        addedCount += localeCards.length;
+        if (localeCards.length > 0) {
+          console.log(`  → ${localeConfig.language}: +${localeCards.length} (${matched} linked, ${standalone} standalone)`);
         }
       } catch (err) {
-        console.warn(`[Pokémon] ${set.code || set.name} ${localeConfig.language} unavailable: ${err.message}`);
+        if (!err.message.includes('404')) {
+          console.warn(`  → ${localeConfig.language} details unavailable: ${err.message}`);
+        }
       }
     });
 
-    console.log(`[Pokémon] Added ${addedForSet} cards from ${set.code || set.name} across locales; running total ${cards.length}`);
+    console.log(`  Total added from set ${set.id}: ${addedCount}`);
   });
 
-  return { sets, cards };
+  // Return sets with the localized metadata attached (so you can later store it)
+  return { sets: allSets, cards: allCards };
 }
 
 async function collectLorcana(maxSets, maxCards) {
@@ -529,12 +641,13 @@ async function collectLorcana(maxSets, maxCards) {
       if (setCount >= perSetLimit) break;
       cards.push(normalizeCard({
         id: String(c.Set_Num || c.id || ''),
-        Name: c.Name,
-        Set_Name: c.Set_Name,
-        Set_ID: c.Set_ID,
-        Image: c.Image,
-        Type: c.Type,
-        Rarity: c.Rarity,
+        name: c.Name,
+        canonicalName: c.Name,
+        setName: c.Set_Name,
+        setId: c.Set_ID,
+        image: c.Image,
+        type: c.Type,
+        rarity: c.Rarity,
         description: c.Text || c.text,
       }, 'Lorcana', 'lorcana-api', 'EN', { setCode: set.code, setName: set.name, setLogo: set.logo, releaseDate: set.releaseDate }));
       setCount += 1;
@@ -718,7 +831,98 @@ const GAME_COLLECTORS = {
 };
 
 // ─── Run pipeline (unchanged) ───────────────────────────────────────────────
-async function run() { /* … same as before … */ }
+async function run() {
+  const config = parseArgs(process.argv);
+  await ensureDir(config.outDir);
+
+  const allSets = [];
+  const allCards = [];
+
+  for (const game of config.games) {
+    const collector = GAME_COLLECTORS[game];
+    if (!collector) {
+      console.warn(`Skipping unsupported game: ${game}`);
+      continue;
+    }
+
+    console.log(`Collecting ${game}...`);
+    const { sets, cards } = await collector(config.maxSetsPerGame, config.maxCardsPerSet);
+
+    // Add game field to each set
+    for (const set of sets) {
+      set.game = game;
+      allSets.push(set);
+    }
+
+    // Add game field to each card and compute split
+    for (const card of cards) {
+      card.game = game;
+      card.split = pickSplit(card.cardId);
+      allCards.push(card);
+    }
+
+    console.log(`  Collected ${sets.length} sets, ${cards.length} cards for ${game}`);
+  }
+
+  // Deduplicate cards by cardId (per game)
+  const dedupMap = new Map();
+  for (const card of allCards) {
+    const key = `${card.game}|${card.cardId}`;
+    if (!dedupMap.has(key)) dedupMap.set(key, card);
+  }
+  const uniqueCards = Array.from(dedupMap.values());
+
+  // Write sets.jsonl
+  const setsPath = path.join(config.outDir, 'sets.jsonl');
+  await writeJsonl(setsPath, allSets);
+  console.log(`Wrote ${allSets.length} sets to ${setsPath}`);
+
+  // Write all cards JSONL
+  const cardsPath = path.join(config.outDir, 'cards.jsonl');
+  await writeJsonl(cardsPath, uniqueCards);
+  console.log(`Wrote ${uniqueCards.length} cards to ${cardsPath}`);
+
+  // Split into train/val/test
+  const train = uniqueCards.filter(c => c.split === 'train');
+  const val   = uniqueCards.filter(c => c.split === 'val');
+  const test  = uniqueCards.filter(c => c.split === 'test');
+
+  // Write JSONL splits
+  await writeJsonl(path.join(config.outDir, 'train.jsonl'), train);
+  await writeJsonl(path.join(config.outDir, 'val.jsonl'),   val);
+  await writeJsonl(path.join(config.outDir, 'test.jsonl'),  test);
+
+  // Write CSV splits
+  const columns = [
+    'cardId', 'apiId', 'game', 'source', 'language', 'name', 'setName', 'setCode', 'number',
+    'rarity', 'typeLine', 'description', 'imageUrl', 'releaseDate', 'split'
+  ];
+  await fs.writeFile(path.join(config.outDir, 'all.csv'),  toCsv(uniqueCards, columns), 'utf8');
+  await fs.writeFile(path.join(config.outDir, 'train.csv'), toCsv(train, columns), 'utf8');
+  await fs.writeFile(path.join(config.outDir, 'val.csv'),   toCsv(val,   columns), 'utf8');
+  await fs.writeFile(path.join(config.outDir, 'test.csv'),  toCsv(test,  columns), 'utf8');
+
+  // Write image URLs list
+  const imageUrls = [...new Set(uniqueCards.map(c => c.imageUrl).filter(Boolean))];
+  await fs.writeFile(path.join(config.outDir, 'image-urls.txt'), imageUrls.join('\n') + '\n', 'utf8');
+
+  // Write manifest
+  const manifest = {
+    generatedAt: new Date().toISOString(),
+    config,
+    totals: {
+      sets: allSets.length,
+      cardsRaw: allCards.length,
+      cardsDeduped: uniqueCards.length,
+      imageUrls: imageUrls.length,
+    },
+    splits: { train: train.length, val: val.length, test: test.length },
+  };
+  await fs.writeFile(path.join(config.outDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
+
+  console.log(`\n  Dataset built in ${config.outDir}`);
+  console.log(`  Sets: ${allSets.length}, Cards: ${uniqueCards.length}, Images: ${imageUrls.length}`);
+}
 
 module.exports = {
   DEFAULT_GAMES, DEFAULT_MAX_SETS_PER_GAME, DEFAULT_MAX_CARDS_PER_SET,
