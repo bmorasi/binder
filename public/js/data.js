@@ -359,6 +359,59 @@ const API = {
   }),
 };
 
+const DISPLAY_CURRENCY_META = {
+  usd: { id: 'usd', code: 'USD', symbol: '$', decimals: 2 },
+  eur: { id: 'eur', code: 'EUR', symbol: '€', decimals: 2 },
+  gbp: { id: 'gbp', code: 'GBP', symbol: '£', decimals: 2 },
+  jpy: { id: 'jpy', code: 'JPY', symbol: '¥', decimals: 0 },
+  cad: { id: 'cad', code: 'CAD', symbol: 'CA$', decimals: 2 },
+  aud: { id: 'aud', code: 'AUD', symbol: 'A$', decimals: 2 },
+};
+
+function normalizeCurrencyCode(value = '') {
+  const raw = String(value || '').trim().toUpperCase();
+  if (!raw) return 'USD';
+  if (raw === '$' || raw === 'US$') return 'USD';
+  if (raw === '€' || raw === 'EUR') return 'EUR';
+  if (raw === '£' || raw === 'GBP') return 'GBP';
+  if (raw === '¥' || raw === 'JPY' || raw === 'JP¥') return 'JPY';
+  if (raw === 'CAD' || raw === 'CA$' || raw === 'C$') return 'CAD';
+  if (raw === 'AUD' || raw === 'A$') return 'AUD';
+  return raw;
+}
+
+function getDisplayCurrencyMeta(currency = 'usd') {
+  const id = String(currency || 'usd').toLowerCase();
+  return DISPLAY_CURRENCY_META[id] || DISPLAY_CURRENCY_META.usd;
+}
+
+function convertCurrencyAmount(amount, fromCurrency = 'USD', toCurrency = 'USD', exchangeRates = null) {
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount)) return 0;
+
+  const from = normalizeCurrencyCode(fromCurrency || 'USD');
+  const to = normalizeCurrencyCode(toCurrency || 'USD');
+  if (from === to) return numericAmount;
+
+  const rates = exchangeRates && typeof exchangeRates === 'object' ? exchangeRates : null;
+  if (!rates || typeof rates.USD !== 'number' || rates.USD <= 0) return numericAmount;
+
+  const fromRate = from === 'EUR' ? 1 : Number(rates[from] || 0);
+  const toRate = to === 'EUR' ? 1 : Number(rates[to] || 0);
+  if ((from !== 'EUR' && fromRate <= 0) || (to !== 'EUR' && toRate <= 0)) return numericAmount;
+
+  const amountInEur = from === 'EUR' ? numericAmount : (numericAmount / fromRate);
+  return to === 'EUR' ? amountInEur : (amountInEur * toRate);
+}
+
+function formatDisplayCurrency(value, currency = 'usd', options = {}) {
+  const meta = getDisplayCurrencyMeta(currency);
+  const numeric = Number(value);
+  const safe = Number.isFinite(numeric) ? numeric : 0;
+  const decimals = Number.isFinite(options.decimals) ? options.decimals : meta.decimals;
+  return `${meta.symbol}${safe.toFixed(decimals)}`;
+}
+
 const GRADING_COMPANIES = ['PSA', 'BGS', 'CGC', 'SGC', 'TAG', 'GMA', 'HGA', 'Other'];
 
 function cmLink(name, game='Pokémon', setCode='') {

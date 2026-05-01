@@ -941,7 +941,7 @@ function App() {
           onPreviewCard={(card) => { if (activeList) setTargetList(activeList); setPreviewCard(card); }}
         />
       )}
-      {previewCard && <CardDetailsModal card={previewCard} variants={previewVariants} onClose={() => { setPreviewCard(null); setPreviewVariants([]); }} lists={lists} allCards={cards} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} onRemoveCard={removeCardFromList} />}
+      {previewCard && <CardDetailsModal card={previewCard} variants={previewVariants} onClose={() => { setPreviewCard(null); setPreviewVariants([]); }} lists={lists} allCards={cards} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} onRemoveCard={removeCardFromList} currency={currency} exchangeRates={exchangeRates} />}
       {shareOpen && <ShareModal listName={lists.find(l => l.id === activeList)?.name || ''} listId={activeList} itemCount={activeCards.length} onClose={() => setShareOpen(false)} manualLists={manualLists} />}
       {profileShareOpen && <ShareModal profile onClose={() => setProfileShareOpen(false)} manualLists={manualLists} nickname={nickname} />}
       {createListOpen && (

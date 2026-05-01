@@ -839,10 +839,24 @@ function extractMarketPrice(raw = {}, game = "") {
     const eur = firstNumber(raw.prices?.eur, raw.prices?.eur_foil);
     if (eur !== null) return { price: eur, currency: "EUR", source: "Cardmarket" };
   }
-  if (game === "Pokémon") {
-    const cardmarket = firstNumber(raw.cardmarket?.prices?.trendPrice, raw.cardmarket?.prices?.averageSellPrice);
+  if (game === "Pokémon" || game === "Pokemon") {
+    // tcgdex payloads can arrive as either legacy cardmarket/tcgplayer blocks
+    // or the newer pricing.cardmarket/pricing.tcgplayer object.
+    const cardmarket = firstNumber(
+      raw.pricing?.cardmarket?.avg7,
+      raw.pricing?.cardmarket?.avg1,
+      raw.pricing?.cardmarket?.trend,
+      raw.pricing?.cardmarket?.avg30,
+      raw.pricing?.cardmarket?.avg,
+      raw.pricing?.cardmarket?.low,
+      raw.cardmarket?.prices?.trendPrice,
+      raw.cardmarket?.prices?.averageSellPrice
+    );
     if (cardmarket !== null) return { price: cardmarket, currency: "EUR", source: "Cardmarket" };
     const tcgMarket = firstNumber(
+      raw.pricing?.tcgplayer?.normal?.marketPrice,
+      raw.pricing?.tcgplayer?.holofoil?.marketPrice,
+      raw.pricing?.tcgplayer?.["reverse-holofoil"]?.marketPrice,
       raw.tcgplayer?.prices?.holofoil?.market, raw.tcgplayer?.prices?.normal?.market,
       raw.tcgplayer?.prices?.reverseHolofoil?.market, raw.tcgplayer?.prices?.firstEditionHolofoil?.market,
       raw.tcgplayer?.prices?.firstEditionNormal?.market, raw.tcgplayer?.prices?.unlimitedHolofoil?.market,
@@ -1188,6 +1202,82 @@ async function loadCardPriceVariants({ game = "", name = "", apiId = "", setCode
   }
 
   return hydratedVariants;
+}
+
+async function loadPokemonProviderPriceSources({ apiId = "", language = "EN" } = {}) {
+  const baseId = String(apiId || "").split("@")[0].split("|")[0].trim();
+  if (!baseId) return null;
+
+  const locale = getTcgdexLocale(language || "EN");
+  const locales = Array.from(new Set([locale, "en"]));
+  let payload = null;
+
+  for (const loc of locales) {
+    try {
+      const response = await fetch(`https://api.tcgdex.net/v2/${loc}/cards/${encodeURIComponent(baseId)}`);
+      if (!response.ok) continue;
+      payload = await response.json();
+      if (payload) break;
+    } catch {}
+  }
+
+  if (!payload) return null;
+
+  const cardmarket = payload?.pricing?.cardmarket || {};
+  const tcgplayer = payload?.pricing?.tcgplayer || {};
+  const response = { sources: [] };
+
+  const cardmarketPayload = {};
+  const cmAvg30 = firstNumber(cardmarket.avg30);
+  const cmAvg7 = firstNumber(cardmarket.avg7);
+  const cmAvg1 = firstNumber(cardmarket.avg1);
+  const cmTrend = firstNumber(cardmarket.trend);
+  const cmLow = firstNumber(cardmarket.low);
+  const cmAvg = firstNumber(cardmarket.avg);
+  if (cmAvg30 !== null) cardmarketPayload.avg30 = cmAvg30;
+  if (cmAvg7 !== null) cardmarketPayload.avg7 = cmAvg7;
+  if (cmAvg1 !== null) cardmarketPayload.avg1 = cmAvg1;
+  if (cmTrend !== null) cardmarketPayload.trend = cmTrend;
+  if (cmLow !== null) cardmarketPayload.low = cmLow;
+  if (cmAvg !== null) cardmarketPayload.avg = cmAvg;
+  if (!Object.keys(cardmarketPayload).length) {
+    const market = firstNumber(cmAvg7, cmAvg1, cmTrend, cmAvg30, cmAvg, cmLow);
+    if (market !== null) cardmarketPayload.market = market;
+  }
+
+  if (Object.keys(cardmarketPayload).length) {
+    response.sources.push("cardmarket");
+    response.cardmarket = {
+      variants: { normal: cardmarketPayload },
+      currency: "EUR",
+      updatedAt: cardmarket.updated || null,
+      source: "cardmarket",
+    };
+  }
+
+  const tcgMarket = firstNumber(
+    tcgplayer.normal?.marketPrice,
+    tcgplayer.holofoil?.marketPrice,
+    tcgplayer["reverse-holofoil"]?.marketPrice
+  );
+  if (tcgMarket !== null) {
+    response.sources.push("tcgplayer");
+    response.tcgplayer = {
+      variants: {
+        normal: {
+          market: tcgMarket,
+          low: firstNumber(tcgplayer.normal?.lowPrice, tcgplayer.holofoil?.lowPrice),
+          mid: firstNumber(tcgplayer.normal?.midPrice, tcgplayer.holofoil?.midPrice),
+          high: firstNumber(tcgplayer.normal?.highPrice, tcgplayer.holofoil?.highPrice),
+        },
+      },
+      currency: "USD",
+      updatedAt: payload.updated || null,
+      source: "tcgplayer",
+    };
+  }
+
+  return response.sources.length ? response : null;
 }
 
 const getTcgdexLocale = (value) => {
@@ -2796,7 +2886,14 @@ router.get("/api/card-prices", async (req, res, next) => {
 
   try {
     const variants = await loadCardPriceVariants({ game, name, apiId, setCode });
-    if (!variants.length) return next();
+    if (!variants.length) {
+      if (game === "Pokémon" || game === "Pokemon") {
+        const languageFromApiId = String(apiId || "").match(/@([A-Z]{2,3})/i)?.[1] || "EN";
+        const providerFallback = await loadPokemonProviderPriceSources({ apiId, language: languageFromApiId });
+        if (providerFallback) return res.json(providerFallback);
+      }
+      return next();
+    }
 
     const historySource = buildCardPriceHistorySource(variants);
     const snapshotSources = buildCardPriceSnapshotSources(variants);
@@ -2810,6 +2907,12 @@ router.get("/api/card-prices", async (req, res, next) => {
     for (const [sourceName, payload] of Object.entries(snapshotSources)) {
       response.sources.push(sourceName);
       response[sourceName] = payload;
+    }
+
+    if (!response.sources.length && (game === "Pokémon" || game === "Pokemon")) {
+      const languageFromApiId = String(apiId || "").match(/@([A-Z]{2,3})/i)?.[1] || "EN";
+      const providerFallback = await loadPokemonProviderPriceSources({ apiId, language: languageFromApiId });
+      if (providerFallback) return res.json(providerFallback);
     }
 
     return res.json(response.sources.length ? response : { sources: [] });

@@ -1,7 +1,7 @@
 // ─── PriceTrend ───────────────────────────────────────────────────────────────
 // Fetches price data from /api/card-prices and renders a Chart.js chart.
 
-function PriceTrend({ card }) {
+function PriceTrend({ card, currency = 'usd', exchangeRates = null }) {
   const [data, setData]       = React.useState(null);
   const [loading, setLoading] = React.useState(false);
   const [source, setSource]   = React.useState(null);
@@ -180,8 +180,16 @@ function PriceTrend({ card }) {
 
     const vData = sourceData.variants[variant];
     const { labels, values, currency: rawCurrency } = priceTrendBuildChartData(source, vData);
-    const currency = rawCurrency || (sourceData?.currency === 'EUR' ? '€' : sourceData?.currency === 'USD' ? '$' : '');
     if (!values.length) return;
+
+    const selectedCurrencyMeta = getDisplayCurrencyMeta(currency);
+    const inferredSourceCurrency = rawCurrency
+      || sourceData?.currency
+      || ((source === 'tcgdex' && priceTrendHasCardmarketAggregates(vData)) ? 'EUR' : 'USD');
+    const sourceCurrencyCode = normalizeCurrencyCode(inferredSourceCurrency);
+    const convertedValues = values.map((value) => convertCurrencyAmount(value, sourceCurrencyCode, selectedCurrencyMeta.code, exchangeRates));
+    const currencySymbol = selectedCurrencyMeta.symbol;
+    const currencyDecimals = selectedCurrencyMeta.decimals;
 
     const isLine = (source === 'history') || (source === 'optcgapi') || priceTrendIsLineSource(source, vData);
     const ctx = canvasRef.current.getContext('2d');
@@ -190,8 +198,8 @@ function PriceTrend({ card }) {
       data: {
         labels,
         datasets: [{
-          label: currency,
-          data: values,
+          label: currencySymbol,
+          data: convertedValues,
           borderColor: '#7c6ff7',
           backgroundColor: isLine ? 'rgba(124,111,247,0.12)' : 'rgba(124,111,247,0.65)',
           tension: 0.35,
@@ -204,14 +212,14 @@ function PriceTrend({ card }) {
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => ` ${currency}${Number(ctx.parsed.y).toFixed(2)}` } } },
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => ` ${currencySymbol}${Number(ctx.parsed.y).toFixed(currencyDecimals)}` } } },
         scales: {
-          y: { beginAtZero: isLine, ticks: { color: '#999', callback: v => `${currency}${Number(v).toFixed(2)}` }, grid: { color: 'rgba(255,255,255,0.06)' } },
+          y: { beginAtZero: isLine, ticks: { color: '#999', callback: v => `${currencySymbol}${Number(v).toFixed(currencyDecimals)}` }, grid: { color: 'rgba(255,255,255,0.06)' } },
           x: { ticks: { color: '#999' }, grid: { display: false } },
         },
       },
     });
-  }, [source, variant, data]);
+  }, [source, variant, data, currency, exchangeRates]);
 
   React.useEffect(() => () => { if (chartRef.current) { chartRef.current.destroy(); chartRef.current = null; } }, []);
 
@@ -252,7 +260,7 @@ function PriceTrend({ card }) {
       <div className="price-trend-chart-wrap"><canvas ref={canvasRef} /></div>
       {variantData && (
         <div className="price-trend-stats">
-          {priceTrendBuildStats(source, variantData).map(({ label, value }) => (
+          {priceTrendBuildStats(source, variantData, { currency, exchangeRates, sourceCurrency: sourceData?.currency }).map(({ label, value }) => (
             <div key={label} className="price-stat"><span>{label}</span><strong>{value}</strong></div>
           ))}
           {sourceData?.updatedAt && <div className="price-stat price-stat-updated"><span>Updated</span><strong>{priceTrendFormatDate(sourceData.updatedAt)}</strong></div>}
@@ -402,30 +410,39 @@ function priceTrendBuildChartData(source, vData) {
   };
 }
 
-function priceTrendBuildStats(source, vData) {
+function priceTrendBuildStats(source, vData, options = {}) {
+  const selectedMeta = getDisplayCurrencyMeta(options.currency || 'usd');
+  const defaultSourceCurrency = (source === 'cardmarket' || (source === 'tcgdex' && priceTrendHasCardmarketAggregates(vData)))
+    ? 'EUR'
+    : 'USD';
+  const sourceCurrencyCode = normalizeCurrencyCode(options.sourceCurrency || defaultSourceCurrency);
+  const formatValue = (value) => {
+    const converted = convertCurrencyAmount(value, sourceCurrencyCode, selectedMeta.code, options.exchangeRates || null);
+    return `${selectedMeta.symbol}${converted.toFixed(selectedMeta.decimals)}`;
+  };
   const stats = [];
   if (source === 'cardmarket') {
-    if (vData.trend != null) stats.push({ label: 'Trend', value: `€${vData.trend.toFixed(2)}` });
-    if (vData.avg1 != null) stats.push({ label: '1d Avg', value: `€${vData.avg1.toFixed(2)}` });
-    if (vData.avg7 != null) stats.push({ label: '7d Avg', value: `€${vData.avg7.toFixed(2)}` });
-    if (vData.avg30 != null) stats.push({ label: '30d Avg', value: `€${vData.avg30.toFixed(2)}` });
+    if (vData.trend != null) stats.push({ label: 'Trend', value: formatValue(vData.trend) });
+    if (vData.avg1 != null) stats.push({ label: '1d Avg', value: formatValue(vData.avg1) });
+    if (vData.avg7 != null) stats.push({ label: '7d Avg', value: formatValue(vData.avg7) });
+    if (vData.avg30 != null) stats.push({ label: '30d Avg', value: formatValue(vData.avg30) });
   } else if ((source === 'tcgdex' || source === 'cardmarket') && priceTrendHasCardmarketAggregates(vData)) {
-    if (vData.cardmarketTrend != null) stats.push({ label: 'Trend', value: `€${vData.cardmarketTrend.toFixed(2)}` });
-    if (vData.cardmarketAvg1 != null) stats.push({ label: '1d Avg', value: `€${vData.cardmarketAvg1.toFixed(2)}` });
-    if (vData.cardmarketAvg7 != null) stats.push({ label: '7d Avg', value: `€${vData.cardmarketAvg7.toFixed(2)}` });
-    if (vData.cardmarketAvg30 != null) stats.push({ label: '30d Avg', value: `€${vData.cardmarketAvg30.toFixed(2)}` });
+    if (vData.cardmarketTrend != null) stats.push({ label: 'Trend', value: formatValue(vData.cardmarketTrend) });
+    if (vData.cardmarketAvg1 != null) stats.push({ label: '1d Avg', value: formatValue(vData.cardmarketAvg1) });
+    if (vData.cardmarketAvg7 != null) stats.push({ label: '7d Avg', value: formatValue(vData.cardmarketAvg7) });
+    if (vData.cardmarketAvg30 != null) stats.push({ label: '30d Avg', value: formatValue(vData.cardmarketAvg30) });
   } else if (source === 'tcgplayer') {
-    if (vData.market != null) stats.push({ label: 'Market', value: `$${vData.market.toFixed(2)}` });
-    if (vData.low != null) stats.push({ label: 'Low', value: `$${vData.low.toFixed(2)}` });
-    if (vData.mid != null) stats.push({ label: 'Mid', value: `$${vData.mid.toFixed(2)}` });
-    if (vData.high != null) stats.push({ label: 'High', value: `$${vData.high.toFixed(2)}` });
+    if (vData.market != null) stats.push({ label: 'Market', value: formatValue(vData.market) });
+    if (vData.low != null) stats.push({ label: 'Low', value: formatValue(vData.low) });
+    if (vData.mid != null) stats.push({ label: 'Mid', value: formatValue(vData.mid) });
+    if (vData.high != null) stats.push({ label: 'High', value: formatValue(vData.high) });
   } else if (source === 'optcgapi') {
-    if (vData.market != null) stats.push({ label: 'Market', value: `$${vData.market.toFixed(2)}` });
-    if (vData.inventoryPrice != null) stats.push({ label: 'Inventory', value: `$${vData.inventoryPrice.toFixed(2)}` });
+    if (vData.market != null) stats.push({ label: 'Market', value: formatValue(vData.market) });
+    if (vData.inventoryPrice != null) stats.push({ label: 'Inventory', value: formatValue(vData.inventoryPrice) });
   } else {
     Object.entries(vData)
       .filter(([, v]) => typeof v === 'number' && v != null)
-      .forEach(([k, v]) => stats.push({ label: priceTrendFormatVariant(k), value: String(v) }));
+      .forEach(([k, v]) => stats.push({ label: priceTrendFormatVariant(k), value: formatValue(v) }));
   }
   return stats;
 }
