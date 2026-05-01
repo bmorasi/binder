@@ -181,6 +181,60 @@ function firstNonEmpty(...values) {
   return '';
 }
 
+function firstFiniteNumber(...values) {
+  for (const value of values) {
+    if (value === undefined || value === null || value === '') continue;
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return null;
+}
+
+function extractPokemonPricing(raw = {}) {
+  const cardmarket = raw?.pricing?.cardmarket || raw?.cardmarket || {};
+  const tcgplayer = raw?.pricing?.tcgplayer || raw?.tcgplayer || {};
+
+  const cardmarketMarket = firstFiniteNumber(
+    cardmarket.avg7,
+    cardmarket.avg1,
+    cardmarket.trend,
+    cardmarket.avg30,
+    cardmarket.avg,
+    cardmarket.low,
+    cardmarket.prices?.trendPrice,
+    cardmarket.prices?.averageSellPrice
+  );
+  if (cardmarketMarket !== null) {
+    return {
+      marketPrice: cardmarketMarket,
+      marketPriceCurrency: 'EUR',
+      marketPriceSource: 'cardmarket',
+    };
+  }
+
+  const tcgMarket = firstFiniteNumber(
+    tcgplayer.normal?.marketPrice,
+    tcgplayer.holofoil?.marketPrice,
+    tcgplayer['reverse-holofoil']?.marketPrice,
+    tcgplayer.prices?.holofoil?.market,
+    tcgplayer.prices?.normal?.market,
+    tcgplayer.prices?.reverseHolofoil?.market
+  );
+  if (tcgMarket !== null) {
+    return {
+      marketPrice: tcgMarket,
+      marketPriceCurrency: 'USD',
+      marketPriceSource: 'tcgplayer',
+    };
+  }
+
+  return {
+    marketPrice: '',
+    marketPriceCurrency: '',
+    marketPriceSource: '',
+  };
+}
+
 function dedupeOnePieceProviderRows(cards = [], fallbackSetCode = '') {
   const seen = new Set();
   const deduped = [];
@@ -290,6 +344,9 @@ function normalizeCard(raw, game, source, language = 'EN', fallback = {}) {
     raw.images?.large, raw.images?.small, raw.media?.image_url,
     raw.image ? `${raw.image}/high.png` : ''
   );
+  const marketPrice = firstNonEmpty(raw.marketPrice, raw.market_price);
+  const marketPriceCurrency = firstNonEmpty(raw.marketPriceCurrency, raw.market_price_currency);
+  const marketPriceSource = firstNonEmpty(raw.marketPriceSource, raw.market_price_source);
 
   return {
     cardId: apiId || `${game}-${setCode || setName}-${name}`,
@@ -304,7 +361,9 @@ function normalizeCard(raw, game, source, language = 'EN', fallback = {}) {
     localId,
     cardSetId: String(raw.cardSetId || raw.card_set_id || '').trim(),
     inventoryPrice: firstNonEmpty(raw.inventoryPrice, raw.inventory_price),
-    marketPrice: firstNonEmpty(raw.marketPrice, raw.market_price),
+    marketPrice,
+    marketPriceCurrency,
+    marketPriceSource,
     rarity: firstNonEmpty(raw.rarity, raw.set_rarity, raw.Rarity),
     typeLine: firstNonEmpty(raw.typeLine, raw.type_line, raw.card_type, raw.type, raw.Type, Array.isArray(raw.types) ? raw.types.join(' / ') : ''),
     description: firstNonEmpty(raw.description, raw.desc, raw.text, raw.effect, raw.oracle_text, raw.flavorText, raw.rules_text),
@@ -556,6 +615,7 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
 
       const localIdKey = String(fullCard.localId || '');
       const imageUrl = fullCard.image ? `${fullCard.image}/high.webp` : '';
+      const pricing = extractPokemonPricing(fullCard);
       enCardMap.set(localIdKey, {
         name: fullCard.name,
         id: fullCard.id,
@@ -564,6 +624,9 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
         types: fullCard.types || [],
         hp: fullCard.hp,
         stage: fullCard.stage,
+        marketPrice: pricing.marketPrice,
+        marketPriceCurrency: pricing.marketPriceCurrency,
+        marketPriceSource: pricing.marketPriceSource,
       });
       allCards.push(normalizeCard({
         id: fullCard.id,
@@ -577,6 +640,9 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
         rarity: fullCard.rarity,
         localId: fullCard.localId,
         flavorText: fullCard.flavorText,
+        marketPrice: pricing.marketPrice,
+        marketPriceCurrency: pricing.marketPriceCurrency,
+        marketPriceSource: pricing.marketPriceSource,
         language: 'EN',
       }, 'Pokémon', 'tcgdex', 'EN', {
         setCode: set.id,
@@ -628,6 +694,9 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
               rarity: enEntry.rarity,
               localId: c.localId,
               flavorText: c.flavorText,
+              marketPrice: enEntry.marketPrice,
+              marketPriceCurrency: enEntry.marketPriceCurrency,
+              marketPriceSource: enEntry.marketPriceSource,
               language: localeConfig.language,
             }, 'Pokémon', 'tcgdex', localeConfig.language, {
               setCode: set.id,

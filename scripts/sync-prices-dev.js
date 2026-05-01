@@ -34,6 +34,30 @@ function compactObject(value) {
   );
 }
 
+function normalizePokemonApiId(value) {
+  return String(value || '').trim().split('@')[0].split('|')[0].trim();
+}
+
+function resolvePrintingApiId(printing = {}, game = '') {
+  const provider = printing?.providerPrintIds || {};
+  const candidates = [
+    provider.externalId,
+    provider.apiId,
+    provider.scryfallId,
+    provider.cardId,
+    provider.optcgCardId,
+    printing.apiId,
+    printing.externalId,
+  ];
+
+  for (const candidate of candidates) {
+    const raw = String(candidate || '').trim();
+    if (!raw) continue;
+    return game === 'pokemon' ? normalizePokemonApiId(raw) : raw;
+  }
+  return '';
+}
+
 function chunkArray(items, size) {
   const out = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
@@ -225,9 +249,10 @@ async function buildPokemonPriceMap(printings, concurrency) {
   progress.render(0);
 
   await processWithConcurrency(printings, concurrency, async ({ apiId }) => {
-    if (!apiId) return;
+    const normalizedApiId = normalizePokemonApiId(apiId);
+    if (!normalizedApiId) return;
     try {
-      const res = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(apiId)}`);
+      const res = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(normalizedApiId)}`);
       if (res.ok) {
         const payload = await res.json();
         const cm  = payload?.pricing?.cardmarket || {};
@@ -245,7 +270,7 @@ async function buildPokemonPriceMap(printings, concurrency) {
         const market = cmAvg7 || cmAvg1 || cmTrend || cmAvg30 || tcgMkt;
 
         if (market) {
-          priceMap.set(apiId, {
+          const result = {
             source: isCardmarket ? 'cardmarket' : 'tcgplayer',
             currency: isCardmarket ? 'EUR' : 'USD',
             market,
@@ -256,7 +281,12 @@ async function buildPokemonPriceMap(printings, concurrency) {
               cardmarketTrend:    cmTrend,
               tcgplayerMarketUsd: tcgMkt,
             }),
-          });
+          };
+          priceMap.set(normalizedApiId, result);
+          const originalApiId = String(apiId || '').trim();
+          if (originalApiId && originalApiId !== normalizedApiId) {
+            priceMap.set(originalApiId, result);
+          }
         }
       }
     } catch {}
@@ -374,36 +404,15 @@ async function buildOnePiecePriceMap(printings, concurrency) {
   return priceMap;
 }
 
-function resolveApiIdExtractor(samplePrinting, game, debug) {
-  if (!samplePrinting) return () => '';
-  const candidates = [
-    { label: 'providerPrintIds.externalId', fn: p => p.providerPrintIds?.externalId },
-    { label: 'providerPrintIds.apiId', fn: p => p.providerPrintIds?.apiId },
-    { label: 'providerPrintIds.scryfallId', fn: p => p.providerPrintIds?.scryfallId },
-    { label: 'providerPrintIds.cardId', fn: p => p.providerPrintIds?.cardId },
-    { label: 'apiId (top-level)', fn: p => p.apiId },
-    { label: 'externalId (top-level)', fn: p => p.externalId },
-  ];
-  for (const { label, fn } of candidates) {
-    if (fn(samplePrinting)) {
-      console.log(`  [${game}] Using apiId path: ${label}`);
-      return fn;
-    }
-  }
-  console.warn(`  [${game}] WARNING: Could not find apiId.`);
-  return () => '';
-}
-
 // ── Core price sync ──────────────────────────────────────────────────────────
 async function syncGamePrices(db, game, priceMap, config, stats) {
   const printings = await db.collection('catalog_printings')
     .find({ game }, { projection: { printingKey: 1, providerPrintIds: 1, apiId: 1, externalId: 1 } })
     .toArray();
 
-  const extractApiId = resolveApiIdExtractor(printings[0], game, config.debug);
   const apiIdByPrintingKey = new Map();
   for (const p of printings) {
-    const apiId = String(extractApiId(p) || '').trim();
+    const apiId = resolvePrintingApiId(p, game);
     if (apiId) apiIdByPrintingKey.set(p.printingKey, apiId);
   }
 
@@ -550,9 +559,14 @@ async function run() {
       } else if (game === 'pokemon') {
         if (!config.dryRun) {
           const rows = await db.collection('catalog_printings')
-            .find({ game: 'pokemon' }, { projection: { printingKey: 1, providerPrintIds: 1 } })
+            .find({ game: 'pokemon' }, { projection: { printingKey: 1, providerPrintIds: 1, apiId: 1, externalId: 1 } })
             .toArray();
-          const printings = rows.map(p => ({ apiId: p.providerPrintIds?.externalId || '', printingKey: p.printingKey }));
+          const printings = rows
+            .map(p => ({
+              printingKey: p.printingKey,
+              apiId: resolvePrintingApiId(p, 'pokemon'),
+            }))
+            .filter((p) => p.apiId);
           priceMap = await buildPokemonPriceMap(printings, config.concurrency);
         }
       }
