@@ -12,7 +12,6 @@ type ShareGenerateType = 'snapshot' | 'live' | 'profile';
 const CARDMARKET_GAME_PATH: Record<string, string> = {
   MTG: 'Magic',
   'Pokémon': 'Pokemon',
-  'Yu-Gi-Oh!': 'Yugioh',
   Lorcana: 'Lorcana',
   Riftbound: 'riftbound',
   'One Piece': 'OnePiece',

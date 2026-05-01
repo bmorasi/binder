@@ -6,6 +6,7 @@ const cors        = require("cors");
 const path        = require("path");
 
 const { connectDB, startChangeStream } = require("./lib/db");
+const { setIo } = require("./lib/socketIo");
 
 // ─── App setup ────────────────────────────────────────────────────────────────
 const app    = express();
@@ -77,13 +78,23 @@ app.use(require("./routes/search"));
 app.get("*", (_, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
 
 // ─── Socket.io ────────────────────────────────────────────────────────────────
+setIo(io);
+
 io.on("connection", (socket) => {
   console.log(`  -> client connected  [${socket.id}]`);
+
+  // Clients emit 'join' with their userId so the server can target them directly.
+  socket.on("join", (userId) => {
+    if (userId && typeof userId === "string" && userId.length < 200) {
+      socket.join(userId);
+    }
+  });
+
   socket.on("disconnect", () => console.log(`  <- client disconnected [${socket.id}]`));
 });
 
 // ─── Start ────────────────────────────────────────────────────────────────────
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 connectDB().then(() => {
   startChangeStream(io);
   server.listen(PORT, () => console.log(`\n  Babel  ->  http://localhost:${PORT}\n`));

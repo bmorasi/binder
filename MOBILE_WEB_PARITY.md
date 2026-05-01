@@ -10,7 +10,6 @@ This document defines how Babel web and Babel mobile should behave when a featur
 2. Supported games
 - `MTG`
 - `Pokémon`
-- `Yu-Gi-Oh!`
 - `Lorcana`
 - `One Piece`
 - `Riftbound`
@@ -54,7 +53,7 @@ This document defines how Babel web and Babel mobile should behave when a featur
 
 ### ✅ IN PARITY
 - Shared backend/API shape
-- Game coverage (MTG, Pokémon, Yu-Gi-Oh!, Lorcana, One Piece, Riftbound)
+- Game coverage (MTG, Pokémon, Lorcana, One Piece, Riftbound)
 - Card language coverage (EN, JP, KO, ZH, FR, DE)
 - Card details descriptions
 - Set/card sorting semantics (number, name, rarity)
@@ -132,5 +131,4 @@ When adding or changing any shared feature:
 |-|-|-|
 | Pokémon | [TCGdex](https://tcgdex.dev) — `GET /cards/:id` → `pricing.cardmarket` + `pricing.tcgplayer` | None |
 | MTG | Scryfall — `GET /cards/:id` → `prices` object | None |
-| Yu-Gi-Oh! | ygoprodeck — `GET /cardinfo.php?id=...` → `card_prices` | None |
 | Lorcana / One Piece | Cardmarket search link (no programmatic pricing yet) | None |
