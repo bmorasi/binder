@@ -121,6 +121,43 @@ const API = {
     form.append('lang', lang);
     return requestJson('/api/scan-card', { method: 'POST', body: form });
   },
+  scanCardWithProgress: (file, game = '', lang = 'EN', onProgress) => new Promise((resolve, reject) => {
+    const form = new FormData();
+    form.append('image', file);
+    if (game) form.append('game', game);
+    form.append('lang', lang);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/scan-card', true);
+    if (CLIENT_ID) xhr.setRequestHeader('X-Client-Id', CLIENT_ID);
+
+    if (typeof onProgress === 'function') {
+      xhr.upload.onprogress = (event) => {
+        if (!event.lengthComputable) return;
+        const pct = Math.max(0, Math.min(100, Math.round((event.loaded / event.total) * 100)));
+        onProgress(pct);
+      };
+    }
+
+    xhr.onerror = () => reject(new Error('Network error during scan'));
+    xhr.onload = () => {
+      let data = null;
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        data = null;
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data || {});
+        return;
+      }
+
+      reject(new Error(data?.error || data?.message || 'Failed to scan card'));
+    };
+
+    xhr.send(form);
+  }),
   scanFeedback: (payload) => requestJson('/api/scan-feedback', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

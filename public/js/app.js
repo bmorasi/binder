@@ -85,6 +85,15 @@ function App() {
   const [previewVariants, setPreviewVariants] = useState([]);
   const openPreview = (card, variants) => { setPreviewCard(card); setPreviewVariants(Array.isArray(variants) ? variants : []); };
   const [tutorialOpen, setTutorialOpen] = useState(() => !localStorage.getItem('loot.tutorialDone'));
+  const [scannerTask, setScannerTask] = useState(() => ({
+    id: 0,
+    status: 'idle',
+    progress: 0,
+    message: '',
+    error: '',
+    detections: [],
+    fileName: '',
+  }));
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
   const [filterGame, setFilterGame] = useState('');
@@ -122,6 +131,133 @@ function App() {
   const toastRef = useRef();
   const [pendingAddCard, setPendingAddCard] = useState(null); // { card, defaultListId }
   const [logoModalList, setLogoModalList] = useState(null);
+  const scannerTaskIdRef = useRef(0);
+
+  async function startScannerTask(file, options = {}) {
+    if (!file) return;
+    const activeId = ++scannerTaskIdRef.current;
+    const game = options.game || '';
+    const lang = options.lang || 'EN';
+
+    setScannerTask({
+      id: activeId,
+      status: 'running',
+      progress: 4,
+      message: 'Uploading image...',
+      error: '',
+      detections: [],
+      fileName: file.name || 'scan-image',
+    });
+
+    let processingTimer = null;
+    const startProcessingTimer = () => {
+      if (processingTimer) return;
+      processingTimer = setInterval(() => {
+        setScannerTask(prev => {
+          if (prev.id !== activeId) return prev;
+          if (prev.status !== 'running' && prev.status !== 'processing') return prev;
+          const nextProgress = Math.min(95, Math.max(prev.progress, prev.progress + 4));
+          return {
+            ...prev,
+            status: 'processing',
+            progress: nextProgress,
+            message: 'Analyzing cards...',
+          };
+        });
+      }, 320);
+    };
+
+    try {
+      const response = await API.scanCardWithProgress(file, game, lang, (pct) => {
+        setScannerTask(prev => {
+          if (prev.id !== activeId) return prev;
+          const nextProgress = Math.max(4, Math.min(72, Math.round((pct / 100) * 72)));
+          return {
+            ...prev,
+            status: 'running',
+            progress: nextProgress,
+            message: pct >= 100 ? 'Processing scan...' : 'Uploading image...',
+          };
+        });
+        if (pct >= 100) startProcessingTimer();
+      });
+
+      startProcessingTimer();
+
+      if (response?.error === 'scan_limit_reached') {
+        setScannerTask(prev => {
+          if (prev.id !== activeId) return prev;
+          return {
+            ...prev,
+            status: 'error',
+            progress: 100,
+            message: '',
+            error: 'Scan limit reached. Upgrade to Pro for more scans.',
+            detections: [],
+          };
+        });
+        return;
+      }
+
+      const detections = Array.isArray(response?.detections) ? response.detections : [];
+      if (!detections.length) {
+        setScannerTask(prev => {
+          if (prev.id !== activeId) return prev;
+          return {
+            ...prev,
+            status: 'error',
+            progress: 100,
+            message: '',
+            error: 'No cards detected in that image.',
+            detections: [],
+          };
+        });
+        return;
+      }
+
+      setScannerTask(prev => {
+        if (prev.id !== activeId) return prev;
+        return {
+          ...prev,
+          status: 'complete',
+          progress: 100,
+          message: 'Scan complete.',
+          error: '',
+          detections,
+        };
+      });
+    } catch (err) {
+      setScannerTask(prev => {
+        if (prev.id !== activeId) return prev;
+        return {
+          ...prev,
+          status: 'error',
+          progress: 100,
+          message: '',
+          error: err?.message || 'Failed to scan card',
+          detections: [],
+        };
+      });
+    } finally {
+      if (processingTimer) clearInterval(processingTimer);
+    }
+  }
+
+  function clearScannerTaskResults() {
+    setScannerTask(prev => {
+      if (prev.status === 'running' || prev.status === 'processing') return prev;
+      return {
+        ...prev,
+        status: 'idle',
+        progress: 0,
+        message: '',
+        error: '',
+        detections: [],
+        fileName: '',
+      };
+    });
+  }
+
   const {
     friendRequestCount, setFriendRequestCount,
     newPostsCount, setNewPostsCount,
@@ -705,6 +841,9 @@ function App() {
           addCardToList={openAddCardConfirm}
           removeCardFromList={removeCardFromList}
           onPreviewCard={openPreview}
+          scanTask={scannerTask}
+          onStartScan={startScannerTask}
+          onClearScanResults={clearScannerTaskResults}
         />
       )}
 
