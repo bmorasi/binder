@@ -1000,14 +1000,14 @@ function SearchTab({
                 </label>
 
                 <label className="search-inline-filter search-inline-filter-wide">
-                  <span>Set/Card Filter</span>
+                  <span>Set Filter</span>
                   <div className="search-wrap">
                     <input
                       value={searchSetFilter}
                       onChange={e => setSearchSetFilter(e.target.value)}
                       onFocus={() => setSetAutoCompleteOpen(true)}
                       onBlur={() => setTimeout(() => setSetAutoCompleteOpen(false), 120)}
-                      placeholder="Filter set names or card names..."
+                      placeholder="Filter by set name or code…"
                     />
                     {setAutoCompleteOpen && setSuggestions.length ? (
                       <div className="search-results">
@@ -1099,7 +1099,7 @@ function SearchTab({
                   searchSwitchingGame || searchLoadingSets || !searchSetsAreCurrent ? (
                     <div className="loading-ring" />
                   ) : filteredSearchSets.length === 0 ? (
-                    <div className="empty"><div className="empty-icon">♣</div><h3>No sets found</h3><p>Try changing language or your set/card filter.</p></div>
+                    <div className="empty"><div className="empty-icon">♣</div><h3>No sets found</h3><p>Try changing language or your set filter.</p></div>
                   ) : (
                     <div className="set-picker-grid">
                       {filteredSearchSets.map(set => (
@@ -1124,9 +1124,9 @@ function SearchTab({
                             <div className="set-picker-fallback">{set.code || set.id || 'Set'}</div>
                           </div>
                           <div className="set-picker-body">
-                            <div className="set-picker-title">{set.englishName || set.name}</div>
+                            <div className="set-picker-title">{set.name || set.englishName}</div>
                             {set.englishName && set.name !== set.englishName && (
-                              <div className="set-picker-subtitle">{set.name}</div>
+                              <div className="set-picker-subtitle">{set.englishName}</div>
                             )}
                             <div className="set-picker-meta">{set.code || set.id || 'No code'}</div>
                             <div className="set-picker-meta">{set.releaseDate || 'Release date unknown'}</div>

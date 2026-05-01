@@ -105,6 +105,8 @@ function parseArgs(argv) {
   const envConcurrency = Number(process.env.npm_config_concurrency || "");
   const envGameConcurrency = Number(process.env.npm_config_game_concurrency || "");
   const envBulkBatchSize = Number(process.env.npm_config_bulk_batch_size || "");
+  const envSetFetchConcurrency = Number(process.env.npm_config_set_fetch_concurrency || "");
+  const envLocaleConcurrency = Number(process.env.npm_config_locale_concurrency || "");
   const envUri = String(process.env.npm_config_uri || "").trim();
 
   const args = {
@@ -115,6 +117,8 @@ function parseArgs(argv) {
     concurrency: getConcurrency(envConcurrency, 8),
     gameConcurrency: getConcurrency(envGameConcurrency, 2),
     bulkBatchSize: getBulkBatchSize(envBulkBatchSize, 250),
+    setFetchConcurrency: getConcurrency(envSetFetchConcurrency, 6),
+    localeConcurrency: getConcurrency(envLocaleConcurrency, 3),
     continueOnError: !argv.includes("--fail-fast"),
     uri: envUri || process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG || "",
   };
@@ -137,6 +141,10 @@ function parseArgs(argv) {
       args.bulkBatchSize = getBulkBatchSize(arg.replace("--bulk-batch-size=", ""), args.bulkBatchSize);
     } else if (arg.startsWith("--game-concurrency=")) {
       args.gameConcurrency = getConcurrency(arg.replace("--game-concurrency=", ""), args.gameConcurrency);
+    } else if (arg.startsWith("--set-fetch-concurrency=")) {
+      args.setFetchConcurrency = getConcurrency(arg.replace("--set-fetch-concurrency=", ""), args.setFetchConcurrency);
+    } else if (arg.startsWith("--locale-concurrency=")) {
+      args.localeConcurrency = getConcurrency(arg.replace("--locale-concurrency=", ""), args.localeConcurrency);
     } else if (arg === "--uri") {
       args.uri = String(argv[i + 1] || "").trim();
       i += 1;
@@ -279,7 +287,7 @@ function buildPrintingDoc(card, keys, setDoc) {
     setKey: setDoc.setKey,
     number: keys.number,
     releaseDate: card.releaseDate ? new Date(card.releaseDate) : undefined,
-    images: card.imageUrl ? { normal: String(card.imageUrl).trim() } : {},
+    images: card.imageUrl ? { normal: String(card.imageUrl).trim() } : undefined,
     providerPrintIds: compactObject({
       externalId: String(card.apiId || "").trim() || undefined,
       optcgCardId: keys.game === "onepiece" ? String(card.apiId || "").trim() : undefined,
@@ -305,6 +313,10 @@ function buildPriceSnapshot() {
 
 function buildVariantDoc(card, keys) {
   const langUpper = String(keys.language || "en").toUpperCase();
+  const normalizedArtVersion = card.artVariant
+    ? card.artVariant.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
+    : "v1";
+  const imageOverride = card.imageUrl ? { normal: String(card.imageUrl).trim() } : undefined;
   return compactObject({
     game: keys.game,
     variantKey: keys.variantKey,
@@ -313,16 +325,11 @@ function buildVariantDoc(card, keys) {
     finish: card.foil ? "foil" : "normal",
     rarity: String(card.rarity || "").trim() || "unknown",
     edition: "standard",
-    artVersion: card.artVariant ? card.artVariant.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") : "v1",
+    artVersion: normalizedArtVersion,
     artVariantLabel: String(card.artVariant || "").trim(),
     variantLabel: [langUpper, card.foil ? "Foil" : "Normal", card.artVariant || ""].filter(Boolean).join(" "),
     displayOrder: 10,
-    links: {},
-    imageOverride: card.imageUrl ? { normal: String(card.imageUrl).trim() } : {},
-    price: buildPriceSnapshot(),
-    priceStatus: {
-      status: "pending",
-    },
+    imageOverride,
   });
 }
 
@@ -408,21 +415,29 @@ async function buildUpsertOperations(rawCard, writeCache = null) {
   };
 
   const setCache = writeCache?.setKeys;
-  const shouldWriteSet = !(setCache instanceof Set) || !setCache.has(setDoc.setKey);
-  if (shouldWriteSet) {
+  const langCache = writeCache?.setLangKeys;
+  const langKey = setDoc.languageAvailability?.[0];
+  const langCacheKey = langKey ? `${setDoc.setKey}:${langKey}` : null;
+
+  const shouldWriteSetMeta = !(setCache instanceof Set) || !setCache.has(setDoc.setKey);
+  const shouldWriteLang = langCacheKey && (!(langCache instanceof Set) || !langCache.has(langCacheKey));
+
+  if (shouldWriteSetMeta || shouldWriteLang) {
     const setUpdate = compactUpdate({
-      $set: compactObject({
-        game: setDoc.game,
-        setCode: setDoc.setCode,
-        setName: setDoc.setName,
-        releaseDate: setDoc.releaseDate,
-        providerSetIds: setDoc.providerSetIds,
-        ...(setDoc.setLogo ? { setLogo: setDoc.setLogo } : {}),
-      }),
+      ...(shouldWriteSetMeta ? {
+        $set: compactObject({
+          game: setDoc.game,
+          setCode: setDoc.setCode,
+          setName: setDoc.setName,
+          releaseDate: setDoc.releaseDate,
+          providerSetIds: setDoc.providerSetIds,
+          ...(setDoc.setLogo ? { setLogo: setDoc.setLogo } : {}),
+        }),
+      } : {}),
       $setOnInsert: { createdAt: new Date() },
-      $addToSet: setDoc.languageAvailability?.length
-        ? { languageAvailability: { $each: setDoc.languageAvailability } }
-        : undefined,
+      ...(shouldWriteLang && setDoc.languageAvailability?.length ? {
+        $addToSet: { languageAvailability: { $each: setDoc.languageAvailability } },
+      } : {}),
     });
 
     operations.setOp = {
@@ -432,7 +447,8 @@ async function buildUpsertOperations(rawCard, writeCache = null) {
         upsert: true,
       },
     };
-    if (setCache instanceof Set) setCache.add(setDoc.setKey);
+    if (shouldWriteSetMeta && setCache instanceof Set) setCache.add(setDoc.setKey);
+    if (shouldWriteLang && langCache instanceof Set) langCache.add(langCacheKey);
   }
 
   const isEnglish = keys.language === "en";
@@ -454,7 +470,7 @@ async function buildUpsertOperations(rawCard, writeCache = null) {
             searchTokens: cardDoc.searchTokens,
           } : {}),
           [`names.${keys.language}`]: card.name,
-          [`effects.${keys.language}`]: card.description || "",
+          ...(String(card.description || "").trim() ? { [`effects.${keys.language}`]: card.description } : {}),
           ...(card.imageUrl ? { [`imageUrls.${keys.language}`]: card.imageUrl } : {}),
         }),
         $setOnInsert: {
@@ -510,10 +526,7 @@ async function buildUpsertOperations(rawCard, writeCache = null) {
           artVariantLabel: variantDoc.artVariantLabel,
           variantLabel: variantDoc.variantLabel,
           displayOrder: variantDoc.displayOrder,
-          links: variantDoc.links,
           imageOverride: variantDoc.imageOverride,
-          price: variantDoc.price,
-          priceStatus: variantDoc.priceStatus,
         }),
         $setOnInsert: { createdAt: new Date() },
       },
@@ -583,44 +596,54 @@ async function run() {
   const setLimitLabel = Number.isFinite(config.maxSetsPerGame) && config.maxSetsPerGame > 0 ? config.maxSetsPerGame : "unlimited";
   const cardLimitLabel = Number.isFinite(config.maxCardsPerSet) && config.maxCardsPerSet > 0 ? config.maxCardsPerSet : "unlimited";
   console.log("  Limits :", `sets/game=${setLimitLabel}, cards/set=${cardLimitLabel}`);
+  console.log("  Fetch  :", `set-fetch-concurrency=${config.setFetchConcurrency}, locale-concurrency=${config.localeConcurrency}`);
   console.log("  Bulk writes:", `batch-size=${config.bulkBatchSize}, concurrency=${config.concurrency}, game-concurrency=${config.gameConcurrency}`);
   console.log("  Mode   :", config.dryRun ? "dry-run" : "write");
   console.log("  Errors :", config.continueOnError ? "continue" : "fail-fast");
   console.log("──────────────────────────────────────────────────────────\n");
 
   const stats = newStats();
-  const writeCache = { setKeys: new Set() };
+  const writeCache = { setKeys: new Set(), setLangKeys: new Set() };
   const targetConn = config.dryRun ? null : await mongoose.createConnection(config.uri).asPromise();
   const targetDb = targetConn?.db;
+  const fetchProgress = createProgressReporter("  -> fetching games:", config.games.length);
+  let fetchedGames = 0;
+
+  fetchProgress.render(0);
 
   try {
     await processWithConcurrency(config.games, config.gameConcurrency, async (game) => {
-      const collector = GAME_COLLECTORS[game];
-      if (!collector) {
-        console.warn(`Skipping unsupported game: ${game}`);
-        return;
-      }
+      try {
+        const collector = GAME_COLLECTORS[game];
+        if (!collector) {
+          console.warn(`Skipping unsupported game: ${game}`);
+          return;
+        }
 
-      const gameStats = ensureGameStats(stats, game);
-      console.log(`Collecting ${game}...`);
-      const { cards } = await collector(getSetCap(config), getGameCardCap(config));
-      const cardsToProcess = dedupeCatalogInputCards(cards);
+        const gameStats = ensureGameStats(stats, game);
+        if (process.stdout?.isTTY) process.stdout.write("\n");
+        console.log(`Collecting ${game}...`);
+        const { cards } = await collector(getSetCap(config), getGameCardCap(config), {
+          setFetchConcurrency: config.setFetchConcurrency,
+          localeConcurrency: config.localeConcurrency,
+        });
+        const cardsToProcess = dedupeCatalogInputCards(cards);
 
-      const enCards = [];
-      const nonEnCards = [];
-      for (const card of cardsToProcess) {
-        if (String(card.language || '').toLowerCase() === 'en') enCards.push(card);
-        else nonEnCards.push(card);
-      }
+        const enCards = [];
+        const nonEnCards = [];
+        for (const card of cardsToProcess) {
+          if (String(card.language || '').toLowerCase() === 'en') enCards.push(card);
+          else nonEnCards.push(card);
+        }
 
-      gameStats.fetched += cards.length;
-      stats.fetched += cards.length;
-      console.log(`  -> fetched ${cards.length} records for ${game}, ${enCards.length} EN + ${nonEnCards.length} non‑EN`);
-      if (cardsToProcess.length !== cards.length) {
-        console.warn(`  -> skipped ${cards.length - cardsToProcess.length} duplicate input rows for ${game}`);
-      }
+        gameStats.fetched += cards.length;
+        stats.fetched += cards.length;
+        console.log(`  -> fetched ${cards.length} records for ${game}, ${enCards.length} EN + ${nonEnCards.length} non‑EN`);
+        if (cardsToProcess.length !== cards.length) {
+          console.warn(`  -> skipped ${cards.length - cardsToProcess.length} duplicate input rows for ${game}`);
+        }
 
-      if (config.dryRun) return;
+        if (config.dryRun) return;
 
       const processBatch = async (batch, batchLabel) => {
         if (!batch.length) return;
@@ -667,8 +690,15 @@ async function run() {
         progress.done();
       }
 
-      await Promise.all([processBatch(enCards, 'EN'), processBatch(nonEnCards, 'non\u2011EN')]);
+        // EN first so set metadata (setName, logo) is written from English; non-EN follows.
+        await processBatch(enCards, 'EN');
+        await processBatch(nonEnCards, 'non\u2011EN');
+      } finally {
+        fetchedGames += 1;
+        fetchProgress.render(fetchedGames);
+      }
     });
+    fetchProgress.done();
   } finally {
     if (targetConn) await targetConn.close();
   }

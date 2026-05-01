@@ -27,9 +27,7 @@ function ScannerTab({
   const [facingMode, setFacingMode] = useState('environment');
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
-
-  const [wipDismissed, setWipDismissed] = useState(false);
-
+  
   const [scanPlan, setScanPlan] = useState('free');
   const [scansUsedToday, setScansUsedToday] = useState(0);
   const [scansLimit, setScansLimit] = useState(3);
@@ -154,16 +152,6 @@ function ScannerTab({
 
   return (
     <div className="scanner-tab">
-      {!wipDismissed && (
-        <div style={{ background: 'var(--bg3)', border: '1px solid var(--border2)', borderRadius: 'var(--r)', padding: '10px 14px', marginBottom: 12, display: 'flex', alignItems: 'flex-start', gap: 10 }}>
-          <span style={{ fontSize: 16, lineHeight: 1.4 }}>🚧</span>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold2)', marginBottom: 2 }}>Work in Progress</div>
-            <div style={{ fontSize: 12, color: 'var(--text2)', lineHeight: 1.5 }}>The scanner is a placeholder - results are mocked for testing. Real AI card detection is coming soon.</div>
-          </div>
-          <button type="button" onClick={() => setWipDismissed(true)} style={{ background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: '0 2px', flexShrink: 0 }} title="Dismiss">X</button>
-        </div>
-      )}
       <div className="scanner-shell">
         <div className="scanner-hero">
           <p className="scanner-kicker">AI Vision Scanner</p>

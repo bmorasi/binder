@@ -70,6 +70,18 @@ function parseArgs(argv) {
     printings: "catalog_printings",
     variants: "catalog_variants",
   };
+  const gameAliasMap = {
+    mtg: "mtg",
+    magic: "mtg",
+    pokemon: "pokemon",
+    "pokémon": "pokemon",
+    onepiece: "onepiece",
+    "one piece": "onepiece",
+    optcg: "onepiece",
+    lorcana: "lorcana",
+    riftbound: "riftbound",
+  };
+
   const normalizeCollection = (value = "") => {
     const raw = String(value || "").trim().toLowerCase();
     if (!raw) return "";
@@ -78,11 +90,21 @@ function parseArgs(argv) {
     return `catalog_${raw}`;
   };
 
+  const normalizeGame = (value = "") => {
+    const raw = String(value || "").trim().toLowerCase();
+    if (!raw) return "";
+    const compact = raw.replace(/[^a-z0-9]+/g, "");
+    if (gameAliasMap[raw]) return gameAliasMap[raw];
+    if (gameAliasMap[compact]) return gameAliasMap[compact];
+    return compact || raw;
+  };
+
   const args = {
     dryRun: argv.includes("--dry-run"),
     batchSize: 500,
     collections: COLLECTIONS.map((entry) => entry.name),
     sinceHours: null,
+    games: [],
   };
 
   const positionalCollections = [];
@@ -103,6 +125,15 @@ function parseArgs(argv) {
     } else if (arg.startsWith("--since-hours=")) {
       const parsed = Number(arg.replace("--since-hours=", ""));
       if (Number.isFinite(parsed) && parsed > 0) args.sinceHours = parsed;
+    } else if (arg.startsWith("--games=")) {
+      const values = arg.replace("--games=", "")
+        .split(",")
+        .map((value) => normalizeGame(value))
+        .filter(Boolean);
+      if (values.length) args.games = Array.from(new Set(values));
+    } else if (arg.startsWith("--game=")) {
+      const value = normalizeGame(arg.replace("--game=", ""));
+      if (value) args.games = [value];
     } else if (!arg.startsWith("--")) {
       const value = normalizeCollection(arg);
       if (value) positionalCollections.push(value);
@@ -164,11 +195,26 @@ function buildSinceQuery(sinceHours) {
   };
 }
 
-async function syncCollection({ srcDb, dstDb, collectionName, keyField, dryRun, batchSize, sinceQuery, onBatchScanned }) {
+function buildSyncQuery({ sinceHours, games = [] }) {
+  const sinceQuery = buildSinceQuery(sinceHours);
+  const normalizedGames = Array.from(new Set(
+    (Array.isArray(games) ? games : [])
+      .map((value) => String(value || "").trim().toLowerCase())
+      .filter(Boolean),
+  ));
+
+  if (!normalizedGames.length) return sinceQuery;
+  return {
+    ...sinceQuery,
+    game: { $in: normalizedGames },
+  };
+}
+
+async function syncCollection({ srcDb, dstDb, collectionName, keyField, dryRun, batchSize, query, onBatchScanned }) {
   const sourceCollection = srcDb.collection(collectionName);
   const targetCollection = dstDb.collection(collectionName);
 
-  const cursor = sourceCollection.find(sinceQuery).batchSize(batchSize);
+  const cursor = sourceCollection.find(query).batchSize(batchSize);
 
   const stats = {
     scanned: 0,
@@ -247,8 +293,11 @@ async function run() {
     throw new Error("No valid collections selected. Use positional collections (e.g. catalog_sets catalog_cards) or --collections=... .");
   }
 
-  const sinceQuery = buildSinceQuery(config.sinceHours);
-  const scopeLabel = Object.keys(sinceQuery).length ? `incremental (last ${config.sinceHours}h)` : "full compare";
+  const query = buildSyncQuery({ sinceHours: config.sinceHours, games: config.games });
+  const selectedGames = Array.isArray(config.games) ? config.games.filter(Boolean) : [];
+  const scopeLabel = Number.isFinite(config.sinceHours) && config.sinceHours > 0
+    ? `incremental (last ${config.sinceHours}h)`
+    : "full compare";
 
   console.log("\n── Push Catalog Dev -> Prod ─────────────────────────────");
   console.log("  Source:", redactUri(SOURCE_URI));
@@ -256,6 +305,7 @@ async function run() {
   console.log("  Scope :", scopeLabel);
   console.log("  Batch :", config.batchSize);
   console.log("  Mode  :", config.dryRun ? "dry-run" : "write");
+  console.log("  Games :", selectedGames.length ? selectedGames.join(", ") : "all");
   console.log("  Collections:", selectedCollections.map((entry) => entry.name).join(", "));
   console.log("──────────────────────────────────────────────────────────\n");
 
@@ -268,7 +318,7 @@ async function run() {
 
     const docCounts = await Promise.all(
       selectedCollections.map(async (entry) => {
-        const count = await sourceDb.collection(entry.name).countDocuments(sinceQuery);
+        const count = await sourceDb.collection(entry.name).countDocuments(query);
         return { name: entry.name, count };
       }),
     );
@@ -296,7 +346,7 @@ async function run() {
         keyField: entry.keyField,
         dryRun: config.dryRun,
         batchSize: config.batchSize,
-        sinceQuery,
+        query,
         onBatchScanned: (count) => {
           const delta = Number(count || 0);
           scannedSoFar += delta;

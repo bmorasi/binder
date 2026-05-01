@@ -109,8 +109,7 @@ function useSearchState({ cards, isWishlistCard }) {
     // Always refresh set list after leaving card view to avoid stale set data.
     setSearchSets([]);
     setSearchSetsSource({ game: '', lang: '' });
-    loadSearchSets(searchGame, searchSetLanguage, { query: searchSetFilter });
-    //loadSearchSets(searchGame, searchSetLanguage);
+    loadSearchSets(searchGame, searchSetLanguage);
   }
 
   function handleSearchSetsPageChange(nextPage) {
@@ -119,7 +118,7 @@ function useSearchState({ cards, isWishlistCard }) {
 
   // ── Effects ──
 
-   // Reset card-view when game/language changes
+   // Reset card-view and filter when game/language changes
   useEffect(() => {
     searchCardsRequestRef.current += 1;
     setSelectedSearchSet('');
@@ -127,12 +126,13 @@ function useSearchState({ cards, isWishlistCard }) {
     setSearchSetQuery('');
     setSearchSetsPage(1);
     setSearchLoadingCards(false);
+    setSearchSetFilter('');
   }, [searchGame, searchSetLanguage]);
 
-  // Load sets when game/language changes
+  // Load sets when game/language changes only — filter is handled client-side
   useEffect(() => {
-    loadSearchSets(searchGame, searchSetLanguage, { query: searchSetFilter, resetSetFilter: true });
-  }, [searchGame, searchSetLanguage, searchSetFilter]);
+    loadSearchSets(searchGame, searchSetLanguage);
+  }, [searchGame, searchSetLanguage]);
 
   // Load cards when a set is selected (with guard)
   useEffect(() => {
@@ -197,6 +197,7 @@ function useSearchState({ cards, isWishlistCard }) {
       const q = searchSetFilter.toLowerCase();
       return !q
         || String(set.name || '').toLowerCase().includes(q)
+        || String(set.englishName || '').toLowerCase().includes(q)
         || String(set.code || '').toLowerCase().includes(q);
     }),
     [searchSets, searchSetFilter]
