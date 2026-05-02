@@ -173,6 +173,91 @@ function SearchTab({
   onInitialQueryConsumed,
   ownedPokemonSet,
 }) {
+  const ONE_PIECE_DECK_COLORS = ['RED', 'BLUE', 'GREEN', 'PURPLE', 'BLACK', 'YELLOW'];
+
+  function normalizeOnePieceDeckColor(value = '') {
+    const compact = String(value || '').trim().toUpperCase();
+    return ONE_PIECE_DECK_COLORS.includes(compact) ? compact : '';
+  }
+
+  function extractOnePieceDeckColorsFromText(value = '') {
+    const text = String(value || '').toUpperCase();
+    if (!text) return [];
+    const found = new Set();
+    for (const token of ONE_PIECE_DECK_COLORS) {
+      if (new RegExp(`\\b${token}\\b`, 'i').test(text)) found.add(token);
+    }
+    return ONE_PIECE_DECK_COLORS.filter((token) => found.has(token));
+  }
+
+  function extractOnePieceDeckColorsFromCards(cards = []) {
+    if (!Array.isArray(cards) || !cards.length) return [];
+
+    const isLeaderCard = (card = {}) => /\bleader\b/i.test(String(card?.typeLine || card?.card_type || ''));
+    const collectColors = (rows = []) => {
+      const found = new Set();
+      for (const card of rows) {
+        // Split on spaces or slashes to handle multi-color strings like "Purple Black" or "PURPLE/BLACK"
+        for (const token of String(card?.color || '').split(/[\s/]+/)) {
+          const c = normalizeOnePieceDeckColor(token);
+          if (c) found.add(c);
+        }
+
+        const rawColors = Array.isArray(card?.colors) ? card.colors : [];
+        for (const candidate of rawColors) {
+          const normalized = normalizeOnePieceDeckColor(candidate);
+          if (normalized) found.add(normalized);
+        }
+      }
+      return ONE_PIECE_DECK_COLORS.filter((token) => found.has(token));
+    };
+
+    // Primary rule: infer deck color(s) from Leader cards.
+    const leaderCards = cards.filter(isLeaderCard);
+    const leaderColors = collectColors(leaderCards);
+    if (leaderColors.length) return leaderColors;
+
+    // Fallback: if leader metadata is missing, use any card colors we have.
+    return collectColors(cards);
+  }
+
+  function formatOnePieceDeckColorSubtitle(colors = []) {
+    const normalized = Array.isArray(colors)
+      ? ONE_PIECE_DECK_COLORS.filter((token) => colors.includes(token))
+      : [];
+    return normalized.length ? normalized.join(' / ') : '';
+  }
+
+  function getOnePieceDeckColorClass(color = '') {
+    const normalized = normalizeOnePieceDeckColor(color);
+    return normalized ? `set-picker-color-pill is-${normalized.toLowerCase()}` : 'set-picker-color-pill';
+  }
+
+  function stripOnePieceDeckColorsFromTitle(value = '', colors = []) {
+    const title = String(value || '').trim();
+    const normalizedColors = Array.isArray(colors)
+      ? ONE_PIECE_DECK_COLORS.filter((token) => colors.includes(token))
+      : [];
+    if (!title || !normalizedColors.length) return title;
+
+    const escapedColors = normalizedColors.map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const colorSequencePattern = `(?:${escapedColors.join('|')})(?:\\s*(?:/)\\s*(?:${escapedColors.join('|')}))*`;
+
+    if (title.includes(':')) {
+      const [prefix, ...rest] = title.split(':');
+      const suffix = rest.join(':').trim();
+      const cleanedSuffix = suffix
+        .replace(new RegExp(`^${colorSequencePattern}\\s+`, 'i'), '')
+        .trim();
+      if (cleanedSuffix) return `${prefix.trim()}: ${cleanedSuffix}`;
+    }
+
+    return title
+      .replace(new RegExp(`\\b${colorSequencePattern}\\b`, 'i'), '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+
   const TCG_PICKER_LOGOS = {
     MTG: 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ad/Magic_the_Gathering_2017.svg/1920px-Magic_the_Gathering_2017.svg.png',
     'Pokémon': 'https://upload.wikimedia.org/wikipedia/commons/9/98/International_Pok%C3%A9mon_logo.svg',
@@ -199,6 +284,7 @@ function SearchTab({
   const [setAutoCompleteOpen, setSetAutoCompleteOpen] = React.useState(false);
   const [setViewAutoCompleteOpen, setSetViewAutoCompleteOpen] = React.useState(false);
   const [pokemonFilterText, setPokemonFilterText] = React.useState('');
+  const [starterDeckColorsBySetId, setStarterDeckColorsBySetId] = React.useState({});
 
   // ── Pokédex mode state ──────────────────────────────────────────
   const [pokedexMode, setPokedexMode] = React.useState(false);
@@ -223,6 +309,7 @@ function SearchTab({
   const cardSuggestPrefetchInFlightRef = React.useRef(new Set());
   const cardSuggestRequestIdRef = React.useRef(0);
   const lastCardSuggestRef = React.useRef({ q: '', results: [] });
+  const starterDeckColorFetchRef = React.useRef(new Set());
 
   const globalSearchResultsRef = React.useRef(globalSearchResults);
   const fetchingRemainingRef = React.useRef(false);
@@ -258,6 +345,62 @@ function SearchTab({
       setPokedexLoading(false);
     });
   }, [pokedexMode, pokedexOptions.length]);
+
+  React.useEffect(() => {
+    if (selectedSearchGame !== 'One Piece' || onePieceSetCategory !== 'starter-decks') return;
+
+    const starterDecks = (Array.isArray(filteredSearchSets) ? filteredSearchSets : []).filter(isOnePieceStarterSet);
+    if (!starterDecks.length) return;
+
+    const immediateUpdates = {};
+    const fetchTargets = [];
+
+    for (const set of starterDecks) {
+      const setKey = String(set?.id || set?.code || '').trim();
+      if (!setKey) continue;
+
+      if (starterDeckColorsBySetId[setKey]) continue;
+
+      const fromName = extractOnePieceDeckColorsFromText(`${set?.name || ''} ${set?.englishName || ''}`);
+      if (fromName.length) {
+        immediateUpdates[setKey] = fromName;
+        continue;
+      }
+
+      if (starterDeckColorFetchRef.current.has(setKey)) continue;
+      starterDeckColorFetchRef.current.add(setKey);
+      fetchTargets.push(set);
+    }
+
+    if (Object.keys(immediateUpdates).length) {
+      setStarterDeckColorsBySetId((prev) => ({ ...prev, ...immediateUpdates }));
+    }
+    if (!fetchTargets.length) return;
+
+    let cancelled = false;
+
+    (async () => {
+      const updates = {};
+      await Promise.all(fetchTargets.map(async (set) => {
+        const setKey = String(set?.id || set?.code || '').trim();
+        try {
+          const cards = await API.getSetCards('One Piece', set?.code || set?.id || '', searchSetLanguage, set?.name || '');
+          const inferred = extractOnePieceDeckColorsFromCards(cards);
+          if (inferred.length) updates[setKey] = inferred;
+        } catch {
+          // Best-effort inference only.
+        }
+      }));
+
+      if (!cancelled && Object.keys(updates).length) {
+        setStarterDeckColorsBySetId((prev) => ({ ...prev, ...updates }));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSearchGame, onePieceSetCategory, filteredSearchSets, searchSetLanguage]);
 
   // Debounce query -> autocomplete
   React.useEffect(() => {
@@ -1140,6 +1283,17 @@ function SearchTab({
                   ) : (
                     <div className="set-picker-grid">
                       {filteredSearchSets.map(set => (
+                        (() => {
+                          const setKey = String(set?.id || set?.code || '').trim();
+                          const starterDeckColors = (selectedSearchGame === 'One Piece' && onePieceSetCategory === 'starter-decks')
+                            ? (starterDeckColorsBySetId[setKey] || extractOnePieceDeckColorsFromText(`${set?.name || ''} ${set?.englishName || ''}`))
+                            : [];
+                          const starterDeckSubtitle = formatOnePieceDeckColorSubtitle(starterDeckColors);
+                          const setTitle = (selectedSearchGame === 'One Piece' && onePieceSetCategory === 'starter-decks' && starterDeckSubtitle)
+                            ? stripOnePieceDeckColorsFromTitle(set.name || set.englishName, starterDeckColors)
+                            : (set.name || set.englishName);
+
+                          return (
                         <button
                           key={set.id}
                           type="button"
@@ -1161,7 +1315,16 @@ function SearchTab({
                             <div className="set-picker-fallback">{set.code || set.id || 'Set'}</div>
                           </div>
                           <div className="set-picker-body">
-                            <div className="set-picker-title">{set.name || set.englishName}</div>
+                            <div className="set-picker-title">{setTitle}</div>
+                            {starterDeckSubtitle ? (
+                              <div className="set-picker-subtitle set-picker-subtitle-row">
+                                {starterDeckColors.map((color) => (
+                                  <span key={`${setKey}-${color}`} className={getOnePieceDeckColorClass(color)}>
+                                    {color}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : null}
                             {set.englishName && set.name !== set.englishName && (
                               <div className="set-picker-subtitle">{set.englishName}</div>
                             )}
@@ -1170,6 +1333,8 @@ function SearchTab({
                             <div className="set-picker-count">Owned: {ownedCountsMap.get(set.id) ?? 0}{set.totalCards ? ` / ${set.totalCards}` : ''}</div>
                           </div>
                         </button>
+                          );
+                        })()
                       ))}
                     </div>
                   )

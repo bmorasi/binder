@@ -4,7 +4,7 @@
 // Validates every EN set ID in lib/pokemonSetPairs.js by fetching its set page
 // from TCGdex and asserting HTTP 200.
 //
-// JP set IDs in the map are *inputs* — they come from TCGdex card responses
+// JP set IDs in the map are *inputs* - they come from TCGdex card responses
 // and are never used as direct API queries, so only the EN side needs to be
 // verified here.
 //
@@ -50,7 +50,7 @@ async function runPool(items, concurrency, fn) {
 
   const items = [...enSetIds];
   console.log(`[validate-set-pairs] checking ${items.length} EN sets (${CONCURRENCY} concurrent)…`);
-  console.log(`[validate-set-pairs] JP set IDs are API inputs — not validated here (they come from TCGdex card responses)\n`);
+  console.log(`[validate-set-pairs] JP set IDs are API inputs - not validated here (they come from TCGdex card responses)\n`);
 
   const results = await runPool(items, CONCURRENCY, checkEnSet);
 

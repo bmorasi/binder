@@ -114,7 +114,7 @@ const API = {
   }), options).then((payload) => {
     // Server may respond with either a plain array (legacy / unpaginated) or
     // a pagination envelope {results,total,offset,limit,hasMore}. Callers of
-    // `searchCards` always expect a plain array — unwrap here.
+    // `searchCards` always expect a plain array - unwrap here.
     if (Array.isArray(payload)) return payload;
     if (payload && Array.isArray(payload.results)) return payload.results;
     return [];
@@ -546,7 +546,7 @@ function rarityAbbr(r = '') {
   };
   const key = Object.keys(map).find(k => k.toLowerCase() === r.trim().toLowerCase());
   if (key) return map[key];
-  // Already a single word/code — no abbreviation needed
+  // Already a single word/code - no abbreviation needed
   if (!r.trim().includes(' ') && !r.trim().includes('_')) return r;
   // Fallback: initials of each word (split on spaces or underscores)
   return r.trim().split(/[\s_]+/).map(w => w[0].toUpperCase()).join('');

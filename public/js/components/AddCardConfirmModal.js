@@ -124,7 +124,7 @@ function AddCardConfirmModal({ card, lists = [], defaultListId = '', onConfirm, 
             <div className="field">
               <label>Grading company</label>
               <select value={gradingCompany} onChange={e => setGradingCompany(e.target.value)}>
-                <option value="">— Select —</option>
+                <option value="">- Select -</option>
                 {GRADING_COMPANIES.map(c => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>

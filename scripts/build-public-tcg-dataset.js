@@ -381,6 +381,7 @@ function normalizeCard(raw, game, source, language = 'EN', fallback = {}) {
     variantGroupKey: String(raw.variantGroupKey || '').trim(),
     canonicalName: firstNonEmpty(raw.canonicalName, raw.name, raw.card_name, raw.title, raw.Name),
     enId: firstNonEmpty(raw.enId, raw.apiId, raw.id, raw.card_id),
+    color: firstNonEmpty(raw.color, raw.card_color, raw.cardColor, raw.colour) || '',
   };
 }
 
@@ -1164,6 +1165,7 @@ async function collectOnePiece(maxSets, maxCards, config = {}) {
               resolvedSetReleaseDate
             ),
             description: c.effect || c.text || c.card_effect || c.card_text,
+            card_color: c.card_color,
           }, 'One Piece', 'optcgapi', c.language || c.lang || 'EN', {
             setCode: set.code,
             setName: set.name,
@@ -1233,6 +1235,7 @@ async function collectOnePiece(maxSets, maxCards, config = {}) {
           number: c.card_set_id ? parseInt(String(c.card_set_id).split('-')[1], 10) || '' : '',
           releaseDate: resolvedSetReleaseDate,
           description: c.effect || c.text || c.card_effect || c.card_text,
+          card_color: c.card_color,
         }, 'One Piece', 'optcgapi', c.language || c.lang || 'EN', {
           setCode: inferredSetCode,
           setName: inferredSetName,

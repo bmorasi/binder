@@ -81,7 +81,7 @@ function CardSearchField({ game, onSelect, onQueryChange }) {
   }
 
   if (!SEARCHABLE.has(game)) {
-    return <div style={{fontSize:12,color:'var(--text3)',padding:'8px 0'}}>Manual entry only for {game} — no public API available yet.</div>;
+    return <div style={{fontSize:12,color:'var(--text3)',padding:'8px 0'}}>Manual entry only for {game} - no public API available yet.</div>;
   }
 
   return (
