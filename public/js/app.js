@@ -1,6 +1,6 @@
 function App() {
   const { useState, useEffect } = React;
-  const STORAGE_KEY = `loot-state-${CLIENT_ID}`;
+  const STORAGE_KEY = `mimix-state-${CLIENT_ID}`;
   const settingsHydratedRef = React.useRef(false);
   const settingsSaveTimerRef = React.useRef(null);
   const [tab, setTab] = useState(() => {
@@ -51,7 +51,7 @@ function App() {
   });
   const [exchangeRates, setExchangeRates] = useState(() => {
     try {
-      const cached = JSON.parse(localStorage.getItem('loot.exchangeRates') || 'null');
+      const cached = JSON.parse(localStorage.getItem('mimix.exchangeRates') || 'null');
       if (cached && Date.now() - cached.fetchedAt < 6 * 60 * 60 * 1000) return cached.rates;
     } catch {}
     return null;
@@ -86,7 +86,7 @@ function App() {
   const [previewCard, setPreviewCard] = useState(null);
   const [previewVariants, setPreviewVariants] = useState([]);
   const openPreview = (card, variants) => { setPreviewCard(card); setPreviewVariants(Array.isArray(variants) ? variants : []); };
-  const [tutorialOpen, setTutorialOpen] = useState(() => !localStorage.getItem('loot.tutorialDone'));
+  const [tutorialOpen, setTutorialOpen] = useState(() => !localStorage.getItem('mimix.tutorialDone'));
   const [scannerTask, setScannerTask] = useState(() => ({
     id: 0,
     status: 'idle',
@@ -418,8 +418,8 @@ function App() {
         if (settings.customTheme && typeof settings.customTheme === 'object') setCustomTheme(normalizeCustomTheme(settings.customTheme));
         if (typeof settings.currency === 'string' && ['usd','eur','gbp','jpy','cad','aud'].includes(settings.currency)) setCurrency(settings.currency);
         if (typeof settings.tutorialDone === 'boolean') {
-          if (settings.tutorialDone) localStorage.setItem('loot.tutorialDone', '1');
-          else localStorage.removeItem('loot.tutorialDone');
+          if (settings.tutorialDone) localStorage.setItem('mimix.tutorialDone', '1');
+          else localStorage.removeItem('mimix.tutorialDone');
           setTutorialOpen(!settings.tutorialDone);
         }
       })
@@ -474,7 +474,7 @@ function App() {
 
   // Fetch exchange rates from Frankfurter (free, no key). Rates are relative to 1 EUR.
   useEffect(() => {
-    const RATES_KEY = 'loot.exchangeRates';
+    const RATES_KEY = 'mimix.exchangeRates';
     const TTL = 6 * 60 * 60 * 1000; // 6 hours
     const cached = (() => { try { return JSON.parse(localStorage.getItem(RATES_KEY) || 'null'); } catch { return null; } })();
     if (cached && Date.now() - cached.fetchedAt < TTL) { setExchangeRates(cached.rates); return; }
@@ -522,7 +522,7 @@ function App() {
   // Keep plan in a global so lightweight UI features (like ad placeholders)
   // can gate without additional prop-drilling.
   useEffect(() => {
-    window.LOOT_PLAN = 'free';
+    window.MIMIX_PLAN = 'free';
     if (!CLIENT_ID) return;
     API.getUser(CLIENT_ID)
       .then((data) => {
@@ -535,7 +535,7 @@ function App() {
           saveProfilePicture(data.profilePicture);
           setProfilePicture(data.profilePicture);
         }
-        window.LOOT_PLAN = (data.plan || 'free').toLowerCase();
+        window.MIMIX_PLAN = (data.plan || 'free').toLowerCase();
       })
       .catch(() => {});
   }, []);
@@ -548,7 +548,7 @@ function App() {
       API.upsertUser(trimmed, profilePicture || '')
         .then((data) => {
           if (!data || data.error) return;
-          window.LOOT_PLAN = (data.plan || 'free').toLowerCase();
+          window.MIMIX_PLAN = (data.plan || 'free').toLowerCase();
         })
         .catch(() => {});
     }, 400);
@@ -1024,12 +1024,12 @@ function App() {
           onPreviewCard={openPreview}
           newPostsCount={newPostsCount}
           onFeedViewed={() => {
-            localStorage.setItem('loot.lastSeenPosts', new Date().toISOString());
-            sessionStorage.setItem('loot.lastNewPosts', '0');
+            localStorage.setItem('mimix.lastSeenPosts', new Date().toISOString());
+            sessionStorage.setItem('mimix.lastNewPosts', '0');
             setNewPostsCount(0);
           }}
           onFriendsViewed={() => {
-            localStorage.setItem('loot.lastSeenFriends', new Date().toISOString());
+            localStorage.setItem('mimix.lastSeenFriends', new Date().toISOString());
           }}
         />
       )}
@@ -1053,7 +1053,7 @@ function App() {
           setCustomTheme={setCustomTheme}
           themePresets={THEME_PRESETS}
           onOpenProfileShare={() => setProfileShareOpen(true)}
-          onRedoTutorial={() => { localStorage.removeItem('loot.tutorialDone'); setTutorialOpen(true); }}
+          onRedoTutorial={() => { localStorage.removeItem('mimix.tutorialDone'); setTutorialOpen(true); }}
         />
       )}
 

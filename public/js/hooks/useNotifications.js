@@ -23,15 +23,15 @@ function useNotifications({ showToast }) {
 
     async function refresh() {
       try {
-        const sincePosts = localStorage.getItem('loot.lastSeenPosts') || new Date(Date.now() - 7 * 86400000).toISOString();
-        const sinceFriends = localStorage.getItem('loot.lastSeenFriends') || new Date(Date.now() - 7 * 86400000).toISOString();
+        const sincePosts = localStorage.getItem('mimix.lastSeenPosts') || new Date(Date.now() - 7 * 86400000).toISOString();
+        const sinceFriends = localStorage.getItem('mimix.lastSeenFriends') || new Date(Date.now() - 7 * 86400000).toISOString();
         const n = await API.getNotifications({ sincePosts, sinceFriends });
         if (cancelled || !n || n.error) return;
         setFriendRequestCount(Number(n.incomingRequests) || 0);
         setNewPostsCount(Number(n.newPosts) || 0);
         const newFriends = Array.isArray(n.newFriends) ? n.newFriends : [];
         // Toast for each brand-new accepted friend (once per session).
-        const seenKey = 'loot.seenNewFriendIds';
+        const seenKey = 'mimix.seenNewFriendIds';
         const seen = new Set(JSON.parse(sessionStorage.getItem(seenKey) || '[]'));
         for (const f of newFriends) {
           if (!seen.has(f.userId)) {
@@ -41,17 +41,17 @@ function useNotifications({ showToast }) {
         }
         sessionStorage.setItem(seenKey, JSON.stringify(Array.from(seen)));
         // Toast when incoming request count rises.
-        const prevIncoming = Number(sessionStorage.getItem('loot.lastIncoming') || '0');
+        const prevIncoming = Number(sessionStorage.getItem('mimix.lastIncoming') || '0');
         if (n.incomingRequests > prevIncoming) {
           showToast(`♦ You have ${n.incomingRequests} friend request${n.incomingRequests === 1 ? '' : 's'}.`);
         }
-        sessionStorage.setItem('loot.lastIncoming', String(n.incomingRequests));
+        sessionStorage.setItem('mimix.lastIncoming', String(n.incomingRequests));
         // Toast when new-posts count rises.
-        const prevPosts = Number(sessionStorage.getItem('loot.lastNewPosts') || '0');
+        const prevPosts = Number(sessionStorage.getItem('mimix.lastNewPosts') || '0');
         if (n.newPosts > prevPosts && n.newPosts > 0) {
           showToast(`✦ ${n.newPosts} new post${n.newPosts === 1 ? '' : 's'} from your friends.`);
         }
-        sessionStorage.setItem('loot.lastNewPosts', String(n.newPosts));
+        sessionStorage.setItem('mimix.lastNewPosts', String(n.newPosts));
       } catch {}
     }
 

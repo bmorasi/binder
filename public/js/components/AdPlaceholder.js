@@ -1,7 +1,7 @@
 function AdPlaceholder({ placement = '' }) {
   const adsConfig = window.APP_ADS || {};
   const planConfig = window.APP_PLAN || {};
-  const plan = String(window.LOOT_PLAN || 'free').toLowerCase();
+  const plan = String(window.MIMIX_PLAN || 'free').toLowerCase();
 
   if (!adsConfig.enabled) return null;
   if (plan === 'premium') return null;

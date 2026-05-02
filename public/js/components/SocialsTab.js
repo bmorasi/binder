@@ -582,7 +582,7 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
   const [uploadingImage, setUploadingImage] = useState(false);
   const [unlockedPosts, setUnlockedPosts] = useState(() => {
     try {
-      const raw = localStorage.getItem('loot.unlockedPosts');
+      const raw = localStorage.getItem('mimix.unlockedPosts');
       return raw ? new Set(JSON.parse(raw)) : new Set();
     } catch { return new Set(); }
   });
@@ -611,12 +611,12 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
   }
 
   function persistUnlocked(next) {
-    try { localStorage.setItem('loot.unlockedPosts', JSON.stringify(Array.from(next))); } catch {}
+    try { localStorage.setItem('mimix.unlockedPosts', JSON.stringify(Array.from(next))); } catch {}
   }
 
   const [feedScope, setFeedScope] = useState(defaultScope || 'friends');
   const [feedSort, setFeedSort] = useState(() => {
-    try { return localStorage.getItem('loot.feedSort') || 'top'; } catch { return 'top'; }
+    try { return localStorage.getItem('mimix.feedSort') || 'top'; } catch { return 'top'; }
   });
 
   async function loadFeed(scope, sortOverride) {
@@ -642,7 +642,7 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
 
   function switchFeedSort(sort) {
     setFeedSort(sort);
-    try { localStorage.setItem('loot.feedSort', sort); } catch {}
+    try { localStorage.setItem('mimix.feedSort', sort); } catch {}
     loadFeed(feedScope, sort);
   }
 

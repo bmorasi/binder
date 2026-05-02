@@ -5,8 +5,8 @@ const LANGUAGES  = ['EN','DE','FR','IT','ES','PT','JP','KO','ZH','RU'];
 const SET_LANGUAGES = ['EN','JP','KO','ZH','FR','DE'];
 const TCG_GAMES  = ['Pokémon','One Piece','MTG','Lorcana','Riftbound'];
 const SEARCHABLE = new Set(['MTG','Pokémon','Lorcana']);
-const CLIENT_ID_KEY = 'loot-user-id';
-const CLIENT_ID_COOKIE = 'loot-uid';
+const CLIENT_ID_KEY = 'mimix-user-id';
+const CLIENT_ID_COOKIE = 'mimix-uid';
 
 function setClientIdCookie(id) {
   const exp = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toUTCString();
@@ -17,7 +17,7 @@ function setClientIdCookie(id) {
 }
 
 function getClientIdCookie() {
-  const m = document.cookie.match(/(?:^|;\s*)loot-uid=([^;]+)/);
+  const m = document.cookie.match(/(?:^|;\s*)mimix-uid=([^;]+)/);
   return m ? decodeURIComponent(m[1]) : null;
 }
 

@@ -49,7 +49,7 @@ const TUTORIAL_STEPS = [
   },
 ];
 
-const TUTORIAL_KEY = 'loot.tutorialDone';
+const TUTORIAL_KEY = 'mimix.tutorialDone';
 
 function TutorialOverlay({ onClose, onNavigate }) {
   const [step, setStep] = React.useState(0);
