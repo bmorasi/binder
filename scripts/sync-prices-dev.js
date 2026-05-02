@@ -34,6 +34,30 @@ function compactObject(value) {
   );
 }
 
+function normalizePokemonApiId(value) {
+  return String(value || '').trim().split('@')[0].split('|')[0].trim();
+}
+
+function resolvePrintingApiId(printing = {}, game = '') {
+  const provider = printing?.providerPrintIds || {};
+  const candidates = [
+    provider.externalId,
+    provider.apiId,
+    provider.scryfallId,
+    provider.cardId,
+    provider.optcgCardId,
+    printing.apiId,
+    printing.externalId,
+  ];
+
+  for (const candidate of candidates) {
+    const raw = String(candidate || '').trim();
+    if (!raw) continue;
+    return game === 'pokemon' ? normalizePokemonApiId(raw) : raw;
+  }
+  return '';
+}
+
 function chunkArray(items, size) {
   const out = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
@@ -48,6 +72,11 @@ function getConcurrency(value, fallback = 16) {
 function getBulkBatchSize(value, fallback = 500) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? Math.max(25, Math.floor(n)) : fallback;
+}
+
+function getHistoryLimit(value, fallback = 30) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.max(1, Math.floor(n)) : fallback;
 }
 
 function shouldStoreDailySnapshot(variant, todayDate) {
@@ -98,15 +127,19 @@ function createProgressReporter(label, total) {
 const SUPPORTED_GAMES = ['mtg', 'pokemon', 'onepiece', 'lorcana', 'riftbound'];
 
 function parseArgs(argv) {
+  const isProd = argv.includes('--prod');
   const args = {
     dryRun: argv.includes('--dry-run') || argv.includes('--dryRun'),
     debug: argv.includes('--debug'),
+    prod: isProd,
     games: SUPPORTED_GAMES,
-    concurrency: getConcurrency(process.env.npm_config_concurrency, 16),
+    concurrency: getConcurrency(process.env.npm_config_concurrency, 32),
+    writeConcurrency: getConcurrency(process.env.npm_config_write_concurrency, 12),
     bulkBatchSize: getBulkBatchSize(process.env.npm_config_bulk_batch_size, 500),
+    priceHistoryLimit: getHistoryLimit(process.env.npm_config_price_history_limit, 30),
     continueOnError: !argv.includes('--fail-fast'),
     uri: String(process.env.npm_config_uri || '').trim()
-      || process.env.MONGODB_URI_DEV_CATALOG
+      || (isProd ? null : process.env.MONGODB_URI_DEV_CATALOG)
       || process.env.MONGODB_URI_CATALOG
       || '',
   };
@@ -117,8 +150,12 @@ function parseArgs(argv) {
       args.games = arg.replace('--games=', '').split(',').map(v => v.trim()).filter(Boolean);
     else if (arg.startsWith('--concurrency='))
       args.concurrency = getConcurrency(arg.replace('--concurrency=', ''), args.concurrency);
+    else if (arg.startsWith('--write-concurrency='))
+      args.writeConcurrency = getConcurrency(arg.replace('--write-concurrency=', ''), args.writeConcurrency);
     else if (arg.startsWith('--bulk-batch-size='))
       args.bulkBatchSize = getBulkBatchSize(arg.replace('--bulk-batch-size=', ''), args.bulkBatchSize);
+    else if (arg.startsWith('--price-history-limit='))
+      args.priceHistoryLimit = getHistoryLimit(arg.replace('--price-history-limit=', ''), args.priceHistoryLimit);
     else if (arg.startsWith('--uri='))
       args.uri = String(arg.replace('--uri=', '')).trim();
   }
@@ -212,9 +249,10 @@ async function buildPokemonPriceMap(printings, concurrency) {
   progress.render(0);
 
   await processWithConcurrency(printings, concurrency, async ({ apiId }) => {
-    if (!apiId) return;
+    const normalizedApiId = normalizePokemonApiId(apiId);
+    if (!normalizedApiId) return;
     try {
-      const res = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(apiId)}`);
+      const res = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(normalizedApiId)}`);
       if (res.ok) {
         const payload = await res.json();
         const cm  = payload?.pricing?.cardmarket || {};
@@ -232,7 +270,7 @@ async function buildPokemonPriceMap(printings, concurrency) {
         const market = cmAvg7 || cmAvg1 || cmTrend || cmAvg30 || tcgMkt;
 
         if (market) {
-          priceMap.set(apiId, {
+          const result = {
             source: isCardmarket ? 'cardmarket' : 'tcgplayer',
             currency: isCardmarket ? 'EUR' : 'USD',
             market,
@@ -243,7 +281,12 @@ async function buildPokemonPriceMap(printings, concurrency) {
               cardmarketTrend:    cmTrend,
               tcgplayerMarketUsd: tcgMkt,
             }),
-          });
+          };
+          priceMap.set(normalizedApiId, result);
+          const originalApiId = String(apiId || '').trim();
+          if (originalApiId && originalApiId !== normalizedApiId) {
+            priceMap.set(originalApiId, result);
+          }
         }
       }
     } catch {}
@@ -293,59 +336,72 @@ async function fetchOnePieceSetCards(setCode) {
   return [];
 }
 
+function ingestOnePieceCardsIntoPriceMap(cards, priceMap) {
+  let ingested = 0;
+  for (const card of cards) {
+    const marketPrice = parsePositiveNumber(card.market_price ?? card.marketPrice);
+    const inventoryPrice = parsePositiveNumber(card.inventory_price ?? card.inventoryPrice);
+    const market = marketPrice || inventoryPrice;
+    if (!market) continue;
+    const result = {
+      source: 'tcgplayer',
+      currency: 'USD',
+      market,
+      details: compactObject({ marketPrice, inventoryPrice }),
+    };
+    for (const key of getOnePiecePriceKeys(card)) {
+      if (!priceMap.has(key)) priceMap.set(key, result);
+    }
+    ingested++;
+  }
+  return ingested;
+}
+
 async function buildOnePiecePriceMap(printings, concurrency) {
   const priceMap = new Map();
+
+  // ── Phase 1: Seed from supplemental batch endpoints ──────────────────────
+  // These return prices for ST cards, DON!! cards, and promos all at once.
+  const supplementalBatchEndpoints = [
+    { label: 'allSTCards',  url: 'https://www.optcgapi.com/api/allSTCards/' },
+    { label: 'allDonCards', url: 'https://www.optcgapi.com/api/allDonCards/' },
+    { label: 'allPromos',   url: 'https://www.optcgapi.com/api/allPromos/' },
+  ];
+  const supplementalCoveredKeys = new Set();
+
+  for (const { label, url } of supplementalBatchEndpoints) {
+    try {
+      const payload = await fetchJson(url, 2);
+      const cards = Array.isArray(payload) ? payload : (payload?.data || payload?.cards || payload?.items || []);
+      const ingested = ingestOnePieceCardsIntoPriceMap(cards, priceMap);
+      // Track which set codes are covered so we can skip them in phase 2.
+      for (const card of cards) {
+        const setCode = String(card.set_id || card.setId || '').trim().toUpperCase();
+        if (setCode) supplementalCoveredKeys.add(setCode);
+      }
+      console.log(`[onepiece] ${label}: ${ingested} / ${cards.length} cards priced`);
+    } catch (err) {
+      console.warn(`[onepiece] Failed ${label}: ${err.message}`);
+    }
+  }
+
+  // ── Phase 2: Per-set fetch for regular sets not covered by batch endpoints ─
   const setCodes = Array.from(new Set(printings.map(resolveOnePieceSetCode).filter(Boolean)));
+  const regularSetCodes = setCodes.filter(code => !supplementalCoveredKeys.has(code));
   let done = 0;
-  const progress = createProgressReporter('[onepiece] Fetching prices:', setCodes.length);
+  const progress = createProgressReporter('[onepiece] Fetching prices:', regularSetCodes.length);
   progress.render(0);
 
-  await processWithConcurrency(setCodes, Math.min(getConcurrency(concurrency, 8), 8), async (setCode) => {
+  await processWithConcurrency(regularSetCodes, Math.min(getConcurrency(concurrency, 8), 8), async (setCode) => {
     const cards = await fetchOnePieceSetCards(setCode);
-    for (const card of cards) {
-      const marketPrice = parsePositiveNumber(card.market_price ?? card.marketPrice);
-      const inventoryPrice = parsePositiveNumber(card.inventory_price ?? card.inventoryPrice);
-      const market = marketPrice || inventoryPrice;
-      if (!market) continue;
-
-      const result = {
-        source: 'tcgplayer',
-        currency: 'USD',
-        market,
-        details: compactObject({ marketPrice, inventoryPrice }),
-      };
-
-      for (const key of getOnePiecePriceKeys(card)) {
-        if (!priceMap.has(key)) priceMap.set(key, result);
-      }
-    }
+    ingestOnePieceCardsIntoPriceMap(cards, priceMap);
     done++;
     progress.render(done);
   });
 
-  progress.done();
-  console.log(`[onepiece] Price map: ${priceMap.size} keys across ${setCodes.length} sets`);
+  if (regularSetCodes.length) progress.done();
+  console.log(`[onepiece] Price map: ${priceMap.size} keys across ${supplementalBatchEndpoints.length} batch + ${regularSetCodes.length} per-set fetches`);
   return priceMap;
-}
-
-function resolveApiIdExtractor(samplePrinting, game, debug) {
-  if (!samplePrinting) return () => '';
-  const candidates = [
-    { label: 'providerPrintIds.externalId', fn: p => p.providerPrintIds?.externalId },
-    { label: 'providerPrintIds.apiId', fn: p => p.providerPrintIds?.apiId },
-    { label: 'providerPrintIds.scryfallId', fn: p => p.providerPrintIds?.scryfallId },
-    { label: 'providerPrintIds.cardId', fn: p => p.providerPrintIds?.cardId },
-    { label: 'apiId (top-level)', fn: p => p.apiId },
-    { label: 'externalId (top-level)', fn: p => p.externalId },
-  ];
-  for (const { label, fn } of candidates) {
-    if (fn(samplePrinting)) {
-      console.log(`  [${game}] Using apiId path: ${label}`);
-      return fn;
-    }
-  }
-  console.warn(`  [${game}] WARNING: Could not find apiId.`);
-  return () => '';
 }
 
 // ── Core price sync ──────────────────────────────────────────────────────────
@@ -354,10 +410,9 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
     .find({ game }, { projection: { printingKey: 1, providerPrintIds: 1, apiId: 1, externalId: 1 } })
     .toArray();
 
-  const extractApiId = resolveApiIdExtractor(printings[0], game, config.debug);
   const apiIdByPrintingKey = new Map();
   for (const p of printings) {
-    const apiId = String(extractApiId(p) || '').trim();
+    const apiId = resolvePrintingApiId(p, game);
     if (apiId) apiIdByPrintingKey.set(p.printingKey, apiId);
   }
 
@@ -427,7 +482,7 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
     };
 
     if (shouldStoreDailySnapshot(variant, nowDate)) {
-      update.$push = { priceHistory: { $each: [historyEntry], $slice: -100 } };
+      update.$push = { priceHistory: { $each: [historyEntry], $slice: -config.priceHistoryLimit } };
     }
 
     ops.push({ updateOne: { filter: { variantKey: variant.variantKey }, update } });
@@ -446,7 +501,8 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
   let written = 0;
   progress.render(0);
 
-  await Promise.all(chunks.map(async (chunk) => {
+  // Cap concurrent bulkWrite calls to avoid overwhelming Atlas connection pool.
+  await processWithConcurrency(chunks, config.writeConcurrency, async (chunk) => {
     try {
       await db.collection('catalog_variants').bulkWrite(chunk, { ordered: false });
     } catch (err) {
@@ -456,7 +512,7 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
     }
     written++;
     progress.render(written);
-  }));
+  });
 
   progress.done();
 }
@@ -472,8 +528,10 @@ async function run() {
   console.log('\n── Sync Prices (dev) ─────────────────────────────────────');
   console.log('  Target      :', config.uri ? config.uri.replace(/:\/\/.*@/, '://***@') : '(dry-run)');
   console.log('  Games       :', config.games.join(', '));
-  console.log('  Concurrency :', config.concurrency, '(Pokémon per-card fetches only)');
+  console.log('  Concurrency :', config.concurrency, '(per-card API fetches)');
+  console.log('  Write conc. :', config.writeConcurrency, '(DB bulkWrite workers)');
   console.log('  Batch size  :', config.bulkBatchSize);
+  console.log('  Target      :', config.prod ? 'PRODUCTION' : 'DEV');
   console.log('  Mode        :', config.dryRun ? 'dry-run' : 'write');
   if (config.debug) console.log('  Debug       : on');
   console.log('─────────────────────────────────────────────────────────\n');
@@ -486,11 +544,11 @@ async function run() {
   }
 
   try {
-    for (const rawGame of config.games) {
+    await Promise.all(config.games.map(async (rawGame) => {
       const game = String(rawGame || '').trim().toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
       if (!SUPPORTED_GAMES.includes(game)) {
         console.warn(`Skipping unsupported game for price sync: ${rawGame}`);
-        continue;
+        return;
       }
 
       console.log(`\nProcessing ${game}...`);
@@ -501,9 +559,14 @@ async function run() {
       } else if (game === 'pokemon') {
         if (!config.dryRun) {
           const rows = await db.collection('catalog_printings')
-            .find({ game: 'pokemon' }, { projection: { printingKey: 1, providerPrintIds: 1 } })
+            .find({ game: 'pokemon' }, { projection: { printingKey: 1, providerPrintIds: 1, apiId: 1, externalId: 1 } })
             .toArray();
-          const printings = rows.map(p => ({ apiId: p.providerPrintIds?.externalId || '', printingKey: p.printingKey }));
+          const printings = rows
+            .map(p => ({
+              printingKey: p.printingKey,
+              apiId: resolvePrintingApiId(p, 'pokemon'),
+            }))
+            .filter((p) => p.apiId);
           priceMap = await buildPokemonPriceMap(printings, config.concurrency);
         }
       }
@@ -523,7 +586,7 @@ async function run() {
       if (!config.dryRun) {
         await syncGamePrices(db, game, priceMap, config, stats);
       }
-    }
+    }));
   } finally {
     if (conn) await conn.close();
   }

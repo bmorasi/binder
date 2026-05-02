@@ -5,8 +5,8 @@ const LANGUAGES  = ['EN','DE','FR','IT','ES','PT','JP','KO','ZH','RU'];
 const SET_LANGUAGES = ['EN','JP','KO','ZH','FR','DE'];
 const TCG_GAMES  = ['Pokémon','One Piece','MTG','Lorcana','Riftbound'];
 const SEARCHABLE = new Set(['MTG','Pokémon','Lorcana']);
-const CLIENT_ID_KEY = 'tcg-vault-user-id';
-const CLIENT_ID_COOKIE = 'tcg-vault-uid';
+const CLIENT_ID_KEY = 'loot-user-id';
+const CLIENT_ID_COOKIE = 'loot-uid';
 
 function setClientIdCookie(id) {
   const exp = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toUTCString();
@@ -17,7 +17,7 @@ function setClientIdCookie(id) {
 }
 
 function getClientIdCookie() {
-  const m = document.cookie.match(/(?:^|;\s*)tcg-vault-uid=([^;]+)/);
+  const m = document.cookie.match(/(?:^|;\s*)loot-uid=([^;]+)/);
   return m ? decodeURIComponent(m[1]) : null;
 }
 
@@ -42,13 +42,27 @@ function adoptUserId(newId) {
 
 const CLIENT_ID = getClientId();
 
-const NICKNAME_KEY = 'tcg-vault-nickname';
-function getNickname() { return localStorage.getItem(NICKNAME_KEY) || ''; }
-function saveNickname(name) { localStorage.setItem(NICKNAME_KEY, String(name || '').trim()); }
+const LEGACY_NICKNAME_KEY = 'tcg-vault-nickname';
+function getNicknameKey() { return `tcg-vault-nickname:${CLIENT_ID}`; }
+function getNickname() {
+  return localStorage.getItem(getNicknameKey()) || localStorage.getItem(LEGACY_NICKNAME_KEY) || '';
+}
+function saveNickname(name) {
+  const trimmed = String(name || '').trim();
+  localStorage.setItem(getNicknameKey(), trimmed);
+  if (localStorage.getItem(LEGACY_NICKNAME_KEY) !== null) localStorage.removeItem(LEGACY_NICKNAME_KEY);
+}
 
-const PROFILE_PICTURE_KEY = 'tcg-vault-profile-picture';
-function getProfilePicture() { return localStorage.getItem(PROFILE_PICTURE_KEY) || ''; }
-function saveProfilePicture(url) { localStorage.setItem(PROFILE_PICTURE_KEY, String(url || '')); }
+const LEGACY_PROFILE_PICTURE_KEY = 'tcg-vault-profile-picture';
+function getProfilePictureKey() { return `tcg-vault-profile-picture:${CLIENT_ID}`; }
+function getProfilePicture() {
+  return localStorage.getItem(getProfilePictureKey()) || localStorage.getItem(LEGACY_PROFILE_PICTURE_KEY) || '';
+}
+function saveProfilePicture(url) {
+  const safe = String(url || '');
+  localStorage.setItem(getProfilePictureKey(), safe);
+  if (localStorage.getItem(LEGACY_PROFILE_PICTURE_KEY) !== null) localStorage.removeItem(LEGACY_PROFILE_PICTURE_KEY);
+}
 
 function appendQuery(url, params = {}) {
   const q = new URLSearchParams();
@@ -70,7 +84,9 @@ async function requestJson(url, options = {}) {
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const err = data?.error || data?.message || res.statusText || 'Request failed';
-    throw new Error(err);
+    const wrapped = new Error(err);
+    wrapped.payload = data;
+    throw wrapped;
   }
   return data;
 }
@@ -88,9 +104,10 @@ const API = {
   getLiveShareCards:      (code) => requestJson(`/api/share/${code}/cards`),
   addCardToLiveShare:     (code, card) => requestJson(`/api/share/${code}/cards`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(card) }),
   deleteCardFromLiveShare:(code, cardId) => requestJson(`/api/share/${code}/cards/${cardId}`, { method:'DELETE' }),
-  searchCards:  (q, game='MTG', allGames=false, options={}, limit='', offset='') => requestJson(appendQuery('/api/search-card', {
+  searchCards:  (q, game='MTG', allGames=false, options={}, limit='', offset='', lang='EN') => requestJson(appendQuery('/api/search-card', {
     q,
     game,
+    lang,
     allGames: allGames ? 'true' : '',
     limit: limit ? String(limit) : '',
     offset: offset ? String(offset) : '',
@@ -102,9 +119,10 @@ const API = {
     if (payload && Array.isArray(payload.results)) return payload.results;
     return [];
   }),
-  searchCardsPaged: (q, game='MTG', allGames=false, options={}, limit=120, offset=0) => requestJson(appendQuery('/api/search-card', {
+  searchCardsPaged: (q, game='MTG', allGames=false, options={}, limit=120, offset=0, lang='EN') => requestJson(appendQuery('/api/search-card', {
     q,
     game,
+    lang,
     allGames: allGames ? 'true' : '',
     limit: String(Math.max(1, Number(limit) || 120)),
     offset: String(Math.max(0, Number(offset) || 0)),
@@ -121,6 +139,43 @@ const API = {
     form.append('lang', lang);
     return requestJson('/api/scan-card', { method: 'POST', body: form });
   },
+  scanCardWithProgress: (file, game = '', lang = 'EN', onProgress) => new Promise((resolve, reject) => {
+    const form = new FormData();
+    form.append('image', file);
+    if (game) form.append('game', game);
+    form.append('lang', lang);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/scan-card', true);
+    if (CLIENT_ID) xhr.setRequestHeader('X-Client-Id', CLIENT_ID);
+
+    if (typeof onProgress === 'function') {
+      xhr.upload.onprogress = (event) => {
+        if (!event.lengthComputable) return;
+        const pct = Math.max(0, Math.min(100, Math.round((event.loaded / event.total) * 100)));
+        onProgress(pct);
+      };
+    }
+
+    xhr.onerror = () => reject(new Error('Network error during scan'));
+    xhr.onload = () => {
+      let data = null;
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        data = null;
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data || {});
+        return;
+      }
+
+      reject(new Error(data?.error || data?.message || 'Failed to scan card'));
+    };
+
+    xhr.send(form);
+  }),
   scanFeedback: (payload) => requestJson('/api/scan-feedback', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -160,11 +215,20 @@ const API = {
   }),
   searchUsers: (q) => requestJson(appendQuery('/api/users/search', { q, excludeId: CLIENT_ID })),
   getUser: (userId) => requestJson(`/api/users/${encodeURIComponent(userId)}`),
+  submitFeedback: (message, category = 'general') => requestJson('/api/feedback', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, message, category }),
+  }),
   syncLists: (lists) => requestJson('/api/lists', {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: CLIENT_ID, lists }),
   }),
   getMyLists: () => requestJson('/api/lists'),
+  getUserSettings: () => requestJson('/api/users/settings'),
+  saveUserSettings: (settings) => requestJson('/api/users/settings', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: CLIENT_ID, settings: settings || {} }),
+  }),
   uploadListLogo: (file) => {
     const form = new FormData();
     form.append('logo', file);
@@ -310,11 +374,64 @@ const API = {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: CLIENT_ID }),
   }),
-  adoptLinkCode: (code) => requestJson('/api/account/adopt', {
+  adoptLinkCode: (code, keepListKeys = null) => requestJson('/api/account/adopt', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code }),
+    body: JSON.stringify({ code, fromUserId: CLIENT_ID, keepListKeys: Array.isArray(keepListKeys) ? keepListKeys : undefined }),
   }),
 };
+
+const DISPLAY_CURRENCY_META = {
+  usd: { id: 'usd', code: 'USD', symbol: '$', decimals: 2 },
+  eur: { id: 'eur', code: 'EUR', symbol: '€', decimals: 2 },
+  gbp: { id: 'gbp', code: 'GBP', symbol: '£', decimals: 2 },
+  jpy: { id: 'jpy', code: 'JPY', symbol: '¥', decimals: 0 },
+  cad: { id: 'cad', code: 'CAD', symbol: 'CA$', decimals: 2 },
+  aud: { id: 'aud', code: 'AUD', symbol: 'A$', decimals: 2 },
+};
+
+function normalizeCurrencyCode(value = '') {
+  const raw = String(value || '').trim().toUpperCase();
+  if (!raw) return 'USD';
+  if (raw === '$' || raw === 'US$') return 'USD';
+  if (raw === '€' || raw === 'EUR') return 'EUR';
+  if (raw === '£' || raw === 'GBP') return 'GBP';
+  if (raw === '¥' || raw === 'JPY' || raw === 'JP¥') return 'JPY';
+  if (raw === 'CAD' || raw === 'CA$' || raw === 'C$') return 'CAD';
+  if (raw === 'AUD' || raw === 'A$') return 'AUD';
+  return raw;
+}
+
+function getDisplayCurrencyMeta(currency = 'usd') {
+  const id = String(currency || 'usd').toLowerCase();
+  return DISPLAY_CURRENCY_META[id] || DISPLAY_CURRENCY_META.usd;
+}
+
+function convertCurrencyAmount(amount, fromCurrency = 'USD', toCurrency = 'USD', exchangeRates = null) {
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount)) return 0;
+
+  const from = normalizeCurrencyCode(fromCurrency || 'USD');
+  const to = normalizeCurrencyCode(toCurrency || 'USD');
+  if (from === to) return numericAmount;
+
+  const rates = exchangeRates && typeof exchangeRates === 'object' ? exchangeRates : null;
+  if (!rates || typeof rates.USD !== 'number' || rates.USD <= 0) return numericAmount;
+
+  const fromRate = from === 'EUR' ? 1 : Number(rates[from] || 0);
+  const toRate = to === 'EUR' ? 1 : Number(rates[to] || 0);
+  if ((from !== 'EUR' && fromRate <= 0) || (to !== 'EUR' && toRate <= 0)) return numericAmount;
+
+  const amountInEur = from === 'EUR' ? numericAmount : (numericAmount / fromRate);
+  return to === 'EUR' ? amountInEur : (amountInEur * toRate);
+}
+
+function formatDisplayCurrency(value, currency = 'usd', options = {}) {
+  const meta = getDisplayCurrencyMeta(currency);
+  const numeric = Number(value);
+  const safe = Number.isFinite(numeric) ? numeric : 0;
+  const decimals = Number.isFinite(options.decimals) ? options.decimals : meta.decimals;
+  return `${meta.symbol}${safe.toFixed(decimals)}`;
+}
 
 const GRADING_COMPANIES = ['PSA', 'BGS', 'CGC', 'SGC', 'TAG', 'GMA', 'HGA', 'Other'];
 
