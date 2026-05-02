@@ -3,7 +3,8 @@ const express = require("express");
 const cors = require("cors");
 const path = require("path");
 
-function createApp() {
+function createApp(options = {}) {
+  const enableSpaFallback = options.enableSpaFallback !== false;
   const app = express();
 
   app.use(cors({
@@ -64,7 +65,9 @@ function createApp() {
   app.use(require("./routes/search"));
   app.use(require("./routes/feedback"));
 
-  app.get("*", (_, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
+  if (enableSpaFallback) {
+    app.get("*", (_, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
+  }
 
   return app;
 }

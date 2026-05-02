@@ -14,7 +14,7 @@ async function ensureAppReady() {
   if (!appReadyPromise) {
     appReadyPromise = (async () => {
       const { createApp } = require("../app");
-      return createApp();
+      return createApp({ enableSpaFallback: false });
     })().catch((error) => {
       appReadyPromise = null;
       throw error;
