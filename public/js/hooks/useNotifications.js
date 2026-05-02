@@ -83,7 +83,8 @@ function useNotifications({ showToast }) {
 
   // ── Socket.io: join user room + listen for push events ──────────────────────
   useEffect(() => {
-    const socket = window.io ? window.io() : null;
+    const realtimeUrl = String(window.APP_BRAND?.realtimeUrl || '').trim();
+    const socket = window.io ? window.io(realtimeUrl || undefined) : null;
     if (!socket) return;
 
     // Join a room named after this client so the server can target us directly.

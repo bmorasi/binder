@@ -4,7 +4,7 @@ const path = require("path");const { randomUUID } = require("crypto");const { Ro
 const { Post, User, Friend, NotifPrefs, Impression, Card } = require("../lib/db");
 const { uploadToR2, deleteFromR2, postImageUpload } = require("../lib/r2");
 const { pushNotification, listFriendIds, attachAuthors } = require("../lib/social");
-const { getIo } = require("../lib/socketIo");
+const { publishRealtime } = require("../lib/realtimeBridge");
 const {
   logFeedEvent,
   getUserWeights,
@@ -62,10 +62,7 @@ router.post("/api/posts", async (req, res) => {
         const explicitFollowers = await NotifPrefs.find({ followedUsers: userId }).lean();
         const extraIds   = explicitFollowers.map(p => p.userId);
         const recipients = Array.from(new Set([...friendIds, ...extraIds])).filter(id => id !== userId);
-        const io = getIo();
-        if (io) {
-          for (const rid of recipients) io.to(rid).emit("notif:refresh");
-        }
+        await Promise.all(recipients.map((rid) => publishRealtime({ event: "notif:refresh", room: rid, payload: {} })));
         for (const rid of recipients) {
           pushNotification(rid, "new_post", {
             byUserId:        userId,

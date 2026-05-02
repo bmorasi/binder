@@ -1,11 +1,9 @@
 // ─── Routes: Card search, scan, sets, set-cards, card-prices ─────────────────
 
-const path = require("path");
-const fs   = require("fs/promises");
 const { Router } = require("express");
 const { getIdentity }     = require("../lib/cardIdentity");
 const { getEnSetsForJp }  = require("../lib/pokemonSetPairs");
-const { upload }          = require("../lib/r2");
+const { upload, uploadToR2 } = require("../lib/r2");
 const { parseCard: parseOnePieceCard, slugifyVariant } = require("../lib/onePieceVariants");
 const { getOnePieceReleaseDate, normalizeOnePieceSetCode } = require("../lib/onePieceSets");
 const { CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = require("../lib/db");
@@ -841,10 +839,12 @@ function scheduleSetListPrewarm() {
 
 // ── Utility helpers ────────────────────────────────────────────────────────────
 
-const SCAN_FEEDBACK_FILE = path.join(__dirname, "../scan-feedback.jsonl");
-
 async function appendScanFeedback(payload) {
-  await fs.appendFile(SCAN_FEEDBACK_FILE, `${JSON.stringify(payload)}\n`, "utf8");
+  const ts = new Date().toISOString();
+  const day = ts.slice(0, 10);
+  const rand = Math.random().toString(36).slice(2, 10);
+  const key = `scan-feedback/${day}/${ts.replace(/[:.]/g, "-")}-${rand}.jsonl`;
+  await uploadToR2(Buffer.from(`${JSON.stringify(payload)}\n`, "utf8"), key, "application/x-ndjson");
 }
 
 const firstNonEmpty = (...values) => {
@@ -2730,13 +2730,12 @@ router.post("/api/scan-card", upload.single("image"), async (req, res) => {
 router.post("/api/broken-link", async (req, res) => {
   try {
     const { game = "", cardName = "", setCode = "", cardmarketUrl = "", userId = "" } = req.body || {};
-    const entry = JSON.stringify({
+    await appendScanFeedback({
       type: "broken-cardmarket-link", ts: new Date().toISOString(),
       game: String(game || "").slice(0, 50), cardName: String(cardName || "").slice(0, 200),
       setCode: String(setCode || "").slice(0, 50), cardmarketUrl: String(cardmarketUrl || "").slice(0, 500),
       userId: String(userId || "").slice(0, 100),
-    }) + "\n";
-    await fs.appendFile(SCAN_FEEDBACK_FILE, entry, "utf8");
+    });
     res.json({ ok: true });
   } catch (err) {
     console.error("broken-link report failed:", err.message);

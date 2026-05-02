@@ -1,7 +1,8 @@
 window.APP_BRAND = {
   appName: "Mimix",
   tagline: "Your Digital Card Binder",
-  supportEmail: "support@example.com",
+  supportEmail: "mimixsupport@gmail.com",
+  realtimeUrl: process.env.REALTIME_BRIDGE_URL || "http://localhost:4000",
 };
 
 window.APP_PLAN = {
