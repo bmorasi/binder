@@ -17,6 +17,14 @@ async function ensureDbReady() {
 }
 
 module.exports = async (req, res) => {
-  await ensureDbReady();
-  return app(req, res);
+  try {
+    await ensureDbReady();
+    return app(req, res);
+  } catch (error) {
+    console.error("[api] bootstrap failed:", error?.message || error);
+    return res.status(500).json({
+      error: "api_bootstrap_failed",
+      message: String(error?.message || "Unknown startup error"),
+    });
+  }
 };
