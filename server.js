@@ -5,7 +5,7 @@ const { Server }  = require("socket.io");
 const { connectDB, startChangeStream } = require("./lib/db");
 const { setIo } = require("./lib/socketIo");
 const { createApp } = require("./lib/createApp");
-const APP_NAME = process.env.APP_NAME || "YourAppName";
+const APP_NAME = process.env.APP_NAME;
 
 // ─── App setup ────────────────────────────────────────────────────────────────
 const app    = createApp();

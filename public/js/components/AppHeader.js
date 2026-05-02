@@ -7,7 +7,7 @@ function AppHeader({
   notificationCount = 0,
 }) {
   const brand = window.APP_BRAND || {};
-  const appName = brand.appName || 'YourAppName';
+  const appName = brand.appName;
   const defaultTagline = brand.tagline || 'Your Digital Card Binder';
 
   return (
