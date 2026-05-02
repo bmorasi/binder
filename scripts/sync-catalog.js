@@ -664,6 +664,148 @@ function printSummary(stats) {
   }
 }
 
+async function writeCatalogCardsForGame(targetDb, game, cardsToProcess, config, stats, writeCache) {
+  const enCards = [];
+  const nonEnCards = [];
+  for (const card of cardsToProcess) {
+    if (String(card.language || '').toLowerCase() === 'en') enCards.push(card);
+    else nonEnCards.push(card);
+  }
+
+  const processBatch = async (batch, batchLabel) => {
+    if (!batch.length) return;
+
+    const progress = createProgressReporter(`  -> upserting ${game} ${batchLabel}:`, batch.length);
+    let processedForBatch = 0;
+    progress.render(0);
+
+    const setOps = [];
+    const cardOps = [];
+    const printingOps = [];
+    const variantOps = [];
+
+    await processWithConcurrency(batch, config.concurrency, async (rawCard) => {
+      try {
+        const ops = await buildUpsertOperations(rawCard, writeCache);
+        if (ops.setOp) setOps.push(ops.setOp);
+        if (ops.cardOp) cardOps.push(ops.cardOp);
+        if (ops.printingOp) printingOps.push(ops.printingOp);
+        if (ops.variantOp) variantOps.push(ops.variantOp);
+      } catch (err) {
+        stats.errors += 1;
+        ensureGameStats(stats, game).errors += 1;
+        const msg = err?.message || String(err);
+        console.warn(`  ! op-build failed game=${game} apiId=${rawCard?.apiId || rawCard?.cardId || "unknown"} error=${msg}`);
+        if (!config.continueOnError) throw err;
+      } finally {
+        processedForBatch += 1;
+        progress.render(processedForBatch);
+      }
+    });
+
+    const totalBulkOps = setOps.length + cardOps.length + printingOps.length + variantOps.length;
+    const writeProgress = createProgressReporter(`  -> writing  ${game} ${batchLabel}:`, Math.max(1, totalBulkOps));
+    let writtenOps = 0;
+    const onChunkCompleted = (delta = 0) => {
+      writtenOps += Math.max(0, Number(delta) || 0);
+      writeProgress.render(Math.min(writtenOps, Math.max(1, totalBulkOps)));
+    };
+
+    if (totalBulkOps === 0) {
+      writeProgress.done("no-op");
+    } else {
+      writeProgress.render(0);
+    }
+
+    await Promise.all([
+      executeBulkCollection(targetDb, "catalog_sets", setOps, config, stats, game, { onChunkCompleted }),
+      executeBulkCollection(targetDb, "catalog_cards", cardOps, config, stats, game, { onChunkCompleted }),
+      executeBulkCollection(targetDb, "catalog_printings", printingOps, config, stats, game, { onChunkCompleted }),
+      executeBulkCollection(targetDb, "catalog_variants", variantOps, config, stats, game, { onChunkCompleted }),
+    ]);
+
+    if (totalBulkOps > 0) {
+      writeProgress.done();
+    }
+
+    stats.processed += processedForBatch;
+    ensureGameStats(stats, game).processed += processedForBatch;
+    progress.done();
+  };
+
+  await processBatch(enCards, 'EN');
+  await processBatch(nonEnCards, 'non\u2011EN');
+}
+
+async function runCatalogSyncChunk(options = {}) {
+  const prod = !!options.prod;
+  const game = String(options.game || '').trim();
+  if (!game) throw new Error('Missing catalog sync game');
+
+  const config = {
+    dryRun: !!options.dryRun,
+    games: [game],
+    maxSetsPerGame: Math.max(1, Number(options.setChunkSize) || 1),
+    maxCardsPerSet: Number.isFinite(Number(options.maxCardsPerSet)) ? Number(options.maxCardsPerSet) : DEFAULT_MAX_CARDS_PER_SET,
+    concurrency: getConcurrency(options.concurrency, 8),
+    gameConcurrency: 1,
+    bulkBatchSize: getBulkBatchSize(options.bulkBatchSize, 250),
+    setFetchConcurrency: getConcurrency(options.setFetchConcurrency, 6),
+    localeConcurrency: getConcurrency(options.localeConcurrency, 3),
+    continueOnError: options.continueOnError !== false,
+    uri: String(options.uri || '').trim() || (prod
+      ? (process.env.MONGODB_URI_CATALOG || '')
+      : (process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG || '')),
+  };
+  const setOffset = Math.max(0, Number(options.setOffset) || 0);
+
+  if (!config.uri && !config.dryRun) {
+    throw new Error('Missing target URI. Set MONGODB_URI_DEV_CATALOG or MONGODB_URI_CATALOG.');
+  }
+
+  const collector = GAME_COLLECTORS[game];
+  if (!collector) {
+    throw new Error(`Unsupported catalog sync game: ${game}`);
+  }
+
+  const stats = newStats();
+  const writeCache = { setKeys: new Set(), setLangKeys: new Set(), setReleaseDateKeys: new Set() };
+  const targetConn = config.dryRun ? null : await mongoose.createConnection(config.uri).asPromise();
+  const targetDb = targetConn?.db;
+
+  try {
+    const gameStats = ensureGameStats(stats, game);
+    console.log(`Collecting ${game} chunk at set offset ${setOffset}...`);
+    const { sets, cards } = await collector(config.maxSetsPerGame, config.maxCardsPerSet, {
+      setFetchConcurrency: config.setFetchConcurrency,
+      localeConcurrency: config.localeConcurrency,
+      setOffset,
+    });
+    const cardsToProcessRaw = dedupeCatalogInputCards(cards);
+    const cardsToProcess = cardsToProcessRaw.filter((card) => !shouldSkipCatalogCard(card));
+
+    gameStats.fetched += cards.length;
+    stats.fetched += cards.length;
+
+    if (!config.dryRun && cardsToProcess.length) {
+      await writeCatalogCardsForGame(targetDb, game, cardsToProcess, config, stats, writeCache);
+    }
+
+    return {
+      game,
+      setOffset,
+      nextSetOffset: setOffset + sets.length,
+      fetchedSets: sets.length,
+      fetchedCards: cards.length,
+      processedCards: cardsToProcess.length,
+      hasMore: sets.length === config.maxSetsPerGame,
+      stats,
+    };
+  } finally {
+    if (targetConn) await targetConn.close();
+  }
+}
+
 async function run() {
   const config = parseArgs(process.argv);
   if (!config.uri && !config.dryRun) {
@@ -710,17 +852,16 @@ async function run() {
         });
         const cardsToProcessRaw = dedupeCatalogInputCards(cards);
         const cardsToProcess = cardsToProcessRaw.filter((card) => !shouldSkipCatalogCard(card));
-
-        const enCards = [];
-        const nonEnCards = [];
+        let enCount = 0;
+        let nonEnCount = 0;
         for (const card of cardsToProcess) {
-          if (String(card.language || '').toLowerCase() === 'en') enCards.push(card);
-          else nonEnCards.push(card);
+          if (String(card.language || '').toLowerCase() === 'en') enCount += 1;
+          else nonEnCount += 1;
         }
 
         gameStats.fetched += cards.length;
         stats.fetched += cards.length;
-        console.log(`  -> fetched ${cards.length} records for ${game}, ${enCards.length} EN + ${nonEnCards.length} non‑EN`);
+        console.log(`  -> fetched ${cards.length} records for ${game}, ${enCount} EN + ${nonEnCount} non‑EN`);
         if (cardsToProcessRaw.length !== cards.length) {
           console.warn(`  -> skipped ${cards.length - cardsToProcessRaw.length} duplicate input rows for ${game}`);
         }
@@ -729,73 +870,7 @@ async function run() {
         }
 
         if (config.dryRun) return;
-
-      const processBatch = async (batch, batchLabel) => {
-        if (!batch.length) return;
-
-        // No price pre‑fetching – removed completely
-
-        const progress = createProgressReporter(`  -> upserting ${game} ${batchLabel}:`, batch.length);
-        let processedForBatch = 0;
-        progress.render(0);
-
-        const setOps = [];
-        const cardOps = [];
-        const printingOps = [];
-        const variantOps = [];
-
-        await processWithConcurrency(batch, config.concurrency, async (rawCard) => {
-          try {
-            const ops = await buildUpsertOperations(rawCard, writeCache);
-            if (ops.setOp) setOps.push(ops.setOp);
-            if (ops.cardOp) cardOps.push(ops.cardOp);
-            if (ops.printingOp) printingOps.push(ops.printingOp);
-            if (ops.variantOp) variantOps.push(ops.variantOp);
-          } catch (err) {
-            stats.errors += 1;
-            gameStats.errors += 1;
-            const msg = err?.message || String(err);
-            console.warn(`  ! op-build failed game=${game} apiId=${rawCard?.apiId || rawCard?.cardId || "unknown"} error=${msg}`);
-            if (!config.continueOnError) throw err;
-          } finally {
-            processedForBatch += 1;
-            progress.render(processedForBatch);
-          }
-        });
-
-        const totalBulkOps = setOps.length + cardOps.length + printingOps.length + variantOps.length;
-        const writeProgress = createProgressReporter(`  -> writing  ${game} ${batchLabel}:`, Math.max(1, totalBulkOps));
-        let writtenOps = 0;
-        const onChunkCompleted = (delta = 0) => {
-          writtenOps += Math.max(0, Number(delta) || 0);
-          writeProgress.render(Math.min(writtenOps, Math.max(1, totalBulkOps)));
-        };
-
-        if (totalBulkOps === 0) {
-          writeProgress.done("no-op");
-        } else {
-          writeProgress.render(0);
-        }
-
-        await Promise.all([
-          executeBulkCollection(targetDb, "catalog_sets", setOps, config, stats, game, { onChunkCompleted }),
-          executeBulkCollection(targetDb, "catalog_cards", cardOps, config, stats, game, { onChunkCompleted }),
-          executeBulkCollection(targetDb, "catalog_printings", printingOps, config, stats, game, { onChunkCompleted }),
-          executeBulkCollection(targetDb, "catalog_variants", variantOps, config, stats, game, { onChunkCompleted }),
-        ]);
-
-        if (totalBulkOps > 0) {
-          writeProgress.done();
-        }
-
-        stats.processed += processedForBatch;
-        gameStats.processed += processedForBatch;
-        progress.done();
-      }
-
-        // EN first so set metadata (setName, logo) is written from English; non-EN follows.
-        await processBatch(enCards, 'EN');
-        await processBatch(nonEnCards, 'non\u2011EN');
+        await writeCatalogCardsForGame(targetDb, game, cardsToProcess, config, stats, writeCache);
       } finally {
         fetchedGames += 1;
         fetchProgress.render(fetchedGames);
@@ -816,7 +891,15 @@ async function run() {
   console.log("\n  Sync complete.\n");
 }
 
-run().catch((err) => {
-  console.error("Fatal error:", err.message || err);
-  process.exit(1);
-});
+module.exports = {
+  parseArgs,
+  run,
+  runCatalogSyncChunk,
+};
+
+if (require.main === module) {
+  run().catch((err) => {
+    console.error("Fatal error:", err.message || err);
+    process.exit(1);
+  });
+}

@@ -290,6 +290,47 @@ async function buildMtgPriceMap() {
   return priceMap;
 }
 
+async function buildMtgPriceMapForPrintings(printings, concurrency) {
+  const priceMap = new Map();
+  let done = 0;
+  const progress = createProgressReporter('[mtg] Fetching prices:', printings.length);
+  progress.render(0);
+
+  await processWithConcurrency(printings, concurrency, async ({ apiId }) => {
+    const rawId = String(apiId || '').trim();
+    if (!rawId) {
+      done++;
+      progress.render(done);
+      return;
+    }
+
+    try {
+      const payload = await fetchJson(`https://api.scryfall.com/cards/${encodeURIComponent(rawId)}`, 2);
+      const prices = payload?.prices || {};
+      const usd = parsePositiveNumber(prices.usd);
+      const usdFoil = parsePositiveNumber(prices.usd_foil);
+      const eur = parsePositiveNumber(prices.eur);
+      const tix = parsePositiveNumber(prices.tix);
+      const market = usd || usdFoil || eur;
+      if (market) {
+        priceMap.set(rawId, {
+          source: (usd || usdFoil) ? 'tcgplayer' : 'cardmarket',
+          currency: (usd || usdFoil) ? 'USD' : 'EUR',
+          market,
+          details: compactObject({ usd, usdFoil, eur, tix }),
+        });
+      }
+    } catch {}
+
+    done++;
+    progress.render(done);
+  });
+
+  progress.done();
+  console.log(`[mtg] Price map: ${priceMap.size} / ${printings.length} cards have prices`);
+  return priceMap;
+}
+
 async function buildPokemonPriceMap(printings, concurrency) {
   const priceMap = new Map();
   let done = 0;
@@ -465,9 +506,11 @@ async function buildOnePiecePriceMap(printings, concurrency) {
 }
 
 // ── Core price sync ──────────────────────────────────────────────────────────
-async function syncGamePrices(db, game, priceMap, config, stats) {
+async function syncGamePrices(db, game, priceMap, config, stats, options = {}) {
+  const printingKeys = Array.isArray(options.printingKeys) ? options.printingKeys.filter(Boolean) : [];
+  const printingFilter = printingKeys.length ? { game, printingKey: { $in: printingKeys } } : { game };
   const printings = await db.collection('catalog_printings')
-    .find({ game }, { projection: { printingKey: 1, providerPrintIds: 1, apiId: 1, externalId: 1 } })
+    .find(printingFilter, { projection: { printingKey: 1, providerPrintIds: 1, apiId: 1, externalId: 1 } })
     .toArray();
 
   const apiIdByPrintingKey = new Map();
@@ -476,8 +519,9 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
     if (apiId) apiIdByPrintingKey.set(p.printingKey, apiId);
   }
 
+  const variantFilter = printingKeys.length ? { game, printingKey: { $in: printingKeys } } : { game };
   const variants = await db.collection('catalog_variants')
-    .find({ game }, { projection: { variantKey: 1, printingKey: 1, priceStatus: 1, artVersion: 1, variantLabel: 1, priceHistory: 1 } })
+    .find(variantFilter, { projection: { variantKey: 1, printingKey: 1, priceStatus: 1, artVersion: 1, variantLabel: 1, priceHistory: 1 } })
     .toArray();
 
   function variantPriceLookupKey(apiId, variant) {
@@ -608,6 +652,111 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
   progress.done();
 }
 
+async function loadPriceChunkPrintings(db, game, cursor = '', chunkSize = 100) {
+  const safeChunkSize = Math.max(1, Number(chunkSize) || 100);
+  const safeCursor = String(cursor || '').trim();
+  const filter = { game };
+  if (safeCursor) filter.printingKey = { $gt: safeCursor };
+
+  const rows = await db.collection('catalog_printings')
+    .find(filter, {
+      projection: { printingKey: 1, providerPrintIds: 1, apiId: 1, externalId: 1, metadata: 1 },
+      sort: { printingKey: 1 },
+      limit: safeChunkSize + 1,
+    })
+    .toArray();
+
+  const hasMore = rows.length > safeChunkSize;
+  const chunkRows = hasMore ? rows.slice(0, safeChunkSize) : rows;
+  const nextCursor = chunkRows.length ? chunkRows[chunkRows.length - 1].printingKey : safeCursor;
+  return { rows: chunkRows, hasMore, nextCursor };
+}
+
+async function runPriceSyncChunk(options = {}) {
+  const prod = !!options.prod;
+  const game = String(options.game || '').trim().toLowerCase();
+  if (!game) throw new Error('Missing price sync game');
+  if (!SUPPORTED_GAMES.includes(game)) throw new Error(`Unsupported price sync game: ${game}`);
+
+  const config = {
+    dryRun: !!options.dryRun,
+    debug: !!options.debug,
+    prod,
+    games: [game],
+    concurrency: getConcurrency(options.concurrency, 24),
+    writeConcurrency: getConcurrency(options.writeConcurrency, 8),
+    bulkBatchSize: getBulkBatchSize(options.bulkBatchSize, 250),
+    priceHistoryLimit: getHistoryLimit(options.priceHistoryLimit, 30),
+    continueOnError: options.continueOnError !== false,
+    uri: String(options.uri || '').trim()
+      || (prod ? '' : process.env.MONGODB_URI_DEV_CATALOG)
+      || process.env.MONGODB_URI_CATALOG
+      || '',
+  };
+  const cursor = String(options.cursor || '').trim();
+  const chunkSize = Math.max(1, Number(options.chunkSize) || 100);
+
+  if (!config.uri && !config.dryRun) {
+    throw new Error('Missing target URI. Set MONGODB_URI_DEV_CATALOG or MONGODB_URI_CATALOG.');
+  }
+
+  const stats = { updated: 0, skipped: 0, errors: 0, games: {} };
+  const conn = config.dryRun ? null : await mongoose.createConnection(config.uri).asPromise();
+  const db = conn?.db ?? null;
+
+  try {
+    if (config.dryRun) {
+      return { game, cursor, nextCursor: cursor, processedPrintings: 0, hasMore: false, stats };
+    }
+
+    const { rows, hasMore, nextCursor } = await loadPriceChunkPrintings(db, game, cursor, chunkSize);
+    if (!rows.length) {
+      return { game, cursor, nextCursor: '', processedPrintings: 0, hasMore: false, stats };
+    }
+
+    let priceMap = new Map();
+    if (game === 'mtg') {
+      const printings = rows
+        .map((printing) => ({
+          printingKey: printing.printingKey,
+          apiId: resolvePrintingApiId(printing, 'mtg'),
+        }))
+        .filter((printing) => printing.apiId);
+      priceMap = await buildMtgPriceMapForPrintings(printings, config.concurrency);
+    } else if (game === 'pokemon') {
+      const printings = rows
+        .map((printing) => ({
+          printingKey: printing.printingKey,
+          apiId: resolvePrintingApiId(printing, 'pokemon'),
+        }))
+        .filter((printing) => printing.apiId);
+      priceMap = await buildPokemonPriceMap(printings, config.concurrency);
+    } else if (game === 'onepiece') {
+      const printings = rows.map((printing) => ({
+        apiId: printing.providerPrintIds?.externalId || printing.providerPrintIds?.optcgCardId || '',
+        printingKey: printing.printingKey,
+        metadata: printing.metadata || {},
+      }));
+      priceMap = await buildOnePiecePriceMap(printings, config.concurrency);
+    }
+
+    await syncGamePrices(db, game, priceMap, config, stats, {
+      printingKeys: rows.map((row) => row.printingKey),
+    });
+
+    return {
+      game,
+      cursor,
+      nextCursor: hasMore ? nextCursor : '',
+      processedPrintings: rows.length,
+      hasMore,
+      stats,
+    };
+  } finally {
+    if (conn) await conn.close();
+  }
+}
+
 // ── Entry point ───────────────────────────────────────────────────────────────
 async function run() {
   const config = parseArgs(process.argv);
@@ -697,7 +846,15 @@ async function run() {
   console.log('  Price sync complete.\n');
 }
 
-run().catch(err => {
-  console.error('Fatal error:', err.message || err);
-  process.exit(1);
-});
+module.exports = {
+  parseArgs,
+  run,
+  runPriceSyncChunk,
+};
+
+if (require.main === module) {
+  run().catch(err => {
+    console.error('Fatal error:', err.message || err);
+    process.exit(1);
+  });
+}
