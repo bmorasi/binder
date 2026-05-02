@@ -13,7 +13,7 @@ function isHealthRequest(req) {
 async function ensureAppReady() {
   if (!appReadyPromise) {
     appReadyPromise = (async () => {
-      const { createApp } = require("../app");
+      const { createApp } = require("../lib/createApp");
       return createApp({ enableSpaFallback: false });
     })().catch((error) => {
       appReadyPromise = null;
