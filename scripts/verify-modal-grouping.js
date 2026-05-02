@@ -2,7 +2,7 @@
 
 require("dotenv").config();
 
-if (!process.env.NODE_ENV) process.env.NODE_ENV = "development";
+if (!process.env.NODE_ENV) process.env.NODE_ENV = process.argv.includes("--prod") ? "production" : "development";
 process.env.CATALOG_SEARCH_READS_ENABLED = "1";
 
 const express = require("express");

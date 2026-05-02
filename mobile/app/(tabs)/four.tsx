@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+﻿import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Image, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 
@@ -70,7 +70,7 @@ export default function SettingsScreen() {
   const [profilePictureUploading, setProfilePictureUploading] = useState(false);
   const [customDraft, setCustomDraft] = useState<Theme>(customTheme);
 
-  // ── Notification preferences ───────────────────────────────────────────────
+  // â”€â”€ Notification preferences â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const NOTIF_PREF_KEYS = [
     { key: 'friend_request', label: 'Friend Requests' },
     { key: 'friend_accepted', label: 'Friend Accepted' },
@@ -81,9 +81,9 @@ export default function SettingsScreen() {
   ] as const;
   const [notifPrefs, setNotifPrefs] = useState<Record<string, boolean>>({});
   const [notifPrefsSaved, setNotifPrefsSaved] = useState(false);
-  // ── End notification preferences ───────────────────────────────────────────
+  // â”€â”€ End notification preferences â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-  // ── Link device ────────────────────────────────────────────────────────────
+  // â”€â”€ Link device â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const [currentDeviceId, setCurrentDeviceId] = useState('');
   const [linkCode, setLinkCode] = useState('');
   const [linkError, setLinkError] = useState('');
@@ -101,7 +101,7 @@ export default function SettingsScreen() {
       try {
         const prefs = await BinderApi.getNotifPrefs(clientId);
         if (prefs && typeof prefs === 'object') setNotifPrefs(prefs);
-      } catch { /* silent fail — prefs UI still renders with defaults */ }
+      } catch { /* silent fail â€” prefs UI still renders with defaults */ }
     });
   }, []);
 
@@ -126,7 +126,7 @@ export default function SettingsScreen() {
       setLinking(false);
     }
   }
-  // ── End link device ────────────────────────────────────────────────────────
+  // â”€â”€ End link device â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   useEffect(() => {
     getNickname().then((v) => {
@@ -231,7 +231,7 @@ export default function SettingsScreen() {
             style={styles.input}
             value={draft}
             onChangeText={setDraft}
-            placeholder="Enter a nickname…"
+            placeholder="Enter a nicknameâ€¦"
             placeholderTextColor={theme.text3}
             maxLength={40}
             returnKeyType="done"
@@ -241,7 +241,7 @@ export default function SettingsScreen() {
             style={[styles.saveBtn, nicknameSaved && styles.saveBtnDone]}
             onPress={commitNickname}
           >
-            <Text style={styles.saveBtnText}>{nicknameSaved ? '✓ Saved' : 'Save'}</Text>
+            <Text style={styles.saveBtnText}>{nicknameSaved ? 'âœ“ Saved' : 'Save'}</Text>
           </Pressable>
         </View>
 
@@ -254,7 +254,7 @@ export default function SettingsScreen() {
             <Image source={{ uri: profilePicture }} style={{ width: 56, height: 56, borderRadius: 28, marginRight: 10, backgroundColor: theme.bg3 }} />
           ) : (
             <View style={{ width: 56, height: 56, borderRadius: 28, marginRight: 10, backgroundColor: theme.bg3, alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ color: theme.text3, fontSize: 22 }}>👤</Text>
+              <Text style={{ color: theme.text3, fontSize: 22 }}>ðŸ‘¤</Text>
             </View>
           )}
           <Pressable
@@ -262,7 +262,7 @@ export default function SettingsScreen() {
             onPress={pickAndUploadProfilePicture}
             disabled={profilePictureUploading}
           >
-            <Text style={styles.saveBtnText}>{profilePictureUploading ? 'Uploading…' : profilePictureSaved ? '✓ Saved' : 'Upload'}</Text>
+            <Text style={styles.saveBtnText}>{profilePictureUploading ? 'Uploadingâ€¦' : profilePictureSaved ? 'âœ“ Saved' : 'Upload'}</Text>
           </Pressable>
         </View>
         <View style={[styles.row, { marginTop: 8 }]}>
@@ -270,7 +270,7 @@ export default function SettingsScreen() {
             style={styles.input}
             value={profilePictureDraft}
             onChangeText={setProfilePictureDraft}
-            placeholder="Or paste image URL…"
+            placeholder="Or paste image URLâ€¦"
             placeholderTextColor={theme.text3}
             returnKeyType="done"
             onSubmitEditing={commitProfilePicture}
@@ -281,7 +281,7 @@ export default function SettingsScreen() {
             style={[styles.saveBtn, profilePictureSaved && styles.saveBtnDone]}
             onPress={commitProfilePicture}
           >
-            <Text style={styles.saveBtnText}>{profilePictureSaved ? '✓' : 'Save'}</Text>
+            <Text style={styles.saveBtnText}>{profilePictureSaved ? 'âœ“' : 'Save'}</Text>
           </Pressable>
         </View>
       </View>
@@ -297,7 +297,7 @@ export default function SettingsScreen() {
               onPress={() => setTheme(id)}
             >
               <Text style={[styles.themeBtnText, currentTheme === id && styles.themeBtnTextActive]}>
-                {currentTheme === id ? '● ' : '○ '}
+                {currentTheme === id ? 'â- ' : 'â-‹ '}
                 {THEME_LABELS[id]}
               </Text>
             </Pressable>
@@ -343,7 +343,7 @@ export default function SettingsScreen() {
       <View style={styles.card}>
         <Text style={styles.label}>Link This Device to Web Account</Text>
         <Text style={styles.hint}>
-          On the web app, go to Settings → Generate Link Code. Enter the 8-character code below to merge this device with your web account.
+          On the web app, go to Settings â†’ Generate Link Code. Enter the 8-character code below to merge this device with your web account.
         </Text>
 
         <View style={styles.row}>
@@ -364,7 +364,7 @@ export default function SettingsScreen() {
             onPress={handleLinkDevice}
             disabled={linking}
           >
-            <Text style={styles.saveBtnText}>{linkSuccess ? '✓ Linked' : linking ? '…' : 'Link'}</Text>
+            <Text style={styles.saveBtnText}>{linkSuccess ? 'âœ“ Linked' : linking ? 'â€¦' : 'Link'}</Text>
           </Pressable>
         </View>
 
@@ -372,12 +372,12 @@ export default function SettingsScreen() {
         {linkSuccess ? <Text style={[styles.hint, { color: theme.green, marginTop: 6 }]}>Device linked! Your data will now sync with your web account.</Text> : null}
 
         <View style={{ marginTop: 14, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 10 }}>
-          <Text style={[styles.hint, { marginBottom: 0 }]}>Current device ID: <Text style={{ fontFamily: 'SpaceMono', fontSize: 10 }}>{currentDeviceId || '…'}</Text></Text>
+          <Text style={[styles.hint, { marginBottom: 0 }]}>Current device ID: <Text style={{ fontFamily: 'SpaceMono', fontSize: 10 }}>{currentDeviceId || 'â€¦'}</Text></Text>
         </View>
       </View>
 
       {/* Notification Preferences */}
-      <Text style={styles.sectionHeader}>Notifications{notifPrefsSaved ? ' ✔' : ''}</Text>
+      <Text style={styles.sectionHeader}>Notifications{notifPrefsSaved ? ' âœ”' : ''}</Text>
       <View style={styles.card}>
         {NOTIF_PREF_KEYS.map(({ key, label }) => (
           <View
@@ -482,3 +482,4 @@ function createStyles(theme: Theme) {
     },
   });
 }
+

@@ -5,11 +5,14 @@ const mongoose = require("mongoose");
 const { buildCatalogKeysFromLegacyCard } = require("../lib/catalogKeys");
 
 const SOURCE_URI = process.env.MONGODB_URI_DEV || process.env.MONGODB_URI || "mongodb://localhost:27017/tcg-vault";
-const TARGET_URI = process.env.MONGODB_URI_DEV_CATALOG;
+const IS_PROD = process.argv.includes("--prod");
+const TARGET_URI = IS_PROD
+  ? (process.env.MONGODB_URI_CATALOG || "")
+  : (process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG || "");
 const DRY_RUN = process.argv.includes("--dry-run");
 
 if (!TARGET_URI) {
-  console.error("\nError: MONGODB_URI_DEV_CATALOG is not set in your .env file.\n");
+  console.error("\nError: no target MongoDB URI. Set MONGODB_URI_DEV_CATALOG (dev) or MONGODB_URI_CATALOG (prod), or pass --prod.\n");
   process.exit(1);
 }
 

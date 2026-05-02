@@ -5,9 +5,9 @@
 // - Unsets legacy placeholder empty objects that waste document space.
 //
 // Usage examples:
-//   node scripts/compact-catalog-dev.js --games="onepiece" --price-history-limit=30 --dry-run
-//   node scripts/compact-catalog-dev.js --games="mtg,pokemon,onepiece,lorcana,riftbound" --price-history-limit=30
-//   node scripts/compact-catalog-dev.js --prod --games="onepiece" --price-history-limit=14
+//   node scripts/compact-catalog.js --games="onepiece" --price-history-limit=30 --dry-run
+//   node scripts/compact-catalog.js --games="mtg,pokemon,onepiece,lorcana,riftbound" --price-history-limit=30
+//   node scripts/compact-catalog.js --prod --games="onepiece" --price-history-limit=14
 
 require('dotenv').config();
 const mongoose = require('mongoose');
