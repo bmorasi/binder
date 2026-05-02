@@ -42,7 +42,7 @@ services:
     runtime: node
     schedule: "0 3 1 * *"
     buildCommand: npm install
-    startCommand: node scripts/sync-catalog-dev.js --games="MTG" --max-sets-per-game=0 --max-cards-per-set=0
+    startCommand: node scripts/sync-catalog.js --prod --games="MTG" --max-sets-per-game=0 --max-cards-per-set=0
     envVars:
       - key: MONGODB_URI_CATALOG
         sync: false
@@ -52,7 +52,7 @@ services:
     runtime: node
     schedule: "40 3 1 * *"
     buildCommand: npm install
-    startCommand: node scripts/sync-catalog-dev.js --games="Pokémon" --max-sets-per-game=0 --max-cards-per-set=0
+    startCommand: node scripts/sync-catalog.js --prod --games="Pokémon" --max-sets-per-game=0 --max-cards-per-set=0
     envVars:
       - key: MONGODB_URI_CATALOG
         sync: false
@@ -62,7 +62,7 @@ services:
     runtime: node
     schedule: "0 4 1 * *"
     buildCommand: npm install
-    startCommand: node scripts/sync-catalog-dev.js --games="Lorcana" --max-sets-per-game=0 --max-cards-per-set=0
+    startCommand: node scripts/sync-catalog.js --prod --games="Lorcana" --max-sets-per-game=0 --max-cards-per-set=0
     envVars:
       - key: MONGODB_URI_CATALOG
         sync: false
@@ -72,7 +72,7 @@ services:
     runtime: node
     schedule: "20 4 1 * *"
     buildCommand: npm install
-    startCommand: node scripts/sync-catalog-dev.js --games="One Piece" --max-sets-per-game=0 --max-cards-per-set=0
+    startCommand: node scripts/sync-catalog.js --prod --games="One Piece" --max-sets-per-game=0 --max-cards-per-set=0
     envVars:
       - key: MONGODB_URI_CATALOG
         sync: false
@@ -82,12 +82,12 @@ services:
     runtime: node
     schedule: "40 4 1 * *"
     buildCommand: npm install
-    startCommand: node scripts/sync-catalog-dev.js --games="Riftbound" --max-sets-per-game=0 --max-cards-per-set=0
+    startCommand: node scripts/sync-catalog.js --prod --games="Riftbound" --max-sets-per-game=0 --max-cards-per-set=0
     envVars:
       - key: MONGODB_URI_CATALOG
         sync: false
 
-  # ── Daily price refresh (cron) ────────────────────────────────────────────
+  # -- Daily price refresh (cron) -----------------------------------------------
   # Dev and prod are staggered by 30 min to avoid doubling external API load.
 
   - type: cron
@@ -95,7 +95,7 @@ services:
     runtime: node
     schedule: "0 5 * * *"
     buildCommand: npm install
-    startCommand: node scripts/sync-prices-dev.js --games="mtg,pokemon,onepiece,lorcana,riftbound"
+    startCommand: node scripts/sync-prices.js --games="mtg,pokemon,onepiece,lorcana,riftbound"
     envVars:
       - key: MONGODB_URI_DEV_CATALOG
         sync: false
@@ -105,7 +105,7 @@ services:
     runtime: node
     schedule: "30 5 * * *"
     buildCommand: npm install
-    startCommand: node scripts/sync-prices-dev.js --prod --games="mtg,pokemon,onepiece,lorcana,riftbound"
+    startCommand: node scripts/sync-prices.js --prod --games="mtg,pokemon,onepiece,lorcana,riftbound"
     envVars:
       - key: MONGODB_URI_CATALOG
         sync: false

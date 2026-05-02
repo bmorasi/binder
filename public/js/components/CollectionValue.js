@@ -20,7 +20,7 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
   function toDisplay(totalUSD, totalEUR, currId, rates) {
     const meta = CURRENCY_META[currId] || CURRENCY_META.usd;
     if (!rates || !rates.USD) {
-      // No rates available — return whichever raw amount matches; don't convert
+      // No rates available - return whichever raw amount matches; don't convert
       const raw = currId === 'eur' ? (totalEUR || totalUSD) : (totalUSD || totalEUR);
       return { value: raw || 0, sym: meta.sym, dec: meta.dec };
     }
