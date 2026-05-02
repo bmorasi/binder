@@ -60,6 +60,8 @@ function ListsTab({
         <div className="stat-card"><div className="stat-num">{wishlistCount}</div><div className="stat-label">Wishlist items</div></div>
       </div>
 
+      <AdPlaceholder placement="lists" />
+
       {!activeList ? (
         <>
           <CollectionValue currency={currency} exchangeRates={exchangeRates} />

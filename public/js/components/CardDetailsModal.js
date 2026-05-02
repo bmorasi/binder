@@ -1,4 +1,4 @@
-function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists = [], defaultListId = '', onAddCard, onRemoveCard }) {
+function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists = [], defaultListId = '', onAddCard, onRemoveCard, currency = 'usd', exchangeRates = null }) {
   if (!card) return null;
 
   const hasText = (value) => String(value || '').trim().length > 0;
@@ -174,6 +174,7 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   const [linkReporting, setLinkReporting] = useState(false);
   const [enrichedCard, setEnrichedCard] = useState(null);
   const [enriching, setEnriching] = useState(false);
+  const [providerMarketPriceDisplay, setProviderMarketPriceDisplay] = useState('');
 
   // Reset all form state when the card prop changes (new card opened)
   useEffect(() => {
@@ -327,9 +328,113 @@ function chooseBestEnrichedCard(target, results) {
   };
 
   const marketPriceNumber = Number(displayCard.marketPrice);
+  const selectedCurrencyMeta = getDisplayCurrencyMeta(currency);
+  const sourceCurrencyCode = normalizeCurrencyCode(displayCard.marketPriceCurrency || 'USD');
+  const convertedMarketPrice = convertCurrencyAmount(
+    marketPriceNumber,
+    sourceCurrencyCode,
+    selectedCurrencyMeta.code,
+    exchangeRates
+  );
   const marketPriceDisplay = Number.isFinite(marketPriceNumber) && marketPriceNumber > 0
-    ? `${String(displayCard.marketPriceCurrency || '$').trim() || '$'}${marketPriceNumber.toFixed(2)}${displayCard.marketPriceSource ? ` (${displayCard.marketPriceSource})` : ''}`
+    ? `${formatDisplayCurrency(convertedMarketPrice, currency)}${displayCard.marketPriceSource ? ` (${displayCard.marketPriceSource})` : ''}`
     : '';
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (marketPriceDisplay) {
+      setProviderMarketPriceDisplay('');
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const apiId = String(displayCard.apiId || '').trim();
+    const game = String(displayCard.game || '').trim();
+    const name = String(displayCard.name || '').trim();
+    const setCode = String(displayCard.setCode || '').trim();
+    if (!game || !apiId || !name) {
+      setProviderMarketPriceDisplay('');
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const firstNumeric = (...values) => {
+      for (const value of values) {
+        const parsed = Number(value);
+        if (Number.isFinite(parsed) && parsed > 0) return parsed;
+      }
+      return null;
+    };
+
+    const pickPriceFromPayload = (payload = {}) => {
+      const sources = Array.isArray(payload.sources) ? payload.sources : [];
+      for (const sourceName of sources) {
+        const sourcePayload = payload[sourceName] || {};
+        const variantsMap = sourcePayload.variants && typeof sourcePayload.variants === 'object'
+          ? sourcePayload.variants
+          : {};
+        for (const variantData of Object.values(variantsMap)) {
+          const variant = variantData && typeof variantData === 'object' ? variantData : {};
+          const market = firstNumeric(
+            variant.market,
+            variant.trend,
+            variant.avg7,
+            variant.avg1,
+            variant.avg30,
+            variant.avg,
+            variant.low,
+            variant.marketPrice,
+            variant.inventoryPrice,
+            variant.cardmarketTrend,
+            variant.cardmarketAvg7,
+            variant.cardmarketAvg1,
+            variant.cardmarketAvg30,
+            variant.tcgplayerMarketUsd
+          );
+          if (market === null) continue;
+          return {
+            value: market,
+            currency: normalizeCurrencyCode(sourcePayload.currency || (sourceName === 'cardmarket' ? 'EUR' : 'USD')),
+            source: sourceName,
+          };
+        }
+      }
+      return null;
+    };
+
+    (async () => {
+      try {
+        const params = new URLSearchParams({ game, name, apiId, setCode });
+        const response = await fetch(`/api/card-prices?${params.toString()}`);
+        if (!response.ok) return;
+        const payload = await response.json();
+        if (cancelled) return;
+        const resolved = pickPriceFromPayload(payload);
+        if (!resolved) {
+          setProviderMarketPriceDisplay('');
+          return;
+        }
+        const converted = convertCurrencyAmount(
+          resolved.value,
+          resolved.currency,
+          selectedCurrencyMeta.code,
+          exchangeRates
+        );
+        setProviderMarketPriceDisplay(
+          `${formatDisplayCurrency(converted, currency)}${resolved.source ? ` (${resolved.source})` : ''}`
+        );
+      } catch {
+        if (!cancelled) setProviderMarketPriceDisplay('');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [marketPriceDisplay, displayCard.apiId, displayCard.game, displayCard.name, displayCard.setCode, currency, exchangeRates, selectedCurrencyMeta.code]);
 
   async function handleListChange(nextListId) {
     const newListId = String(nextListId || '');
@@ -424,6 +529,7 @@ function chooseBestEnrichedCard(target, results) {
     { label: 'Language', value: displayCard.language && displayCard.language !== 'EN' ? displayCard.language : '' },
     { label: 'Image', value: displayCard.imageFallbackUsed ? `Fallback (${displayCard.imageFallbackLabel || displayCard.imageLanguage || 'EN'})` : '' },
     { label: 'Foil', value: displayCard.foil ? 'Yes' : '' },
+    { label: 'Market Price', value: marketPriceDisplay || providerMarketPriceDisplay },
     { label: 'Priority', value: displayCard.priority },
     { label: 'Max Price', value: displayCard.maxPrice ? String(displayCard.maxPrice) : '' },
   ].filter(item => String(item.value || '').trim());
@@ -567,7 +673,7 @@ function chooseBestEnrichedCard(target, results) {
           </div>
         ) : null}
 
-          <PriceTrend card={displayCard} />
+          <PriceTrend card={displayCard} currency={currency} exchangeRates={exchangeRates} />
 
           {enriching ? <div className="card-details-value" style={{ marginBottom: 8 }}>Loading full card metadata…</div> : null}
 
