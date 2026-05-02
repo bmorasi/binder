@@ -3,8 +3,67 @@ const express = require("express");
 const cors = require("cors");
 const path = require("path");
 
+const ROUTER_ASYNC_METHODS = ["use", "all", "get", "post", "put", "patch", "delete", "options", "head"];
+
+function wrapAsyncHandler(handler) {
+  if (typeof handler !== "function" || handler.length === 4) {
+    return handler;
+  }
+
+  return function wrappedHandler(req, res, next) {
+    try {
+      const result = handler(req, res, next);
+      if (result && typeof result.then === "function") {
+        result.catch(next);
+      }
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+function wrapAsyncHandlers(items) {
+  return items.map((item) => {
+    if (Array.isArray(item)) {
+      return wrapAsyncHandlers(item);
+    }
+    return wrapAsyncHandler(item);
+  });
+}
+
+function patchExpressRouter() {
+  if (express.Router.__asyncPatched) {
+    return;
+  }
+
+  const originalRouter = express.Router;
+  function patchedRouter(...args) {
+    const router = originalRouter(...args);
+
+    for (const method of ROUTER_ASYNC_METHODS) {
+      const originalMethod = router[method];
+      if (typeof originalMethod !== "function") continue;
+
+      router[method] = function patchedMethod(...handlers) {
+        return originalMethod.call(this, ...wrapAsyncHandlers(handlers));
+      };
+    }
+
+    return router;
+  }
+
+  Object.assign(patchedRouter, originalRouter);
+  patchedRouter.__asyncPatched = true;
+  express.Router = patchedRouter;
+}
+
+function isApiRequest(req) {
+  return String(req.path || req.url || "").startsWith("/api/");
+}
+
 function createApp(options = {}) {
   const enableSpaFallback = options.enableSpaFallback !== false;
+  patchExpressRouter();
   const app = express();
 
   app.use(cors({
@@ -68,6 +127,30 @@ function createApp(options = {}) {
   if (enableSpaFallback) {
     app.get("*", (_, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
   }
+
+  app.use((error, req, res, next) => {
+    if (res.headersSent) {
+      return next(error);
+    }
+
+    const status = Number(error?.status || error?.statusCode || 500);
+    console.error("[app] request failed:", error?.stack || error?.message || error);
+
+    if (isApiRequest(req)) {
+      const payload = {
+        error: error?.code || "internal_server_error",
+        message: String(error?.message || "Unexpected server error"),
+      };
+
+      if (process.env.NODE_ENV !== "production") {
+        payload.stack = String(error?.stack || "");
+      }
+
+      return res.status(status).json(payload);
+    }
+
+    return res.status(status).type("text/plain").send("Internal Server Error");
+  });
 
   return app;
 }
