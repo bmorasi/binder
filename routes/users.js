@@ -3,13 +3,129 @@
 const path   = require("path");
 const { randomUUID } = require("crypto");
 const { Router } = require("express");
-const { User, LinkCode, ListModel } = require("../lib/db");
+const {
+  User,
+  LinkCode,
+  ListModel,
+  Card,
+  CollectionSnapshot,
+  NotifPrefs,
+  Notification,
+} = require("../lib/db");
 const { uploadToR2, listLogoUpload } = require("../lib/r2");
 
 const router = Router();
 
 const ADMIN_KEY        = process.env.ADMIN_KEY || "";
 const LINK_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I
+const FREE_LIST_LIMIT = Math.max(1, Number(process.env.FREE_LIST_LIMIT || 25));
+const PREMIUM_LIST_LIMIT = Math.max(FREE_LIST_LIMIT, Number(process.env.PREMIUM_LIST_LIMIT || 250));
+
+function normalizeListName(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function getPlanListLimit(plan) {
+  return String(plan || "free").toLowerCase() === "premium" ? PREMIUM_LIST_LIMIT : FREE_LIST_LIMIT;
+}
+
+function dedupeSelectedListCount(candidates = [], selectedKeys = []) {
+  const picked = new Set(selectedKeys);
+  const names = new Set();
+  for (const candidate of candidates) {
+    if (!picked.has(candidate.key)) continue;
+    const norm = normalizeListName(candidate.name);
+    if (!norm) continue;
+    names.add(norm);
+  }
+  return names.size;
+}
+
+function buildListSelectionCandidates({ sourceLists = [], targetLists = [], sourceCounts = {}, targetCounts = {} }) {
+  const targetNameSet = new Set(targetLists.map((list) => normalizeListName(list.name)).filter(Boolean));
+
+  const candidates = [];
+  for (const list of targetLists) {
+    candidates.push({
+      key: `target:${String(list.listId || "")}`,
+      source: "target",
+      listId: String(list.listId || ""),
+      name: String(list.name || ""),
+      isWishlist: !!list.isWishlist,
+      isPrivate: !!list.isPrivate,
+      logoUrl: String(list.logoUrl || ""),
+      cardCount: Number(targetCounts[String(list.listId || "")] || 0),
+      preselected: true,
+    });
+  }
+
+  for (const list of sourceLists) {
+    const sourceName = normalizeListName(list.name);
+    candidates.push({
+      key: `source:${String(list.listId || "")}`,
+      source: "source",
+      listId: String(list.listId || ""),
+      name: String(list.name || ""),
+      isWishlist: !!list.isWishlist,
+      isPrivate: !!list.isPrivate,
+      logoUrl: String(list.logoUrl || ""),
+      cardCount: Number(sourceCounts[String(list.listId || "")] || 0),
+      // If the target account already has a list with this name, we default to
+      // skipping this one to avoid duplicates.
+      preselected: sourceName ? !targetNameSet.has(sourceName) : false,
+    });
+  }
+
+  return candidates;
+}
+
+function sanitizeUserSettings(input = {}) {
+  const raw = input && typeof input === "object" ? input : {};
+  const out = {};
+
+  if (typeof raw.tab === "string") out.tab = raw.tab.slice(0, 40);
+  if (typeof raw.activeList === "string") out.activeList = raw.activeList.slice(0, 120);
+  if (typeof raw.targetList === "string") out.targetList = raw.targetList.slice(0, 120);
+  if (typeof raw.theme === "string") out.theme = raw.theme.slice(0, 40);
+  if (typeof raw.currency === "string") out.currency = raw.currency.slice(0, 16).toLowerCase();
+  if (typeof raw.tutorialDone === "boolean") out.tutorialDone = raw.tutorialDone;
+
+  if (Array.isArray(raw.manualLists)) {
+    out.manualLists = raw.manualLists.slice(0, 200).map((item) => ({
+      id: String(item?.id || "").slice(0, 120),
+      name: String(item?.name || "").slice(0, 120),
+      isPrivate: !!item?.isPrivate,
+      isWishlist: !!item?.isWishlist,
+      logoUrl: String(item?.logoUrl || "").slice(0, 500),
+    }));
+  }
+
+  if (raw.customTheme && typeof raw.customTheme === "object") {
+    const custom = {};
+    for (const [k, v] of Object.entries(raw.customTheme)) {
+      const key = String(k || "").slice(0, 40);
+      const val = String(v || "").slice(0, 40);
+      if (key) custom[key] = val;
+    }
+    out.customTheme = custom;
+  }
+
+  return out;
+}
+
+async function cleanupLocalAccountData(userId) {
+  const id = String(userId || "").trim();
+  if (!id) return;
+  await Promise.all([
+    Card.deleteMany({ userId: id }),
+    ListModel.deleteMany({ userId: id }),
+    CollectionSnapshot.deleteMany({ userId: id }),
+    Notification.deleteMany({ userId: id }),
+    NotifPrefs.deleteMany({ userId: id }),
+    LinkCode.deleteMany({ userId: id }),
+    User.deleteOne({ userId: id }),
+  ]);
+}
 
 // ── User profiles ──────────────────────────────────────────────────────────────
 
@@ -24,7 +140,18 @@ router.post("/api/users/upsert", async (req, res) => {
       { userId, nickname, nicknameLower: nickname.toLowerCase(), profilePicture },
       { new: true, upsert: true, setDefaultsOnInsert: true }
     );
-    res.json({ userId: user.userId, nickname: user.nickname, profilePicture: user.profilePicture });
+    const today = new Date().toISOString().slice(0, 10);
+    const scansUsedToday = user.scanDate === today ? (user.scanCount || 0) : 0;
+    const scansLimit = user.plan === 'premium' ? 100 : 3;
+    res.json({
+      userId: user.userId,
+      nickname: user.nickname,
+      profilePicture: user.profilePicture,
+      plan: user.plan || 'free',
+      scansUsedToday,
+      scansLimit,
+      scansRemaining: Math.max(0, scansLimit - scansUsedToday),
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -47,9 +174,99 @@ router.get("/api/users/search", async (req, res) => {
 
 router.get("/api/users/:userId", async (req, res) => {
   try {
-    const user = await User.findOne({ userId: req.params.userId }).lean();
-    if (!user) return res.status(404).json({ error: "User not found" });
-    res.json({ userId: user.userId, nickname: user.nickname, profilePicture: user.profilePicture });
+    const userId = String(req.params.userId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+
+    const user = await User.findOneAndUpdate(
+      { userId },
+      {
+        $setOnInsert: {
+          userId,
+          nickname: "",
+          nicknameLower: "",
+          profilePicture: "",
+          plan: "free",
+          scanCount: 0,
+          scanDate: "",
+        },
+      },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    ).lean();
+
+    const today = new Date().toISOString().slice(0, 10);
+    const scansUsedToday = user.scanDate === today ? (user.scanCount || 0) : 0;
+    const scansLimit = user.plan === 'premium' ? 100 : 3;
+    res.json({
+      userId: user.userId,
+      nickname: user.nickname,
+      profilePicture: user.profilePicture,
+      plan: user.plan || 'free',
+      scansUsedToday,
+      scansLimit,
+      scansRemaining: Math.max(0, scansLimit - scansUsedToday),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get("/api/users/settings", async (req, res) => {
+  try {
+    const userId = String(req.query.userId || req.clientId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+
+    const user = await User.findOneAndUpdate(
+      { userId },
+      {
+        $setOnInsert: {
+          userId,
+          nickname: "",
+          nicknameLower: "",
+          profilePicture: "",
+          settings: {},
+          plan: "free",
+          scanCount: 0,
+          scanDate: "",
+        },
+      },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    ).lean();
+
+    res.json({ userId, settings: sanitizeUserSettings(user?.settings || {}) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.put("/api/users/settings", async (req, res) => {
+  try {
+    const userId = String(req.body.userId || req.clientId || "").trim();
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+
+    const settings = sanitizeUserSettings(req.body.settings || {});
+    const size = Buffer.byteLength(JSON.stringify(settings), "utf8");
+    if (size > 120000) {
+      return res.status(413).json({ error: "Settings payload too large" });
+    }
+
+    const user = await User.findOneAndUpdate(
+      { userId },
+      {
+        $set: { settings },
+        $setOnInsert: {
+          userId,
+          nickname: "",
+          nicknameLower: "",
+          profilePicture: "",
+          plan: "free",
+          scanCount: 0,
+          scanDate: "",
+        },
+      },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    ).lean();
+
+    res.json({ userId, settings: sanitizeUserSettings(user?.settings || {}) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -80,6 +297,8 @@ router.post("/api/account/link-code", async (req, res) => {
 router.post("/api/account/adopt", async (req, res) => {
   try {
     const code = String(req.body.code || "").trim().toUpperCase();
+    const fromUserId = String(req.body.fromUserId || req.clientId || "").trim();
+    const keepListKeys = Array.isArray(req.body.keepListKeys) ? req.body.keepListKeys.map((v) => String(v || "").trim()) : null;
     if (!code) return res.status(400).json({ error: "Missing code" });
     const entry = await LinkCode.findOne({ code, used: false });
     if (!entry) return res.status(404).json({ error: "Code not found or already used" });
@@ -87,8 +306,183 @@ router.post("/api/account/adopt", async (req, res) => {
       await LinkCode.deleteOne({ _id: entry._id });
       return res.status(410).json({ error: "Code has expired" });
     }
+
+    let settings = {};
+    if (fromUserId && fromUserId !== entry.userId) {
+      const [fromUser, targetUser, sourceLists, targetLists] = await Promise.all([
+        User.findOne({ userId: fromUserId }).lean(),
+        User.findOne({ userId: entry.userId }).lean(),
+        ListModel.find({ userId: fromUserId }).lean(),
+        ListModel.find({ userId: entry.userId }).lean(),
+      ]);
+
+      const [sourceCountsAgg, targetCountsAgg] = await Promise.all([
+        Card.aggregate([
+          { $match: { userId: fromUserId } },
+          { $group: { _id: "$listId", count: { $sum: 1 } } },
+        ]),
+        Card.aggregate([
+          { $match: { userId: entry.userId } },
+          { $group: { _id: "$listId", count: { $sum: 1 } } },
+        ]),
+      ]);
+
+      const sourceCounts = Object.fromEntries(sourceCountsAgg.map((row) => [String(row._id || ""), Number(row.count || 0)]));
+      const targetCounts = Object.fromEntries(targetCountsAgg.map((row) => [String(row._id || ""), Number(row.count || 0)]));
+
+      const candidates = buildListSelectionCandidates({ sourceLists, targetLists, sourceCounts, targetCounts });
+      const defaultKeys = candidates.filter((c) => c.preselected).map((c) => c.key);
+      const selectedKeys = keepListKeys && keepListKeys.length ? keepListKeys : defaultKeys;
+      const listLimit = getPlanListLimit(targetUser?.plan || "free");
+      const selectedCount = dedupeSelectedListCount(candidates, selectedKeys);
+
+      if ((!keepListKeys || !keepListKeys.length) && selectedCount > listLimit) {
+        return res.status(409).json({
+          error: "List selection required",
+          requiresListSelection: true,
+          userId: entry.userId,
+          limit: listLimit,
+          selectedCount,
+          candidates,
+        });
+      }
+
+      if (selectedCount > listLimit) {
+        return res.status(400).json({
+          error: `You selected ${selectedCount} lists, but your plan allows ${listLimit}.`,
+          requiresListSelection: true,
+          userId: entry.userId,
+          limit: listLimit,
+          selectedCount,
+          candidates,
+        });
+      }
+
+      const fromSettings = sanitizeUserSettings(fromUser?.settings || {});
+      const targetSettings = sanitizeUserSettings(targetUser?.settings || {});
+      const hasTargetSettings = Object.keys(targetSettings).length > 0;
+
+      if (!hasTargetSettings && Object.keys(fromSettings).length > 0) {
+        await User.updateOne({ userId: entry.userId }, { $set: { settings: fromSettings } }, { upsert: true });
+        settings = fromSettings;
+      } else {
+        settings = targetSettings;
+      }
+
+      const selected = new Set(selectedKeys);
+      const selectedTargets = targetLists.filter((list) => selected.has(`target:${String(list.listId || "")}`));
+      const selectedSources = sourceLists.filter((list) => selected.has(`source:${String(list.listId || "")}`));
+
+      const usedListIds = new Set(selectedTargets.map((list) => String(list.listId || "")).filter(Boolean));
+      const destinationByName = new Map();
+      const destinationLists = [];
+      const sourceListToDestination = new Map();
+
+      for (const list of selectedTargets) {
+        const norm = normalizeListName(list.name);
+        if (!norm) continue;
+        const record = {
+          userId: entry.userId,
+          listId: String(list.listId || ""),
+          name: String(list.name || ""),
+          isPrivate: !!list.isPrivate,
+          isWishlist: !!list.isWishlist,
+          logoUrl: String(list.logoUrl || ""),
+        };
+        destinationByName.set(norm, record);
+        destinationLists.push(record);
+      }
+
+      for (const list of selectedSources) {
+        const norm = normalizeListName(list.name);
+        if (!norm) continue;
+        const existing = destinationByName.get(norm);
+        if (existing) {
+          sourceListToDestination.set(String(list.listId || ""), { listId: existing.listId, name: existing.name });
+          continue;
+        }
+
+        let nextId = String(list.listId || "").trim();
+        if (!nextId || usedListIds.has(nextId)) {
+          nextId = randomUUID();
+        }
+        usedListIds.add(nextId);
+
+        const record = {
+          userId: entry.userId,
+          listId: nextId,
+          name: String(list.name || ""),
+          isPrivate: !!list.isPrivate,
+          isWishlist: !!list.isWishlist,
+          logoUrl: String(list.logoUrl || ""),
+        };
+        destinationByName.set(norm, record);
+        destinationLists.push(record);
+        sourceListToDestination.set(String(list.listId || ""), { listId: nextId, name: record.name });
+      }
+
+      const keepIds = destinationLists.map((list) => list.listId);
+      const listOps = destinationLists.map((list) => ({
+        updateOne: {
+          filter: { userId: entry.userId, listId: list.listId },
+          update: { $set: list },
+          upsert: true,
+        },
+      }));
+      if (listOps.length) await ListModel.bulkWrite(listOps, { ordered: false });
+      await ListModel.deleteMany({ userId: entry.userId, listId: { $nin: keepIds } });
+
+      // Migrate cards from selected source lists into destination lists.
+      const sourceCards = await Card.find({
+        userId: fromUserId,
+        listId: { $in: Array.from(sourceListToDestination.keys()) },
+      }).lean();
+
+      const targetCards = await Card.find({ userId: entry.userId, listId: { $in: keepIds } }).lean();
+      const targetCardMap = new Map();
+      for (const card of targetCards) {
+        targetCardMap.set(`${String(card.listId || "")}|${String(card.cardId || "")}`, card);
+      }
+
+      const updates = [];
+      const inserts = [];
+      for (const sourceCard of sourceCards) {
+        const mapTarget = sourceListToDestination.get(String(sourceCard.listId || ""));
+        if (!mapTarget) continue;
+        const key = `${mapTarget.listId}|${String(sourceCard.cardId || "")}`;
+        const existing = targetCardMap.get(key);
+        const qtyToAdd = Math.max(1, Number(sourceCard.quantity) || 1);
+        if (existing) {
+          updates.push({
+            updateOne: {
+              filter: { _id: existing._id },
+              update: { $set: { quantity: Math.max(1, Number(existing.quantity) || 1) + qtyToAdd } },
+            },
+          });
+          continue;
+        }
+
+        const payload = { ...sourceCard };
+        delete payload._id;
+        payload.userId = entry.userId;
+        payload.listId = mapTarget.listId;
+        payload.list = mapTarget.name;
+        inserts.push({ insertOne: { document: payload } });
+        targetCardMap.set(key, payload);
+      }
+
+      if (updates.length) await Card.bulkWrite(updates, { ordered: false });
+      if (inserts.length) await Card.bulkWrite(inserts, { ordered: false });
+
+      await cleanupLocalAccountData(fromUserId);
+    } else {
+      const targetUser = await User.findOne({ userId: entry.userId }).lean();
+      settings = sanitizeUserSettings(targetUser?.settings || {});
+    }
+
     await LinkCode.updateOne({ _id: entry._id }, { used: true });
-    res.json({ userId: entry.userId });
+
+    res.json({ userId: entry.userId, settings });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

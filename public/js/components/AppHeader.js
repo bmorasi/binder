@@ -6,6 +6,10 @@ function AppHeader({
   onNotificationsClick,
   notificationCount = 0,
 }) {
+  const brand = window.APP_BRAND || {};
+  const appName = brand.appName || 'YourAppName';
+  const defaultTagline = brand.tagline || 'Your Digital Card Binder';
+
   return (
     <div className="header">
       <div className="logo">
@@ -27,8 +31,8 @@ function AppHeader({
           )}
         </div>
         <div>
-          <h1>Babel</h1>
-          <span>{nickname || 'Your Digital Card Binder'}</span>
+          <h1>{appName}</h1>
+          <span>{nickname || defaultTagline}</span>
         </div>
       </div>
       <div className="header-right">

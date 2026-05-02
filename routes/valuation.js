@@ -27,6 +27,51 @@ async function pLimit(tasks, limit = 10) {
   return results;
 }
 
+function normalizeTagToken(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function parseVariantTagFromApiId(apiId) {
+  const raw = String(apiId || "").trim();
+  if (!raw.includes("|")) return null;
+
+  const afterPipe = raw.split("|")[1] || "";
+  const parts = afterPipe.split("-").map(normalizeTagToken).filter(Boolean);
+  if (!parts.length) return null;
+
+  return {
+    finish: parts[0] || "",
+    rarity: parts[1] || "",
+    edition: parts[2] || "",
+    artVersion: parts[3] || "",
+  };
+}
+
+function extractVariantMarketPrice(variant) {
+  if (!variant) return null;
+
+  const statusMarket = Number(variant.priceStatus?.market);
+  const statusCurrency = String(variant.priceStatus?.currency || "").toUpperCase();
+  if (Number.isFinite(statusMarket) && statusMarket > 0 && statusCurrency) {
+    return { price: statusMarket, currency: statusCurrency };
+  }
+
+  const sources = variant.price?.sources || {};
+  for (const payload of Object.values(sources)) {
+    const market = Number(payload?.market ?? payload?.price ?? payload?.marketPrice);
+    const currency = String(payload?.currency || "").toUpperCase();
+    if (Number.isFinite(market) && market > 0 && currency) {
+      return { price: market, currency };
+    }
+  }
+
+  return null;
+}
+
 // ── Database price lookup ─────────────────────────────────────────────────────
 async function lookupCatalogVariantPrice(card) {
   try {
@@ -75,25 +120,47 @@ async function lookupCatalogVariantPrice(card) {
 
     if (!printingDoc) return null;
 
-    const variant = await CatalogVariant.findOne({
+    const requestedTag = parseVariantTagFromApiId(apiId);
+    const requestedFinish = requestedTag?.finish || (foil ? "foil" : "normal");
+
+    const candidates = await CatalogVariant.find({
       printingKey: printingDoc.printingKey,
-      language: language,
-      finish: foil ? "foil" : "normal",
+      language: { $in: [language, language.toLowerCase()] },
     }).lean();
 
-    if (!variant) return null;
-
-    if (variant.priceStatus?.market != null && variant.priceStatus?.currency) {
-      return { price: variant.priceStatus.market, currency: variant.priceStatus.currency };
+    if (!candidates.length) {
+      return null;
     }
-    const sources = variant.price?.sources;
-    if (sources) {
-      for (const [, payload] of Object.entries(sources)) {
-        if (payload?.market != null && payload?.currency) {
-          return { price: payload.market, currency: payload.currency };
-        }
+
+    // 1) Exact/near-exact variant tag match from apiId (most reliable).
+    if (requestedTag) {
+      for (const variant of candidates) {
+        const finish = normalizeTagToken(variant.finish);
+        const rarity = normalizeTagToken(variant.rarity);
+        const edition = normalizeTagToken(variant.edition);
+        const artVersion = normalizeTagToken(variant.artVersion);
+        if (finish !== requestedTag.finish) continue;
+        if (requestedTag.rarity && rarity && rarity !== requestedTag.rarity) continue;
+        if (requestedTag.edition && edition && edition !== requestedTag.edition) continue;
+        if (requestedTag.artVersion && artVersion && artVersion !== requestedTag.artVersion) continue;
+        const matchedPrice = extractVariantMarketPrice(variant);
+        if (matchedPrice) return matchedPrice;
       }
     }
+
+    // 2) Legacy foil/normal fallback.
+    for (const variant of candidates) {
+      if (normalizeTagToken(variant.finish) !== normalizeTagToken(requestedFinish)) continue;
+      const matchedPrice = extractVariantMarketPrice(variant);
+      if (matchedPrice) return matchedPrice;
+    }
+
+    // 3) Any priced variant for this printing in requested language.
+    for (const variant of candidates) {
+      const matchedPrice = extractVariantMarketPrice(variant);
+      if (matchedPrice) return matchedPrice;
+    }
+
     return null;
   } catch (err) {
     console.error("[lookupCatalogVariantPrice] error:", err.message);
