@@ -127,7 +127,7 @@ function App() {
       return [];
     }
   });
-  const [connected, setConnected] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState('connecting');
   const [newIds, setNewIds] = useState(new Set());
   const [toast, setToast] = useState({ msg:'', err:false, action:null });
   const toastRef = useRef();
@@ -702,10 +702,27 @@ function App() {
   useEffect(() => {
     loadAll();
     const realtimeUrl = String(window.APP_BRAND?.realtimeUrl || '').trim();
-    const socket = window.io && realtimeUrl ? window.io(realtimeUrl) : null;
-    if (!socket) return;
-    socket.on('connect', () => setConnected(true));
-    socket.on('disconnect', () => setConnected(false));
+    if (!window.io || !realtimeUrl) {
+      setConnectionStatus('offline');
+      return;
+    }
+
+    setConnectionStatus('connecting');
+    const socket = window.io(realtimeUrl, {
+      timeout: 8000,
+      transports: ['websocket', 'polling'],
+    });
+
+    const connectTimeout = setTimeout(() => {
+      setConnectionStatus((prev) => (prev === 'connecting' ? 'offline' : prev));
+    }, 10000);
+
+    socket.on('connect', () => {
+      clearTimeout(connectTimeout);
+      setConnectionStatus('live');
+    });
+    socket.on('disconnect', () => setConnectionStatus('offline'));
+    socket.on('connect_error', () => setConnectionStatus('offline'));
     socket.on('card:created', (card) => {
       setCards(p => p.some(c => c._id === card._id) ? p : [card, ...p]);
       flashNew(card._id);
@@ -717,7 +734,10 @@ function App() {
       setCards(p => p.filter(c => c._id !== _id));
       loadAll();
     });
-    return () => socket.disconnect();
+    return () => {
+      clearTimeout(connectTimeout);
+      socket.disconnect();
+    };
   }, []);
 
   function isInList(card, listId) {
@@ -880,7 +900,7 @@ function App() {
   return (
     <div className="app">
       <AppHeader
-        connected={connected}
+        connectionStatus={connectionStatus}
         nickname={nickname}
         profilePicture={profilePicture}
         onOpenSettings={() => setTab('settings')}

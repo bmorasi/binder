@@ -1,5 +1,5 @@
 function AppHeader({
-  connected,
+  connectionStatus,
   nickname,
   profilePicture,
   onOpenSettings,
@@ -9,6 +9,9 @@ function AppHeader({
   const brand = window.APP_BRAND || {};
   const appName = brand.appName;
   const defaultTagline = brand.tagline || 'Your Digital Card Binder';
+  const status = connectionStatus === 'live' ? 'live' : connectionStatus === 'connecting' ? 'connecting' : 'offline';
+  const statusLabel = status === 'live' ? 'Live' : status === 'connecting' ? 'Connecting…' : 'Offline';
+  const statusTitle = status === 'live' ? 'Live sync' : status === 'connecting' ? 'Connecting…' : 'Realtime unavailable';
 
   return (
     <div className="header">
@@ -36,8 +39,8 @@ function AppHeader({
         </div>
       </div>
       <div className="header-right">
-        <div className={`conn-dot${connected ? ' on' : ''}`} title={connected ? 'Live sync' : 'Connecting…'} />
-        <span className="conn-label">{connected ? 'Live' : 'Connecting…'}</span>
+        <div className={`conn-dot${status === 'live' ? ' on' : ''}`} title={statusTitle} />
+        <span className="conn-label">{statusLabel}</span>
         <button
           className="header-notif-btn"
           onClick={onNotificationsClick}

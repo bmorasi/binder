@@ -6,7 +6,8 @@ function resolveRealtimeBridgeUrl() {
   if (metaValue) return metaValue;
 
   const isLocalhost = ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").trim().toLowerCase());
-  return isLocalhost ? "http://localhost:4000" : "";
+  if (isLocalhost) return "http://localhost:4000";
+  return "https://binder-gpwk.onrender.com";
 }
 
 window.APP_BRAND = {
