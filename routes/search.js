@@ -60,6 +60,25 @@ function getCatalogLanguageCandidates(value = "EN") {
   };
 }
 
+function isPokemonPocketSet({ setCode = "", setLogo = "", setName = "" } = {}) {
+  const codeUpper = String(setCode || "").trim().toUpperCase();
+  const logoLower = String(setLogo || "").trim().toLowerCase();
+  const nameLower = String(setName || "").trim().toLowerCase();
+
+  // TCGdex Pocket assets are served under /tcgp/ and are the most reliable marker.
+  if (logoLower.includes("/tcgp/")) return true;
+
+  // Pocket set IDs currently use A*/B* families plus Pocket promo set P-A.
+  if (codeUpper === "P-A") return true;
+  if (/^[AB]\d{1,2}[A-Z]?$/.test(codeUpper)) return true;
+
+  if (nameLower.includes("tcg pocket") || nameLower.includes("pokemon pocket") || nameLower.includes("pokémon pocket")) {
+    return true;
+  }
+
+  return false;
+}
+
 function matchesRequestedLanguage(cardLanguage = "EN", requestedLanguage = "EN") {
   const candidates = getCatalogLanguageCandidates(requestedLanguage);
   const allowed = new Set(candidates.variantUpper.map((entry) => String(entry || "").toUpperCase()));
@@ -494,6 +513,12 @@ async function loadCatalogSets({ game = "", lang = "EN", sort = "code", query = 
   }
 
   if (gameKey === "pokemon" && sets.length) {
+    sets = sets.filter((setDoc) => !isPokemonPocketSet({
+      setCode: setDoc?.setCode,
+      setLogo: setDoc?.setLogo,
+      setName: setDoc?.setName,
+    }));
+
     const missingSetKeys = sets
       .filter((setDoc) => !formatReleaseDate(setDoc?.releaseDate))
       .map((setDoc) => String(setDoc?.setKey || "").trim())
@@ -2700,6 +2725,11 @@ router.get("/api/sets", async (req, res) => {
           id: set.id, name: set.name, code: set.id,
           logo: set.logo, releaseDate: set.releaseDate, cardCount: set.cardCount,
         }, game, langUpper));
+        sets = sets.filter((set) => !isPokemonPocketSet({
+          setCode: set?.code,
+          setLogo: set?.iconUrl,
+          setName: set?.name,
+        }));
         sets = sets.map(s => ({ ...s, englishName: s.name }));
       }
     } else if (game === "Lorcana") {

@@ -194,7 +194,7 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 .tcg-picker-thumb.is-broken img{display:none}
 .tcg-picker-name{padding:10px 12px 12px;text-align:center;font-size:13px;font-weight:600;color:var(--gold3);font-family:'DM Serif Display',serif;line-height:1.2}
 .set-picker-thumb{position:relative;aspect-ratio:16/9;background:linear-gradient(180deg,#121724,#1b2232);display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--border);padding:12px}
-.set-picker-thumb img{width:100%;height:100%;object-fit:cover;display:block;filter:drop-shadow(0 2px 8px rgba(0,0,0,.35))}
+.set-picker-thumb img{width:100%;height:100%;object-fit:contain;display:block;filter:drop-shadow(0 2px 8px rgba(0,0,0,.35))}
 .set-picker-fallback{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:10px;text-align:center;font-size:14px;font-family:'DM Serif Display',serif;color:var(--gold2);letter-spacing:.02em}
 .set-picker-thumb.is-broken .set-picker-fallback{display:flex}
 .set-picker-thumb.is-broken img{display:none}

@@ -202,6 +202,31 @@ function normalizeCatalogCard(rawCard) {
   };
 }
 
+function isPokemonPocketSet(setCode = "", setLogo = "", setName = "") {
+  const codeUpper = String(setCode || "").trim().toUpperCase();
+  const logoLower = String(setLogo || "").trim().toLowerCase();
+  const nameLower = String(setName || "").trim().toLowerCase();
+
+  if (logoLower.includes("/tcgp/")) return true;
+  if (codeUpper === "P-A") return true;
+  if (/^[AB]\d{1,2}[A-Z]?$/.test(codeUpper)) return true;
+  if (nameLower.includes("tcg pocket") || nameLower.includes("pokemon pocket") || nameLower.includes("pokémon pocket")) {
+    return true;
+  }
+  return false;
+}
+
+function shouldSkipCatalogCard(rawCard = {}) {
+  const gameLower = String(rawCard?.game || "").trim().toLowerCase();
+  if (gameLower !== "pokemon" && gameLower !== "pokémon") return false;
+
+  return isPokemonPocketSet(
+    rawCard?.setCode,
+    rawCard?.setLogo,
+    rawCard?.setName,
+  );
+}
+
 function scoreCatalogCardForDedupe(card = {}) {
   let score = 0;
   if (String(card.apiId || '').trim()) score += 1;
@@ -635,7 +660,8 @@ async function run() {
           setFetchConcurrency: config.setFetchConcurrency,
           localeConcurrency: config.localeConcurrency,
         });
-        const cardsToProcess = dedupeCatalogInputCards(cards);
+        const cardsToProcessRaw = dedupeCatalogInputCards(cards);
+        const cardsToProcess = cardsToProcessRaw.filter((card) => !shouldSkipCatalogCard(card));
 
         const enCards = [];
         const nonEnCards = [];
@@ -647,8 +673,11 @@ async function run() {
         gameStats.fetched += cards.length;
         stats.fetched += cards.length;
         console.log(`  -> fetched ${cards.length} records for ${game}, ${enCards.length} EN + ${nonEnCards.length} non‑EN`);
-        if (cardsToProcess.length !== cards.length) {
-          console.warn(`  -> skipped ${cards.length - cardsToProcess.length} duplicate input rows for ${game}`);
+        if (cardsToProcessRaw.length !== cards.length) {
+          console.warn(`  -> skipped ${cards.length - cardsToProcessRaw.length} duplicate input rows for ${game}`);
+        }
+        if (cardsToProcess.length !== cardsToProcessRaw.length) {
+          console.warn(`  -> skipped ${cardsToProcessRaw.length - cardsToProcess.length} Pocket set rows for ${game}`);
         }
 
         if (config.dryRun) return;
