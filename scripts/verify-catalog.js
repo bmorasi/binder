@@ -3,11 +3,15 @@
 require("dotenv").config();
 const mongoose = require("mongoose");
 
-const TARGET_URI = process.env.MONGODB_URI_DEV_CATALOG;
 const DEFAULT_GAMES = ["mtg", "pokemon", "lorcana", "onepiece", "riftbound"];
 
 function parseArgs(argv) {
+  const isProd = argv.includes("--prod");
   const out = {
+    isProd,
+    uri: isProd
+      ? (process.env.MONGODB_URI_CATALOG || "")
+      : (process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG || ""),
     limit: 10,
     requireGames: DEFAULT_GAMES,
   };
@@ -39,6 +43,8 @@ function parseArgs(argv) {
         .filter(Boolean);
       if (games.length) out.requireGames = games;
       i += 1;
+    } else if (arg === "--prod" || arg === "--dev") {
+      // handled above via isProd
     }
   }
 
@@ -47,6 +53,7 @@ function parseArgs(argv) {
 
 const ARGS = parseArgs(process.argv);
 const LIMIT = ARGS.limit;
+const TARGET_URI = ARGS.uri;
 
 async function getCountsByGame(collection) {
   return collection.aggregate([
@@ -67,11 +74,13 @@ async function getDuplicateKeyCount(collection, keyField) {
 
 async function run() {
   if (!TARGET_URI) {
-    console.error("\nError: MONGODB_URI_DEV_CATALOG is not set in your .env file.\n");
+    console.error("\nError: no MongoDB URI. Set MONGODB_URI_DEV_CATALOG (dev) or MONGODB_URI_CATALOG (prod), or pass --prod.\n");
     process.exit(1);
   }
 
-  console.log("\n── Verify Catalog (dev) ──────────────────────────────────");
+  console.log("\n-- Verify Catalog -------------------------------------------");
+  console.log("  Target :", TARGET_URI.replace(/:(\/\/.*@)/, "://***@"));
+  console.log("  Mode   :", ARGS.isProd ? "production" : "dev");
   console.log("  Target :", TARGET_URI.replace(/:\/\/.*@/, "://***@"));
   console.log("  Limit  :", LIMIT);
   console.log("  Games  :", ARGS.requireGames.join(", "));

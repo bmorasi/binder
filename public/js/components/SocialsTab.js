@@ -1,4 +1,4 @@
-﻿function SocialsTab({ nickname, showToast, onPreviewCard, newPostsCount = 0, onFeedViewed, onFriendsViewed }) {
+function SocialsTab({ nickname, showToast, onPreviewCard, newPostsCount = 0, onFeedViewed, onFriendsViewed }) {
   const [subTab, setSubTab] = useState('your-feed');
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
@@ -834,7 +834,7 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
       try {
         const res = await API.deletePost(post._id);
         if (res?.error) {
-          // Deletion failed — restore post
+          // Deletion failed - restore post
           setPosts(list => [post, ...list].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)));
           showToast && showToast(res.error, true);
         }

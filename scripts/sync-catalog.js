@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 
 // Usage examples:
-//   node scripts/sync-catalog-dev.js --games="Pokémon,One Piece" --max-sets-per-game=3 --max-cards-per-set=0 --dry-run
-//   node scripts/sync-catalog-dev.js --games="MTG,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=50 --max-cards-per-set=500
-//   npm run sync:catalog:dev -- --games="Pokémon,One Piece" --max-sets-per-game=3 --max-cards-per-set=0
+//   node scripts/sync-catalog.js --games="Pokémon,One Piece" --max-sets-per-game=3 --max-cards-per-set=0 --dry-run
+//   node scripts/sync-catalog.js --games="MTG,Pokémon,Lorcana,One Piece,Riftbound" --max-sets-per-game=50 --max-cards-per-set=500
+//   npm run sync:catalog -- --games="Pokémon,One Piece" --max-sets-per-game=3 --max-cards-per-set=0
+//   node scripts/sync-catalog.js --prod --games="One Piece"  (targets MONGODB_URI_CATALOG)
 
 require("dotenv").config();
 const mongoose = require("mongoose");
@@ -88,6 +89,7 @@ async function processWithConcurrency(items, concurrency, worker) {
 }
 
 function parseArgs(argv) {
+  const isProd = argv.includes("--prod");
   const envDryRunRaw = process.env.npm_config_dry_run ?? process.env.npm_config_dryrun;
   const envDryRun = (() => {
     if (envDryRunRaw === undefined) return false;
@@ -120,7 +122,9 @@ function parseArgs(argv) {
     setFetchConcurrency: getConcurrency(envSetFetchConcurrency, 6),
     localeConcurrency: getConcurrency(envLocaleConcurrency, 3),
     continueOnError: !argv.includes("--fail-fast"),
-    uri: envUri || process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG || "",
+    uri: envUri || (isProd
+      ? (process.env.MONGODB_URI_CATALOG || "")
+      : (process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG || "")),
   };
 
   for (let i = 2; i < argv.length; i += 1) {
@@ -148,6 +152,8 @@ function parseArgs(argv) {
     } else if (arg === "--uri") {
       args.uri = String(argv[i + 1] || "").trim();
       i += 1;
+    } else if (arg === "--prod" || arg === "--dev") {
+      // handled above via isProd
     }
   }
 
@@ -172,7 +178,26 @@ function compactUpdate(value) {
   return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined));
 }
 
+const ONE_PIECE_CARD_COLORS = ["RED", "BLUE", "GREEN", "PURPLE", "BLACK", "YELLOW"];
+
+function normalizeCatalogCardColor(value = "") {
+  return String(value || "").trim().replace(/\s+/g, " ");
+}
+
+function splitOnePieceCardColors(value = "") {
+  const tokens = String(value || "")
+    .toUpperCase()
+    .split(/[^A-Z]+/)
+    .map((token) => token.trim())
+    .filter((token) => ONE_PIECE_CARD_COLORS.includes(token));
+  return Array.from(new Set(tokens));
+}
+
 function normalizeCatalogCard(rawCard) {
+  const normalizedTypeLine = String(rawCard.typeLine || rawCard.type_line || rawCard.card_type || rawCard.type || "").trim();
+  const normalizedColor = normalizeCatalogCardColor(
+    rawCard.color || rawCard.card_color || rawCard.cardColor || rawCard.colour || ""
+  );
   return {
     name: rawCard.name,
     canonicalName: rawCard.canonicalName || rawCard.name,
@@ -183,7 +208,7 @@ function normalizeCatalogCard(rawCard) {
     foil: false,
     imageUrl: rawCard.imageUrl,
     apiId: rawCard.apiId || rawCard.cardId,
-    typeLine: rawCard.typeLine,
+    typeLine: normalizedTypeLine,
     rarity: rawCard.rarity,
     description: rawCard.description,
     number: rawCard.number,
@@ -199,6 +224,7 @@ function normalizeCatalogCard(rawCard) {
     originSetCode: rawCard.originSetCode || '',
     isReprint: Boolean(rawCard.isReprint),
     variantGroupKey: rawCard.variantGroupKey || '',
+    color: normalizedColor,
   };
 }
 
@@ -291,6 +317,11 @@ function buildSetDoc(card, keys) {
 
 function buildCardDoc(card, keys) {
   const langKey = String(keys.language || "en").toLowerCase();
+  const color = normalizeCatalogCardColor(card.color || "");
+  const isOnePieceLeader = keys.game === "onepiece" && /\bleader\b/i.test(String(card.typeLine || ""));
+  const gameplayAttributes = compactObject({
+    ...(isOnePieceLeader && color ? { colors: splitOnePieceCardColors(color) } : {}),
+  });
   return compactObject({
     game: keys.game,
     oracleKey: keys.oracleKey,
@@ -313,10 +344,13 @@ function buildCardDoc(card, keys) {
       String(card.canonicalName || card.name || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(),
       String(card.setCode || "").toLowerCase(),
     ].filter(Boolean))),
+    color,
+    gameplayAttributes,
   });
 }
 
 function buildPrintingDoc(card, keys, setDoc) {
+  const isBaseArt = !String(card.artVariant || "").trim();
   return compactObject({
     game: keys.game,
     printingKey: keys.printingKey,
@@ -324,7 +358,7 @@ function buildPrintingDoc(card, keys, setDoc) {
     setKey: setDoc.setKey,
     number: keys.number,
     releaseDate: card.releaseDate ? new Date(card.releaseDate) : undefined,
-    images: card.imageUrl ? { normal: String(card.imageUrl).trim() } : undefined,
+    images: card.imageUrl && isBaseArt ? { normal: String(card.imageUrl).trim() } : undefined,
     providerPrintIds: compactObject({
       externalId: String(card.apiId || "").trim() || undefined,
       optcgCardId: keys.game === "onepiece" ? String(card.apiId || "").trim() : undefined,
@@ -515,6 +549,8 @@ async function buildUpsertOperations(rawCard, writeCache = null) {
           [`names.${keys.language}`]: card.name,
           ...(String(card.description || "").trim() ? { [`effects.${keys.language}`]: card.description } : {}),
           ...(card.imageUrl ? { [`imageUrls.${keys.language}`]: card.imageUrl } : {}),
+          ...(cardDoc.color ? { color: cardDoc.color } : {}),
+          ...(Object.keys(cardDoc.gameplayAttributes || {}).length ? { gameplayAttributes: cardDoc.gameplayAttributes } : {}),
         }),
         $setOnInsert: {
           createdAt: new Date(),
@@ -631,11 +667,11 @@ function printSummary(stats) {
 async function run() {
   const config = parseArgs(process.argv);
   if (!config.uri && !config.dryRun) {
-    console.error("\nError: missing target URI. Set MONGODB_URI_DEV_CATALOG or pass --uri.\n");
+    console.error("\nError: missing target URI. Set MONGODB_URI_DEV_CATALOG (dev) or MONGODB_URI_CATALOG (prod), or pass --uri.\n");
     process.exit(1);
   }
 
-  console.log("\n── Sync Catalog (dev) ────────────────────────────────────");
+  console.log("\n── Sync Catalog ──────────────────────────────────────────");
   console.log("  Target :", config.uri ? config.uri.replace(/:\/\/.*@/, "://***@") : "(dry-run)");
   console.log("  Games  :", config.games.join(", "));
   const setLimitLabel = Number.isFinite(config.maxSetsPerGame) && config.maxSetsPerGame > 0 ? config.maxSetsPerGame : "unlimited";

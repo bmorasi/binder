@@ -1,4 +1,4 @@
-# Mobile/Web Parity Contract
+﻿# Mobile/Web Parity Contract
 
 This document defines how Babel web and Babel mobile should behave when a feature exists in both clients.
 
@@ -9,7 +9,7 @@ This document defines how Babel web and Babel mobile should behave when a featur
 
 2. Supported games
 - `MTG`
-- `Pokémon`
+- `PokÃ©mon`
 - `Lorcana`
 - `One Piece`
 - `Riftbound`
@@ -51,9 +51,9 @@ This document defines how Babel web and Babel mobile should behave when a featur
 
 ## Current Parity Status
 
-### ✅ IN PARITY
+### âœ… IN PARITY
 - Shared backend/API shape
-- Game coverage (MTG, Pokémon, Lorcana, One Piece, Riftbound)
+- Game coverage (MTG, PokÃ©mon, Lorcana, One Piece, Riftbound)
 - Card language coverage (EN, JP, KO, ZH, FR, DE)
 - Card details descriptions
 - Set/card sorting semantics (number, name, rarity)
@@ -67,31 +67,31 @@ This document defines how Babel web and Babel mobile should behave when a featur
 - Realtime Socket.io sync on Lists and Set Cards screens
 - Top-level set pagination (24 cards/page with page controls)
 - Card editing modal with quantity/condition/foil/graded/notes/priority/maxPrice and list reassignment
-- Shared wishlist flows — generate/view snapshot, live, and profile share codes; 30-day expiry; read-only snapshots
+- Shared wishlist flows â€” generate/view snapshot, live, and profile share codes; 30-day expiry; read-only snapshots
 - Real-time Socket.io updates on live shares (mobile now subscribes to owner's feed)
-- Cardmarket ↗ and eBay Sold ↗ links on shared card view
+- Cardmarket â†- and eBay Sold â†- links on shared card view
 - Localized image fallback badges (language indicators, missing image badges, foil/priority)
 - Theme parity: 14 selectable presets (Obsidian Gold, Ivory Mint, Forest Atlas, Sunset Ember, Aurora Drift, Graphite Glow, Rosewood Dust, Glacier Tide, Lavender Dream, Mint Breeze, Peach Blossom, Sky Horizon, Lilac Whisper, Sage Meadow) + custom color editor
 - Owned count shown on set-cards screen ("Owned: X / Y")
 - Notification preferences (6 toggles: friend request, accepted, comments, posts, app updates, conventions)
 - Socials tab: post feed (global/friends, recent/top), like posts, delete own posts, friend search, send/accept/decline/remove friends, friend request badge
 
-### 🌐 WEB ONLY (not yet on mobile)
+### ðŸŒ WEB ONLY (not yet on mobile)
 
 | Feature | Status |
 |-|-|
-| **Socials — Conventions sub-tab** | Web only — convention CRUD, regions, attendance |
-| **Socials — Post reporting** | Web only — report with reason + notes, undo report |
-| **Socials — Comments** | Web only — comment threads on posts |
-| **Socials — User profile view** | Web only — view any user's posts/lists/replies |
-| **AI Card Scanner** | Web only — WIP/mock mode; camera capture (getUserMedia + mobile fallback); confidence-ranked results with CardDetailsModal integration |
-| **Price trend chart** | Web only — Chart.js chart in CardDetailsModal; Cardmarket + TCGplayer variants with source/variant tabs and human-readable last-updated timestamp |
-| **List delete confirm + undo** | Web only — confirm modal + 5s undo toast |
-| **Toast action system** | Web only — toast supports inline undo/action buttons |
-| **List logo** | Web only — upload file or pick from card images |
-| **Profile picture upload** | Web only — file upload to R2; mobile uses URL text input |
+| **Socials â€” Conventions sub-tab** | Web only â€” convention CRUD, regions, attendance |
+| **Socials â€” Post reporting** | Web only â€” report with reason + notes, undo report |
+| **Socials â€” Comments** | Web only â€” comment threads on posts |
+| **Socials â€” User profile view** | Web only â€” view any user's posts/lists/replies |
+| **AI Card Scanner** | Web only â€” WIP/mock mode; camera capture (getUserMedia + mobile fallback); confidence-ranked results with CardDetailsModal integration |
+| **Price trend chart** | Web only â€” Chart.js chart in CardDetailsModal; Cardmarket + TCGplayer variants with source/variant tabs and human-readable last-updated timestamp |
+| **List delete confirm + undo** | Web only â€” confirm modal + 5s undo toast |
+| **Toast action system** | Web only â€” toast supports inline undo/action buttons |
+| **List logo** | Web only â€” upload file or pick from card images |
+| **Profile picture upload** | Web only â€” file upload to R2; mobile uses URL text input |
 
-### 📱 MOBILE ONLY
+### ðŸ“± MOBILE ONLY
 - Native camera integration via Expo Camera (separate from web getUserMedia implementation)
 
 ## Rule For Future Work
@@ -108,27 +108,28 @@ When adding or changing any shared feature:
 ## Next Steps
 
 ### Remaining mobile gaps to close
-1. **Socials — Conventions** — port convention tab (CRUD, regions, attendance)
-2. **Socials — Post report/undo** — confirm modal with reason + notes, undo report
-3. **Socials — Comments** — comment threads on posts
-4. **Socials — User profile view** — tap a user's name → view their posts/lists
-5. **List delete confirm + undo** — match web confirm modal + 5s undo toast
-6. **Price trend chart** — port `/api/card-prices` fetch + Victory Native or react-native-chart-kit chart
-7. **List logo** — upload or pick from card images
-8. **Profile picture upload** — replace URL text input with expo-image-picker → R2 upload
-9. **Scanner** — once web scanner exits mock/WIP mode, wire up Gemini-backed scan with Expo Camera
+1. **Socials â€” Conventions** â€” port convention tab (CRUD, regions, attendance)
+2. **Socials â€” Post report/undo** â€” confirm modal with reason + notes, undo report
+3. **Socials â€” Comments** â€” comment threads on posts
+4. **Socials â€” User profile view** â€” tap a user's name â†’ view their posts/lists
+5. **List delete confirm + undo** â€” match web confirm modal + 5s undo toast
+6. **Price trend chart** â€” port `/api/card-prices` fetch + Victory Native or react-native-chart-kit chart
+7. **List logo** â€” upload or pick from card images
+8. **Profile picture upload** â€” replace URL text input with expo-image-picker â†’ R2 upload
+9. **Scanner** â€” once web scanner exits mock/WIP mode, wire up Gemini-backed scan with Expo Camera
 
 ### Scanner roadmap (web)
-1. ~~Mock mode for UI testing~~ ✅
-2. ~~Camera capture (getUserMedia)~~ ✅
-3. ~~Confidence-ranked results list~~ ✅
-4. ~~CardDetailsModal integration~~ ✅
+1. ~~Mock mode for UI testing~~ âœ…
+2. ~~Camera capture (getUserMedia)~~ âœ…
+3. ~~Confidence-ranked results list~~ âœ…
+4. ~~CardDetailsModal integration~~ âœ…
 5. Re-enable Gemini scanning (remove mock block in `server.js`)
 6. Multi-card detection UI (currently flattened to single list)
 
 ### Pricing data sources (per game)
 | Game | Source | Auth |
 |-|-|-|
-| Pokémon | [TCGdex](https://tcgdex.dev) — `GET /cards/:id` → `pricing.cardmarket` + `pricing.tcgplayer` | None |
-| MTG | Scryfall — `GET /cards/:id` → `prices` object | None |
+| PokÃ©mon | [TCGdex](https://tcgdex.dev) â€” `GET /cards/:id` â†’ `pricing.cardmarket` + `pricing.tcgplayer` | None |
+| MTG | Scryfall â€” `GET /cards/:id` â†’ `prices` object | None |
 | Lorcana / One Piece | Cardmarket search link (no programmatic pricing yet) | None |
+
