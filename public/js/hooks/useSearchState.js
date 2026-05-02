@@ -1,8 +1,17 @@
 function useSearchState({ cards, isWishlistCard }) {
   const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
+  function getOnePieceSetCategory(set = {}) {
+    const code = String(set?.code || set?.id || '').trim().toUpperCase();
+    const name = String(set?.name || set?.englishName || '').trim().toLowerCase();
+    if (/^ST-?\d{1,3}$/i.test(code)) return 'starter-decks';
+    if (name.includes('starter deck')) return 'starter-decks';
+    return 'sets';
+  }
+
   const [searchGame, setSearchGame] = useState('MTG');
   const [searchSetLanguage, setSearchSetLanguage] = useState('EN');
+  const [onePieceSetCategory, setOnePieceSetCategory] = useState('sets');
   const [searchSets, setSearchSets] = useState([]);
   const [searchSetsSource, setSearchSetsSource] = useState({ game: '', lang: '' });
   const [searchSetFilter, setSearchSetFilter] = useState('');
@@ -16,7 +25,6 @@ function useSearchState({ cards, isWishlistCard }) {
   const [searchLoadingCards, setSearchLoadingCards] = useState(false);
   const [searchSwitchingGame, setSearchSwitchingGame] = useState(false);
   const [searchSetQuery, setSearchSetQuery] = useState('');
-  const [validCardBinderUrls, setValidCardBinderUrls] = useState(new Set());
   const searchSetsRequestRef = useRef(0);
   const searchCardsRequestRef = useRef(0);
 
@@ -110,40 +118,16 @@ function useSearchState({ cards, isWishlistCard }) {
     // Always refresh set list after leaving card view to avoid stale set data.
     setSearchSets([]);
     setSearchSetsSource({ game: '', lang: '' });
-    loadSearchSets(searchGame, searchSetLanguage, { query: searchSetFilter });
-    //loadSearchSets(searchGame, searchSetLanguage);
+    loadSearchSets(searchGame, searchSetLanguage);
   }
 
   function handleSearchSetsPageChange(nextPage) {
     setSearchSetsPage(Math.max(1, Number(nextPage) || 1));
   }
 
-  function getCardBinderUrl(game, setCode, setName) {
-    if (!setName) return null;
-    const slug = String(setName || '')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '');
-
-    const gamePrefix = {
-      MTG: 'magic-the-gathering',
-      'Pokémon': 'pokemon',
-      Lorcana: 'lorcana',
-      'One Piece': 'one-piece',
-      Riftbound: 'riftbound',
-    }[game];
-
-    if (!gamePrefix) return null;
-    if (game === 'One Piece') {
-      return `https://card-binder.com/products/${gamePrefix}-${setCode}-${slug}-booster-pack`;
-    }
-    return `https://card-binder.com/products/${gamePrefix}-${slug}-booster-pack`;
-  }
-
   // ── Effects ──
 
-   // Reset card-view when game/language changes
+   // Reset card-view and filter when game/language changes
   useEffect(() => {
     searchCardsRequestRef.current += 1;
     setSelectedSearchSet('');
@@ -151,12 +135,16 @@ function useSearchState({ cards, isWishlistCard }) {
     setSearchSetQuery('');
     setSearchSetsPage(1);
     setSearchLoadingCards(false);
+    setSearchSetFilter('');
+    if (searchGame !== 'One Piece') {
+      setOnePieceSetCategory('sets');
+    }
   }, [searchGame, searchSetLanguage]);
 
-  // Load sets when game/language changes
+  // Load sets when game/language changes only — filter is handled client-side
   useEffect(() => {
-    loadSearchSets(searchGame, searchSetLanguage, { query: searchSetFilter, resetSetFilter: true });
-  }, [searchGame, searchSetLanguage, searchSetFilter]);
+    loadSearchSets(searchGame, searchSetLanguage);
+  }, [searchGame, searchSetLanguage]);
 
   // Load cards when a set is selected (with guard)
   useEffect(() => {
@@ -218,12 +206,17 @@ function useSearchState({ cards, isWishlistCard }) {
 
   const filteredSearchSets = useMemo(() =>
     searchSets.filter(set => {
+      if (searchGame === 'One Piece') {
+        const setCategory = getOnePieceSetCategory(set);
+        if (setCategory !== onePieceSetCategory) return false;
+      }
       const q = searchSetFilter.toLowerCase();
       return !q
         || String(set.name || '').toLowerCase().includes(q)
+        || String(set.englishName || '').toLowerCase().includes(q)
         || String(set.code || '').toLowerCase().includes(q);
     }),
-    [searchSets, searchSetFilter]
+    [searchSets, searchSetFilter, searchGame, onePieceSetCategory]
   );
 
   const sortedSearchSets = useMemo(() => {
@@ -262,7 +255,7 @@ function useSearchState({ cards, isWishlistCard }) {
   // Reset set-page when filters change
   useEffect(() => {
     setSearchSetsPage(1);
-  }, [searchSetFilter, searchGame, searchSetLanguage, searchSetsSort]);
+  }, [searchSetFilter, searchGame, searchSetLanguage, searchSetsSort, onePieceSetCategory]);
 
   const searchSetsAreCurrent =
     searchSetsSource.game === searchGame && searchSetsSource.lang === searchSetLanguage;
@@ -321,6 +314,8 @@ function useSearchState({ cards, isWishlistCard }) {
     setSearchGame,
     searchSetLanguage,
     setSearchSetLanguage,
+    onePieceSetCategory,
+    setOnePieceSetCategory,
     searchSetFilter,
     setSearchSetFilter,
     searchSetsSort,
@@ -345,8 +340,6 @@ function useSearchState({ cards, isWishlistCard }) {
     totalSearchSetPages,
     setSearchSetsPage,
     handleSearchSetsPageChange,
-    validCardBinderUrls,
-    getCardBinderUrl,
     searchCardsRequestRef,
     setSearchSetCards,
     setSearchLoadingCards,

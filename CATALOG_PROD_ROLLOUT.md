@@ -19,7 +19,7 @@ This runbook covers production rollout of catalog-backed reads after dev migrati
 - Catalog DB
 
 3. Migration scripts are available in the deployed build:
-- `scripts/fetch-catalog-dev.js` (or prod equivalent wrapper)
+- `scripts/sync-catalog-dev.js`
 - `scripts/verify-catalog-dev.js`
 - `scripts/verify-search-catalog-dev.js`
 - `scripts/verify-modal-grouping-dev.js`

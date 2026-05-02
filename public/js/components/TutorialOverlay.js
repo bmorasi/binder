@@ -1,8 +1,11 @@
+const _brand = () => window.APP_BRAND?.appName || 'the app';
+const _brandCap = () => window.APP_BRAND?.appName || 'The app';
+
 const TUTORIAL_STEPS = [
   {
     icon: '🃏',
-    title: 'Welcome to Babel',
-    body: 'Babel is your all-in-one TCG collection manager — search cards, scan them with your camera, organise them into lists, and connect with friends. This quick tour covers the main features.',
+    get title() { return `Welcome to ${_brand()}`; },
+    get body() { return `${_brandCap()} is your all-in-one TCG collection manager — search cards, scan them with your camera, organise them into lists, and connect with friends. This quick tour covers the main features.`; },
   },
   {
     icon: '📦',
@@ -19,7 +22,12 @@ const TUTORIAL_STEPS = [
   {
     icon: '📷',
     title: 'Scanner',
-    body: 'Point your camera at a physical card and Babel will identify it automatically. After scanning, you can confirm the match and add it straight to a list.',
+    get body() {
+      const free = window.APP_PLAN?.freeScanLimit ?? 3;
+      const pro = window.APP_PLAN?.proLabel || 'Pro';
+      const proLimit = window.APP_PLAN?.proScanLimit ?? 30;
+      return `Point your camera at a physical card and ${_brand()} will identify it automatically. Free accounts get ${free} scans per month — upgrade to ${pro} for ${proLimit}. After scanning, confirm the match and add it straight to a list.`;
+    },
     tab: 'scanner',
   },
   {
