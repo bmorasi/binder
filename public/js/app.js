@@ -1,6 +1,8 @@
 function App() {
   const { useState, useEffect } = React;
-  const STORAGE_KEY = `tcg-vault-state-${CLIENT_ID}`;
+  const STORAGE_KEY = `loot-state-${CLIENT_ID}`;
+  const settingsHydratedRef = React.useRef(false);
+  const settingsSaveTimerRef = React.useRef(null);
   const [tab, setTab] = useState(() => {
     try {
       const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -85,6 +87,15 @@ function App() {
   const [previewVariants, setPreviewVariants] = useState([]);
   const openPreview = (card, variants) => { setPreviewCard(card); setPreviewVariants(Array.isArray(variants) ? variants : []); };
   const [tutorialOpen, setTutorialOpen] = useState(() => !localStorage.getItem('loot.tutorialDone'));
+  const [scannerTask, setScannerTask] = useState(() => ({
+    id: 0,
+    status: 'idle',
+    progress: 0,
+    message: '',
+    error: '',
+    detections: [],
+    fileName: '',
+  }));
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
   const [filterGame, setFilterGame] = useState('');
@@ -122,6 +133,133 @@ function App() {
   const toastRef = useRef();
   const [pendingAddCard, setPendingAddCard] = useState(null); // { card, defaultListId }
   const [logoModalList, setLogoModalList] = useState(null);
+  const scannerTaskIdRef = useRef(0);
+
+  async function startScannerTask(file, options = {}) {
+    if (!file) return;
+    const activeId = ++scannerTaskIdRef.current;
+    const game = options.game || '';
+    const lang = options.lang || 'EN';
+
+    setScannerTask({
+      id: activeId,
+      status: 'running',
+      progress: 4,
+      message: 'Uploading image...',
+      error: '',
+      detections: [],
+      fileName: file.name || 'scan-image',
+    });
+
+    let processingTimer = null;
+    const startProcessingTimer = () => {
+      if (processingTimer) return;
+      processingTimer = setInterval(() => {
+        setScannerTask(prev => {
+          if (prev.id !== activeId) return prev;
+          if (prev.status !== 'running' && prev.status !== 'processing') return prev;
+          const nextProgress = Math.min(95, Math.max(prev.progress, prev.progress + 4));
+          return {
+            ...prev,
+            status: 'processing',
+            progress: nextProgress,
+            message: 'Analyzing cards...',
+          };
+        });
+      }, 320);
+    };
+
+    try {
+      const response = await API.scanCardWithProgress(file, game, lang, (pct) => {
+        setScannerTask(prev => {
+          if (prev.id !== activeId) return prev;
+          const nextProgress = Math.max(4, Math.min(72, Math.round((pct / 100) * 72)));
+          return {
+            ...prev,
+            status: 'running',
+            progress: nextProgress,
+            message: pct >= 100 ? 'Processing scan...' : 'Uploading image...',
+          };
+        });
+        if (pct >= 100) startProcessingTimer();
+      });
+
+      startProcessingTimer();
+
+      if (response?.error === 'scan_limit_reached') {
+        setScannerTask(prev => {
+          if (prev.id !== activeId) return prev;
+          return {
+            ...prev,
+            status: 'error',
+            progress: 100,
+            message: '',
+            error: 'Scan limit reached. Upgrade to Pro for more scans.',
+            detections: [],
+          };
+        });
+        return;
+      }
+
+      const detections = Array.isArray(response?.detections) ? response.detections : [];
+      if (!detections.length) {
+        setScannerTask(prev => {
+          if (prev.id !== activeId) return prev;
+          return {
+            ...prev,
+            status: 'error',
+            progress: 100,
+            message: '',
+            error: 'No cards detected in that image.',
+            detections: [],
+          };
+        });
+        return;
+      }
+
+      setScannerTask(prev => {
+        if (prev.id !== activeId) return prev;
+        return {
+          ...prev,
+          status: 'complete',
+          progress: 100,
+          message: 'Scan complete.',
+          error: '',
+          detections,
+        };
+      });
+    } catch (err) {
+      setScannerTask(prev => {
+        if (prev.id !== activeId) return prev;
+        return {
+          ...prev,
+          status: 'error',
+          progress: 100,
+          message: '',
+          error: err?.message || 'Failed to scan card',
+          detections: [],
+        };
+      });
+    } finally {
+      if (processingTimer) clearInterval(processingTimer);
+    }
+  }
+
+  function clearScannerTaskResults() {
+    setScannerTask(prev => {
+      if (prev.status === 'running' || prev.status === 'processing') return prev;
+      return {
+        ...prev,
+        status: 'idle',
+        progress: 0,
+        message: '',
+        error: '',
+        detections: [],
+        fileName: '',
+      };
+    });
+  }
+
   const {
     friendRequestCount, setFriendRequestCount,
     newPostsCount, setNewPostsCount,
@@ -188,6 +326,8 @@ function App() {
     setSearchGame,
     searchSetLanguage,
     setSearchSetLanguage,
+    onePieceSetCategory,
+    setOnePieceSetCategory,
     searchSetFilter,
     setSearchSetFilter,
     searchSetsSort,
@@ -212,8 +352,6 @@ function App() {
     totalSearchSetPages,
     setSearchSetsPage,
     handleSearchSetsPageChange,
-    validCardBinderUrls,
-    getCardBinderUrl,
     searchCardsRequestRef,
     setSearchSetCards,
     setSearchLoadingCards,
@@ -225,6 +363,78 @@ function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ tab, activeList, targetList, manualLists, theme, customTheme, currency }));
   }, [tab, activeList, targetList, manualLists, theme, customTheme, currency]);
+
+  // Load account-scoped settings from the server so they travel across devices.
+  useEffect(() => {
+    let cancelled = false;
+    let shouldSeedRemoteSettings = false;
+    API.getUserSettings()
+      .then((payload) => {
+        if (cancelled) return;
+        const settings = payload?.settings && typeof payload.settings === 'object' ? payload.settings : {};
+        shouldSeedRemoteSettings = Object.keys(settings).length === 0;
+
+        if (typeof settings.tab === 'string' && settings.tab) setTab(settings.tab);
+        if (typeof settings.activeList === 'string') setActiveList(settings.activeList);
+        if (typeof settings.targetList === 'string') setTargetList(settings.targetList);
+        if (Array.isArray(settings.manualLists)) setManualLists(settings.manualLists);
+        if (typeof settings.theme === 'string' && THEME_OPTIONS.some(option => option.id === settings.theme)) setTheme(settings.theme);
+        if (settings.customTheme && typeof settings.customTheme === 'object') setCustomTheme(normalizeCustomTheme(settings.customTheme));
+        if (typeof settings.currency === 'string' && ['usd','eur','gbp','jpy','cad','aud'].includes(settings.currency)) setCurrency(settings.currency);
+        if (typeof settings.tutorialDone === 'boolean') {
+          if (settings.tutorialDone) localStorage.setItem('loot.tutorialDone', '1');
+          else localStorage.removeItem('loot.tutorialDone');
+          setTutorialOpen(!settings.tutorialDone);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (cancelled) return;
+        settingsHydratedRef.current = true;
+        if (shouldSeedRemoteSettings) {
+          API.saveUserSettings({
+            tab,
+            activeList,
+            targetList,
+            manualLists,
+            theme,
+            customTheme,
+            currency,
+            tutorialDone: !tutorialOpen,
+          }).catch(() => {});
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist app settings to the account so linked devices share preferences.
+  useEffect(() => {
+    if (!settingsHydratedRef.current) return;
+    const settings = {
+      tab,
+      activeList,
+      targetList,
+      manualLists,
+      theme,
+      customTheme,
+      currency,
+      tutorialDone: !tutorialOpen,
+    };
+    if (settingsSaveTimerRef.current) clearTimeout(settingsSaveTimerRef.current);
+    settingsSaveTimerRef.current = setTimeout(() => {
+      API.saveUserSettings(settings).catch(() => {});
+    }, 450);
+
+    return () => {
+      if (settingsSaveTimerRef.current) {
+        clearTimeout(settingsSaveTimerRef.current);
+        settingsSaveTimerRef.current = null;
+      }
+    };
+  }, [tab, activeList, targetList, manualLists, theme, customTheme, currency, tutorialOpen]);
 
   // Fetch exchange rates from Frankfurter (free, no key). Rates are relative to 1 EUR.
   useEffect(() => {
@@ -273,12 +483,38 @@ function App() {
     if (lists.length && !lists.some(list => list.id === targetList)) setTargetList(lists[0].id);
   }, [lists.map(list => list.id).join('|')]);
 
+  // Keep plan in a global so lightweight UI features (like ad placeholders)
+  // can gate without additional prop-drilling.
+  useEffect(() => {
+    window.LOOT_PLAN = 'free';
+    if (!CLIENT_ID) return;
+    API.getUser(CLIENT_ID)
+      .then((data) => {
+        if (!data || data.error) return;
+        if (data.nickname && !String(nickname || '').trim()) {
+          saveNickname(data.nickname);
+          setNickname(data.nickname);
+        }
+        if (data.profilePicture && !String(profilePicture || '').trim()) {
+          saveProfilePicture(data.profilePicture);
+          setProfilePicture(data.profilePicture);
+        }
+        window.LOOT_PLAN = (data.plan || 'free').toLowerCase();
+      })
+      .catch(() => {});
+  }, []);
+
   // Sync user profile (nickname + pfp) to server so others can find them.
   useEffect(() => {
     const trimmed = String(nickname || '').trim();
     if (!trimmed) return;
     const timer = setTimeout(() => {
-      API.upsertUser(trimmed, profilePicture || '').catch(() => {});
+      API.upsertUser(trimmed, profilePicture || '')
+        .then((data) => {
+          if (!data || data.error) return;
+          window.LOOT_PLAN = (data.plan || 'free').toLowerCase();
+        })
+        .catch(() => {});
     }, 400);
     return () => clearTimeout(timer);
   }, [nickname, profilePicture]);
@@ -632,6 +868,8 @@ function App() {
           setSearchGame={setSearchGame}
           searchSetLanguage={searchSetLanguage}
           setSearchSetLanguage={setSearchSetLanguage}
+          onePieceSetCategory={onePieceSetCategory}
+          setOnePieceSetCategory={setOnePieceSetCategory}
           targetList={targetList}
           setTargetList={setTargetList}
           lists={lists}
@@ -660,8 +898,6 @@ function App() {
           totalSearchSetPages={totalSearchSetPages}
           setSearchSetsPage={setSearchSetsPage}
           onSearchSetsPageChange={handleSearchSetsPageChange}
-          validCardBinderUrls={validCardBinderUrls}
-          getCardBinderUrl={getCardBinderUrl}
           searchCardsRequestRef={searchCardsRequestRef}
           setSearchSetCards={setSearchSetCards}
           setSearchLoadingCards={setSearchLoadingCards}
@@ -691,6 +927,9 @@ function App() {
           addCardToList={openAddCardConfirm}
           removeCardFromList={removeCardFromList}
           onPreviewCard={openPreview}
+          scanTask={scannerTask}
+          onStartScan={startScannerTask}
+          onClearScanResults={clearScannerTaskResults}
         />
       )}
 
@@ -784,7 +1023,7 @@ function App() {
           onPreviewCard={(card) => { if (activeList) setTargetList(activeList); setPreviewCard(card); }}
         />
       )}
-      {previewCard && <CardDetailsModal card={previewCard} variants={previewVariants} onClose={() => { setPreviewCard(null); setPreviewVariants([]); }} lists={lists} allCards={cards} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} onRemoveCard={removeCardFromList} />}
+      {previewCard && <CardDetailsModal card={previewCard} variants={previewVariants} onClose={() => { setPreviewCard(null); setPreviewVariants([]); }} lists={lists} allCards={cards} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} onRemoveCard={removeCardFromList} currency={currency} exchangeRates={exchangeRates} />}
       {shareOpen && <ShareModal listName={lists.find(l => l.id === activeList)?.name || ''} listId={activeList} itemCount={activeCards.length} onClose={() => setShareOpen(false)} manualLists={manualLists} />}
       {profileShareOpen && <ShareModal profile onClose={() => setProfileShareOpen(false)} manualLists={manualLists} nickname={nickname} />}
       {createListOpen && (

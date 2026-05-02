@@ -25,6 +25,79 @@ function escapeRegex(value = "") {
   return String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function getCatalogLanguageCandidates(value = "EN") {
+  const normalized = String(value || "EN").trim().toLowerCase();
+
+  if (["zh", "zh-tw", "zh-cn", "zht", "zhs"].includes(normalized)) {
+    return {
+      requestedLower: "zh",
+      variantUpper: ["ZH", "ZH-TW", "ZH-CN"],
+      setLower: ["zh", "zh-tw", "zh-cn"],
+    };
+  }
+
+  if (["ko", "kr"].includes(normalized)) {
+    return {
+      requestedLower: "ko",
+      variantUpper: ["KO", "KR"],
+      setLower: ["ko", "kr"],
+    };
+  }
+
+  if (["jp", "ja"].includes(normalized)) {
+    return {
+      requestedLower: "jp",
+      variantUpper: ["JP", "JA"],
+      setLower: ["jp", "ja"],
+    };
+  }
+
+  const upper = normalized.toUpperCase();
+  return {
+    requestedLower: normalized || "en",
+    variantUpper: [upper],
+    setLower: [normalized || "en"],
+  };
+}
+
+function isPokemonPocketSet({ setCode = "", setLogo = "", setName = "" } = {}) {
+  const codeUpper = String(setCode || "").trim().toUpperCase();
+  const logoLower = String(setLogo || "").trim().toLowerCase();
+  const nameLower = String(setName || "").trim().toLowerCase();
+
+  // TCGdex Pocket assets are served under /tcgp/ and are the most reliable marker.
+  if (logoLower.includes("/tcgp/")) return true;
+
+  // Pocket set IDs currently use A*/B* families plus Pocket promo set P-A.
+  if (codeUpper === "P-A") return true;
+  if (/^[AB]\d{1,2}[A-Z]?$/.test(codeUpper)) return true;
+
+  if (nameLower.includes("tcg pocket") || nameLower.includes("pokemon pocket") || nameLower.includes("pokémon pocket")) {
+    return true;
+  }
+
+  return false;
+}
+
+function getPokemonSetDisplayName(setCode = "", fallbackName = "") {
+  const codeUpper = String(setCode || "").trim().toUpperCase();
+  const overrides = {
+    MEP: "MEP Black Star Promos",
+  };
+  return overrides[codeUpper] || String(fallbackName || "").trim();
+}
+
+function matchesRequestedLanguage(cardLanguage = "EN", requestedLanguage = "EN") {
+  const candidates = getCatalogLanguageCandidates(requestedLanguage);
+  const allowed = new Set(candidates.variantUpper.map((entry) => String(entry || "").toUpperCase()));
+  return allowed.has(String(cardLanguage || "").toUpperCase());
+}
+
+function filterCardsByRequestedLanguage(cards = [], requestedLanguage = "EN") {
+  const list = Array.isArray(cards) ? cards : [];
+  return list.filter((card) => matchesRequestedLanguage(card?.language || "EN", requestedLanguage));
+}
+
 function resolveCatalogProviderApiId({ card = {}, printing = {} } = {}) {
   return String(
     printing.providerPrintIds?.optcgCardId
@@ -301,7 +374,11 @@ function filterOnePieceFinalRows(rows) {
 
 async function loadCatalogSetCards({ game = "", setCode = "", setName = "", lang = "EN" }) {
   const gameKey = toCatalogGameKey(game);
-  const language = String(lang || "EN").toLowerCase();
+  const languageCandidates = getCatalogLanguageCandidates(lang);
+  const language = languageCandidates.requestedLower;
+  const variantLanguagesLower = new Set(
+    languageCandidates.variantUpper.map((entry) => String(entry || "").toLowerCase())
+  );
 
   const setQuery = { game: gameKey };
   const setCodeNormalized = String(setCode || "").trim();
@@ -346,7 +423,7 @@ async function loadCatalogSetCards({ game = "", setCode = "", setName = "", lang
     const printingVariants = variantsByPrinting.get(printing.printingKey) || [];
 
     let selectedVariants = printingVariants.filter(
-      (v) => String(v.language || "en").toLowerCase() === language
+      (v) => variantLanguagesLower.has(String(v.language || "en").toLowerCase())
     );
     if (!selectedVariants.length) continue;
 
@@ -363,7 +440,12 @@ async function loadCatalogSetCards({ game = "", setCode = "", setName = "", lang
 
     for (const selectedVariant of selectedVariants) {
       output.push(buildVariantOutputRow({
-        variant: selectedVariant, printing, card, game, gameKey, language,
+        variant: selectedVariant,
+        printing,
+        card,
+        game,
+        gameKey,
+        language: String(selectedVariant.language || language).toLowerCase(),
         computedPrintKey, fallbackSetName, fallbackSetCode,
       }));
     }
@@ -394,32 +476,105 @@ async function loadCatalogSetCards({ game = "", setCode = "", setName = "", lang
 
 async function loadCatalogSets({ game = "", lang = "EN", sort = "code", query = "" }) {
   const gameKey = toCatalogGameKey(game);
-  const langLower = String(lang || "en").toLowerCase();
-  const langUpper = langLower.toUpperCase();
+  const languageCandidates = getCatalogLanguageCandidates(lang);
+  const langLower = languageCandidates.requestedLower;
+  const langUpperCandidates = languageCandidates.variantUpper;
+  const langLowerCandidates = languageCandidates.setLower;
   const queryLower = String(query || "").toLowerCase().trim();
 
-  // Step 1: Find all set keys that have at least one variant in the requested language
-  const printingKeysWithVariants = await CatalogVariant.distinct("printingKey", {
-    game: gameKey,
-    language: langUpper,
-  });
-  const setKeysFromVariants = await CatalogPrinting.distinct("setKey", {
-    game: gameKey,
-    printingKey: { $in: printingKeysWithVariants },
-  });
+  // Fast path for Pokemon: language availability is reliable and avoids expensive variant distinct scans.
+  let sets;
+  if (gameKey === "pokemon") {
+    sets = await CatalogSet.find({
+      game: gameKey,
+      languageAvailability: { $in: langLowerCandidates },
+    }, {
+      setKey: 1,
+      setCode: 1,
+      setName: 1,
+      setLogo: 1,
+      releaseDate: 1,
+    }).lean();
+  } else {
+    // Step 1: Find all set keys that have at least one variant in the requested language
+    const printingKeysWithVariants = await CatalogVariant.distinct("printingKey", {
+      game: gameKey,
+      language: { $in: langUpperCandidates },
+    });
+    const setKeysFromVariants = await CatalogPrinting.distinct("setKey", {
+      game: gameKey,
+      printingKey: { $in: printingKeysWithVariants },
+    });
 
-  // Step 2: Fetch sets that have the requested language (languageAvailability) AND have at least one variant
-  let sets = await CatalogSet.find({
-    game: gameKey,
-    languageAvailability: langLower,
-    setKey: { $in: setKeysFromVariants },
-  }).lean();
+    // Step 2: Fetch sets that have the requested language (languageAvailability) AND have at least one variant
+    sets = await CatalogSet.find({
+      game: gameKey,
+      languageAvailability: { $in: langLowerCandidates },
+      setKey: { $in: setKeysFromVariants },
+    }, {
+      setKey: 1,
+      setCode: 1,
+      setName: 1,
+      setLogo: 1,
+      releaseDate: 1,
+    }).lean();
+  }
+
+  if (gameKey === "pokemon" && sets.length) {
+    sets = sets.map((setDoc) => ({
+      ...setDoc,
+      setName: getPokemonSetDisplayName(setDoc?.setCode, setDoc?.setName),
+    }));
+
+    sets = sets.filter((setDoc) => !isPokemonPocketSet({
+      setCode: setDoc?.setCode,
+      setLogo: setDoc?.setLogo,
+      setName: setDoc?.setName,
+    }));
+
+    const missingSetKeys = sets
+      .filter((setDoc) => !formatReleaseDate(setDoc?.releaseDate))
+      .map((setDoc) => String(setDoc?.setKey || "").trim())
+      .filter(Boolean);
+
+    if (missingSetKeys.length) {
+      const releaseRows = await CatalogPrinting.aggregate([
+        {
+          $match: {
+            game: gameKey,
+            setKey: { $in: Array.from(new Set(missingSetKeys)) },
+            releaseDate: { $ne: null },
+          },
+        },
+        {
+          $group: {
+            _id: "$setKey",
+            releaseDate: { $min: "$releaseDate" },
+          },
+        },
+      ]);
+
+      const releaseBySetKey = new Map(
+        (releaseRows || []).map((row) => [String(row?._id || ""), row?.releaseDate || null])
+      );
+
+      sets = sets.map((setDoc) => {
+        if (formatReleaseDate(setDoc?.releaseDate)) return setDoc;
+        const fallback = releaseBySetKey.get(String(setDoc?.setKey || ""));
+        return fallback ? { ...setDoc, releaseDate: fallback } : setDoc;
+      });
+    }
+  }
 
   // Step 3: Get English names for all these sets
   const setKeys = sets.map(s => s.setKey);
   const englishSets = await CatalogSet.find({
+    game: gameKey,
     setKey: { $in: setKeys },
     languageAvailability: "en",
+  }, {
+    setKey: 1,
+    setName: 1,
   }).lean();
   const englishMap = new Map(englishSets.map(s => [s.setKey, s]));
 
@@ -451,7 +606,7 @@ async function loadCatalogSets({ game = "", lang = "EN", sort = "code", query = 
           : ""
       ),
       totalCards: 0,
-      language: langUpper,
+      language: langUpperCandidates[0] || langLower.toUpperCase(),
       game,
     };
   });
@@ -474,6 +629,9 @@ async function loadCatalogSets({ game = "", lang = "EN", sort = "code", query = 
 const SEARCH_CACHE_TTL_MS    = 30 * 1000;
 const SEARCH_CACHE_MAX_ENTRIES = 400;
 const searchCardCache = new Map();
+const SETS_CACHE_TTL_MS = 60 * 1000;
+const SETS_CACHE_MAX_ENTRIES = 200;
+const setListCache = new Map();
 
 function getSearchCache(key) {
   const entry = searchCardCache.get(key);
@@ -488,6 +646,113 @@ function setSearchCache(key, value) {
     const firstKey = searchCardCache.keys().next().value;
     if (firstKey) searchCardCache.delete(firstKey);
   }
+}
+
+function getSetListCache(key) {
+  const entry = setListCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    setListCache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function setSetListCache(key, value) {
+  setListCache.set(key, { value, expiresAt: Date.now() + SETS_CACHE_TTL_MS });
+  if (setListCache.size > SETS_CACHE_MAX_ENTRIES) {
+    const firstKey = setListCache.keys().next().value;
+    if (firstKey) setListCache.delete(firstKey);
+  }
+}
+
+function buildSetListCacheKey({ game = "MTG", langUpper = "EN", sort = "code", query = "" } = {}) {
+  return [
+    String(game || "MTG"),
+    String(langUpper || "EN").toUpperCase(),
+    String(sort || "code"),
+    String(query || "").trim().toLowerCase(),
+    CATALOG_SET_READS_ENABLED ? "catalog:on" : "catalog:off",
+  ].join("|");
+}
+
+function isPokemonGame(value = "") {
+  const normalized = String(value || "").trim().toLowerCase();
+  return normalized === "pok\u00e9mon" || normalized === "pokemon";
+}
+
+function hasCompletePokemonSetData(sets = []) {
+  const list = Array.isArray(sets) ? sets : [];
+  if (!list.length) return true;
+  return list.every((set) => {
+    const id = String(set?.id || "").trim();
+    const code = String(set?.code || "").trim();
+    const name = String(set?.name || "").trim();
+    const englishName = String(set?.englishName || set?.name || "").trim();
+    return Boolean(id && code && name && englishName);
+  });
+}
+
+async function loadSetsForResponse({
+  game = "MTG",
+  langUpper = "EN",
+  sort = "code",
+  query = "",
+} = {}) {
+  if (CATALOG_SET_READS_ENABLED) {
+    const catalogSets = await loadCatalogSets({ game: String(game || "MTG"), lang: langUpper, sort, query });
+    if (catalogSets.length) {
+      return catalogSets;
+    }
+  }
+
+  // Keep behaviour identical to current route by not prewarming provider fallback.
+  return [];
+}
+
+let setListPrewarmStarted = false;
+
+function scheduleSetListPrewarm() {
+  const prewarmEnabled = process.env.SETS_CACHE_PREWARM_ENABLED === "1";
+  if (!prewarmEnabled) return;
+  if (setListPrewarmStarted) return;
+  setListPrewarmStarted = true;
+
+  const prewarmTargets = [
+    { game: "Pokémon", langUpper: "EN" },
+    { game: "Pokémon", langUpper: "JP" },
+    { game: "Pokémon", langUpper: "KO" },
+    { game: "Pokémon", langUpper: "ZH" },
+    { game: "One Piece", langUpper: "EN" },
+  ];
+
+  // Run asynchronously and delayed so normal startup requests are not contended.
+  setTimeout(async () => {
+    for (const target of prewarmTargets) {
+      const cacheKey = buildSetListCacheKey({
+        game: target.game,
+        langUpper: target.langUpper,
+        sort: "code",
+        query: "",
+      });
+      if (getSetListCache(cacheKey)) continue;
+
+      try {
+        const sets = await loadSetsForResponse({
+          game: target.game,
+          langUpper: target.langUpper,
+          sort: "code",
+          query: "",
+        });
+        if (Array.isArray(sets) && sets.length) {
+          setSetListCache(cacheKey, sets);
+          console.log(`[sets] prewarm game=${target.game} lang=${target.langUpper} total=${sets.length}`);
+        }
+      } catch (err) {
+        console.warn(`[sets] prewarm failed game=${target.game} lang=${target.langUpper}: ${err.message}`);
+      }
+    }
+  }, 15_000);
 }
 
 // ── Utility helpers ────────────────────────────────────────────────────────────
@@ -523,6 +788,51 @@ function formatReleaseDate(value) {
   const parsed = new Date(text);
   if (Number.isNaN(parsed.getTime())) return text;
   return parsed.toISOString().slice(0, 10);
+}
+
+function invalidateSetListCacheForGame(game = "") {
+  const gameLabel = String(game || "").trim();
+  if (!gameLabel) return;
+  for (const key of Array.from(setListCache.keys())) {
+    if (String(key || "").startsWith(`${gameLabel}|`)) {
+      setListCache.delete(key);
+    }
+  }
+}
+
+async function persistCatalogSetMetadata({ game = "", setCode = "", setName = "", setLogo = "", releaseDate = "", language = "" } = {}) {
+  const gameKey = toCatalogGameKey(game);
+  const normalizedCode = String(setCode || "").trim().toLowerCase();
+  if (!gameKey || !normalizedCode) return;
+
+  const updateSet = {
+    ...(setName ? { setName: String(setName).trim() } : {}),
+    ...(setLogo ? { setLogo: String(setLogo).trim() } : {}),
+  };
+
+  const normalizedDate = formatReleaseDate(releaseDate);
+  if (normalizedDate) {
+    updateSet.releaseDate = new Date(normalizedDate);
+  }
+
+  const updateDoc = {
+    ...(Object.keys(updateSet).length ? { $set: updateSet } : {}),
+    ...(language ? { $addToSet: { languageAvailability: String(language).trim().toLowerCase() } } : {}),
+  };
+
+  if (!Object.keys(updateDoc).length) return;
+
+  try {
+    await CatalogSet.updateOne(
+      { game: gameKey, setKey: `${gameKey}:${normalizedCode}` },
+      updateDoc,
+      { upsert: false }
+    );
+    invalidateSetListCacheForGame(game === "Pokémon" ? "Pokémon" : game);
+    if (game === "Pokémon") invalidateSetListCacheForGame("Pokemon");
+  } catch (err) {
+    console.warn(`[set-meta] persist failed game=${game} setCode=${setCode}: ${err.message}`);
+  }
 }
 
 const toFiniteNumber = (value) => {
@@ -567,10 +877,24 @@ function extractMarketPrice(raw = {}, game = "") {
     const eur = firstNumber(raw.prices?.eur, raw.prices?.eur_foil);
     if (eur !== null) return { price: eur, currency: "EUR", source: "Cardmarket" };
   }
-  if (game === "Pokémon") {
-    const cardmarket = firstNumber(raw.cardmarket?.prices?.trendPrice, raw.cardmarket?.prices?.averageSellPrice);
+  if (game === "Pokémon" || game === "Pokemon") {
+    // tcgdex payloads can arrive as either legacy cardmarket/tcgplayer blocks
+    // or the newer pricing.cardmarket/pricing.tcgplayer object.
+    const cardmarket = firstNumber(
+      raw.pricing?.cardmarket?.avg7,
+      raw.pricing?.cardmarket?.avg1,
+      raw.pricing?.cardmarket?.trend,
+      raw.pricing?.cardmarket?.avg30,
+      raw.pricing?.cardmarket?.avg,
+      raw.pricing?.cardmarket?.low,
+      raw.cardmarket?.prices?.trendPrice,
+      raw.cardmarket?.prices?.averageSellPrice
+    );
     if (cardmarket !== null) return { price: cardmarket, currency: "EUR", source: "Cardmarket" };
     const tcgMarket = firstNumber(
+      raw.pricing?.tcgplayer?.normal?.marketPrice,
+      raw.pricing?.tcgplayer?.holofoil?.marketPrice,
+      raw.pricing?.tcgplayer?.["reverse-holofoil"]?.marketPrice,
       raw.tcgplayer?.prices?.holofoil?.market, raw.tcgplayer?.prices?.normal?.market,
       raw.tcgplayer?.prices?.reverseHolofoil?.market, raw.tcgplayer?.prices?.firstEditionHolofoil?.market,
       raw.tcgplayer?.prices?.firstEditionNormal?.market, raw.tcgplayer?.prices?.unlimitedHolofoil?.market,
@@ -918,6 +1242,82 @@ async function loadCardPriceVariants({ game = "", name = "", apiId = "", setCode
   return hydratedVariants;
 }
 
+async function loadPokemonProviderPriceSources({ apiId = "", language = "EN" } = {}) {
+  const baseId = String(apiId || "").split("@")[0].split("|")[0].trim();
+  if (!baseId) return null;
+
+  const locale = getTcgdexLocale(language || "EN");
+  const locales = Array.from(new Set([locale, "en"]));
+  let payload = null;
+
+  for (const loc of locales) {
+    try {
+      const response = await fetch(`https://api.tcgdex.net/v2/${loc}/cards/${encodeURIComponent(baseId)}`);
+      if (!response.ok) continue;
+      payload = await response.json();
+      if (payload) break;
+    } catch {}
+  }
+
+  if (!payload) return null;
+
+  const cardmarket = payload?.pricing?.cardmarket || {};
+  const tcgplayer = payload?.pricing?.tcgplayer || {};
+  const response = { sources: [] };
+
+  const cardmarketPayload = {};
+  const cmAvg30 = firstNumber(cardmarket.avg30);
+  const cmAvg7 = firstNumber(cardmarket.avg7);
+  const cmAvg1 = firstNumber(cardmarket.avg1);
+  const cmTrend = firstNumber(cardmarket.trend);
+  const cmLow = firstNumber(cardmarket.low);
+  const cmAvg = firstNumber(cardmarket.avg);
+  if (cmAvg30 !== null) cardmarketPayload.avg30 = cmAvg30;
+  if (cmAvg7 !== null) cardmarketPayload.avg7 = cmAvg7;
+  if (cmAvg1 !== null) cardmarketPayload.avg1 = cmAvg1;
+  if (cmTrend !== null) cardmarketPayload.trend = cmTrend;
+  if (cmLow !== null) cardmarketPayload.low = cmLow;
+  if (cmAvg !== null) cardmarketPayload.avg = cmAvg;
+  if (!Object.keys(cardmarketPayload).length) {
+    const market = firstNumber(cmAvg7, cmAvg1, cmTrend, cmAvg30, cmAvg, cmLow);
+    if (market !== null) cardmarketPayload.market = market;
+  }
+
+  if (Object.keys(cardmarketPayload).length) {
+    response.sources.push("cardmarket");
+    response.cardmarket = {
+      variants: { normal: cardmarketPayload },
+      currency: "EUR",
+      updatedAt: cardmarket.updated || null,
+      source: "cardmarket",
+    };
+  }
+
+  const tcgMarket = firstNumber(
+    tcgplayer.normal?.marketPrice,
+    tcgplayer.holofoil?.marketPrice,
+    tcgplayer["reverse-holofoil"]?.marketPrice
+  );
+  if (tcgMarket !== null) {
+    response.sources.push("tcgplayer");
+    response.tcgplayer = {
+      variants: {
+        normal: {
+          market: tcgMarket,
+          low: firstNumber(tcgplayer.normal?.lowPrice, tcgplayer.holofoil?.lowPrice),
+          mid: firstNumber(tcgplayer.normal?.midPrice, tcgplayer.holofoil?.midPrice),
+          high: firstNumber(tcgplayer.normal?.highPrice, tcgplayer.holofoil?.highPrice),
+        },
+      },
+      currency: "USD",
+      updatedAt: payload.updated || null,
+      source: "tcgplayer",
+    };
+  }
+
+  return response.sources.length ? response : null;
+}
+
 const getTcgdexLocale = (value) => {
   const n = String(value || "EN").toUpperCase();
   if (n === "JP") return "ja";
@@ -943,69 +1343,6 @@ const getScryfallLang = (value) => {
   if (n === "PT") return "pt";
   return "en";
 };
-
-async function enrichPokemonSetReleaseDates(sets = [], lang = "EN") {
-  const input = Array.isArray(sets) ? sets : [];
-  if (!input.length) return input;
-
-  const allHaveDates = input.every((set) => String(set?.releaseDate || "").trim());
-  if (allHaveDates) return input;
-
-  const locale = getTcgdexLocale(lang);
-  let providerSets;
-
-  try {
-    let response = await fetch(`https://api.tcgdex.net/v2/${locale}/sets/`);
-    if (!response.ok && locale !== "en") response = await fetch("https://api.tcgdex.net/v2/en/sets/");
-    if (response.ok) providerSets = await response.json();
-  } catch {
-    providerSets = [];
-  }
-
-  const releaseDateByCode = new Map();
-  for (const set of providerSets || []) {
-    const code = String(set?.id || "").trim().toLowerCase();
-    const date = formatReleaseDate(set?.releaseDate);
-    if (code && date) releaseDateByCode.set(code, date);
-  }
-
-  const missingCodes = [];
-  for (const set of input) {
-    if (formatReleaseDate(set?.releaseDate)) continue;
-    const code = String(set?.code || set?.id || "").trim().toLowerCase();
-    if (!code || releaseDateByCode.has(code)) continue;
-    missingCodes.push(code);
-  }
-
-  const CONCURRENCY = 8;
-  async function fetchSetDetail(code) {
-    try {
-      let detailResponse = await fetch(`https://api.tcgdex.net/v2/${locale}/sets/${encodeURIComponent(code)}`);
-      if (!detailResponse.ok && locale !== "en") {
-        detailResponse = await fetch(`https://api.tcgdex.net/v2/en/sets/${encodeURIComponent(code)}`);
-      }
-      if (!detailResponse.ok) return;
-      const detail = await detailResponse.json();
-      const detailDate = formatReleaseDate(detail?.releaseDate);
-      if (detailDate) releaseDateByCode.set(code, detailDate);
-    } catch {
-      // ignore
-    }
-  }
-
-  for (let i = 0; i < missingCodes.length; i += CONCURRENCY) {
-    const chunk = missingCodes.slice(i, i + CONCURRENCY);
-    await Promise.all(chunk.map(fetchSetDetail));
-  }
-
-  return input.map((set) => {
-    const existingDate = formatReleaseDate(set?.releaseDate);
-    if (existingDate) return { ...set, releaseDate: existingDate };
-    const code = String(set?.code || set?.id || "").trim().toLowerCase();
-    const fallbackDate = releaseDateByCode.get(code) || "";
-    return fallbackDate ? { ...set, releaseDate: fallbackDate } : set;
-  });
-}
 
 // ── Normalization ──────────────────────────────────────────────────────────────
 
@@ -1200,7 +1537,7 @@ function isStrongSearchCardMatch(card, query = "", score = 0) {
 
 // ── Scan helpers ───────────────────────────────────────────────────────────────
 
-const ANTHROPIC_MODEL   = process.env.ANTHROPIC_SCAN_MODEL || "claude-opus-4-5";
+const ANTHROPIC_MODEL   = process.env.ANTHROPIC_SCAN_MODEL || "claude-haiku-4-5";
 const ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages";
 const VISION_PROMPT = [
   "You are an expert trading card identifier.",
@@ -1453,8 +1790,10 @@ async function resolvePokemonByHints({ setCodes = [], numbers = [], lang = "EN" 
   return results;
 }
 
-async function searchCardsByGameFromCatalog(q, game = "MTG") {
+async function searchCardsByGameFromCatalog(q, game = "MTG", requestedLanguage = "EN") {
   const gameKey = toCatalogGameKey(game);
+  const languageCandidates = getCatalogLanguageCandidates(requestedLanguage);
+  const languageUpperCandidates = languageCandidates.variantUpper;
   const normalized = normalizeScoreText(q);
   const compact = compactScoreText(q);
   if (!normalized) return [];
@@ -1478,29 +1817,34 @@ async function searchCardsByGameFromCatalog(q, game = "MTG") {
       const card = await CatalogCard.findOne({ oracleKey: printing.oracleKey }).lean();
       if (card) {
         const setDoc = await CatalogSet.findOne({ setKey: printing.setKey }).lean();
-        const variant = await CatalogVariant.findOne({ printingKey: printing.printingKey, language: "en" }).lean() || {};
-        const locImage = getLocalizedText(card.imageUrls, "en") || "";
+        const variant = await CatalogVariant.findOne({
+          printingKey: printing.printingKey,
+          language: { $in: languageUpperCandidates },
+        }).lean() || {};
+        const languageLower = String(variant.language || languageCandidates.requestedLower || "en").toLowerCase();
+        const languageUpper = String(variant.language || languageUpperCandidates[0] || "EN").toUpperCase();
+        const locImage = getLocalizedText(card.imageUrls, languageLower) || getLocalizedText(card.imageUrls, "en") || "";
         const imageUrl = variant.imageOverride?.normal || variant.imageOverride?.large || printing.images?.normal || locImage || "";
         const apiIdBase = resolveCatalogProviderApiId({ card, printing }) || printing.printingKey || card.oracleKey || "";
         const variantTag = [variant.finish, variant.rarity, variant.edition, variant.artVersion]
           .map(v => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""))
           .filter(Boolean).join("-");
-        const apiId = variant.variantKey ? `${apiIdBase}@EN${variantTag ? `|${variantTag}` : ""}` : apiIdBase;
+        const apiId = variant.variantKey ? `${apiIdBase}@${languageUpper}${variantTag ? `|${variantTag}` : ""}` : apiIdBase;
 
         return [{
           apiId,
           oracleId: card.oracleKey || "",
           englishName: getLocalizedText(card.names, "en") || card.canonicalName || "",
-          name: getLocalizedText(card.names, "en") || card.canonicalName || "",
+          name: getLocalizedText(card.names, languageLower) || getLocalizedText(card.names, "en") || card.canonicalName || "",
           set: setDoc?.setName || "",
           setCode: setDoc?.setCode || "",
           game,
-          language: "EN",
+          language: languageUpper,
           imageUrl,
           typeLine: printing.metadata?.typeLine || card.cardType || "",
           rarity: variant.rarity || card.rarityHint || "",
           number: printing.number || "",
-          description: getLocalizedText(card.effects, "en") || "",
+          description: getLocalizedText(card.effects, languageLower) || getLocalizedText(card.effects, "en") || "",
           marketPrice: null,
           marketPriceCurrency: "",
           marketPriceSource: "",
@@ -1523,29 +1867,34 @@ async function searchCardsByGameFromCatalog(q, game = "MTG") {
       const card = await CatalogCard.findOne({ oracleKey: printing.oracleKey }).lean();
       if (card) {
         const setDoc = await CatalogSet.findOne({ setKey: printing.setKey }).lean();
-        const variant = await CatalogVariant.findOne({ printingKey: printing.printingKey, language: 'en' }).lean() || {};
-        const locImage = getLocalizedText(card.imageUrls, 'en') || '';
+        const variant = await CatalogVariant.findOne({
+          printingKey: printing.printingKey,
+          language: { $in: languageUpperCandidates },
+        }).lean() || {};
+        const languageLower = String(variant.language || languageCandidates.requestedLower || 'en').toLowerCase();
+        const languageUpper = String(variant.language || languageUpperCandidates[0] || 'EN').toUpperCase();
+        const locImage = getLocalizedText(card.imageUrls, languageLower) || getLocalizedText(card.imageUrls, 'en') || '';
         const imageUrl = variant.imageOverride?.normal || variant.imageOverride?.large || printing.images?.normal || locImage || '';
         const apiIdBase = resolveCatalogProviderApiId({ card, printing }) || printing.printingKey || card.oracleKey || '';
         const variantTag = [variant.finish, variant.rarity, variant.edition, variant.artVersion]
           .map(v => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
           .filter(Boolean).join('-');
-        const apiId = variant.variantKey ? `${apiIdBase}@EN${variantTag ? `|${variantTag}` : ''}` : apiIdBase;
+        const apiId = variant.variantKey ? `${apiIdBase}@${languageUpper}${variantTag ? `|${variantTag}` : ''}` : apiIdBase;
 
         return [{
           apiId,
           oracleId: card.oracleKey || '',
           englishName: getLocalizedText(card.names, 'en') || card.canonicalName || '',
-          name: getLocalizedText(card.names, 'en') || card.canonicalName || '',
+          name: getLocalizedText(card.names, languageLower) || getLocalizedText(card.names, 'en') || card.canonicalName || '',
           set: setDoc?.setName || '',
           setCode: setDoc?.setCode || '',
           game,
-          language: 'EN',
+          language: languageUpper,
           imageUrl,
           typeLine: printing.metadata?.typeLine || card.cardType || '',
           rarity: variant.rarity || card.rarityHint || '',
           number: printing.number || '',
-          description: getLocalizedText(card.effects, 'en') || '',
+          description: getLocalizedText(card.effects, languageLower) || getLocalizedText(card.effects, 'en') || '',
           marketPrice: null,
           marketPriceCurrency: '',
           marketPriceSource: '',
@@ -1580,7 +1929,10 @@ async function searchCardsByGameFromCatalog(q, game = "MTG") {
   const printingKeys = printings.map(printing => printing.printingKey).filter(Boolean);
   const setKeys = Array.from(new Set(printings.map(printing => printing.setKey).filter(Boolean)));
   const [variants, sets] = await Promise.all([
-    CatalogVariant.find({ printingKey: { $in: printingKeys } }).limit(1200).lean(),
+    CatalogVariant.find({
+      printingKey: { $in: printingKeys },
+      language: { $in: languageUpperCandidates },
+    }).limit(1200).lean(),
     CatalogSet.find({ setKey: { $in: setKeys } }).lean(),
   ]);
 
@@ -1653,12 +2005,12 @@ async function searchCardsByGameFromCatalog(q, game = "MTG") {
 
 // ── Main search function ───────────────────────────────────────────────────────
 
-async function searchCardsByGame(q, game = "MTG") {
+async function searchCardsByGame(q, game = "MTG", requestedLanguage = "EN") {
   if (!String(q || "").trim()) return [];
   try {
     if (CATALOG_SEARCH_READS_ENABLED) {
       try {
-        const catalogResults = await searchCardsByGameFromCatalog(q, game);
+        const catalogResults = await searchCardsByGameFromCatalog(q, game, requestedLanguage);
         if (catalogResults.length) {
           console.log(`[search] catalog hit q="${q}" game=${game} total=${catalogResults.length}`);
           return catalogResults;
@@ -2047,7 +2399,7 @@ async function searchCardsByGame(q, game = "MTG") {
       return [];
     }
 
-    return results;
+    return filterCardsByRequestedLanguage(results, requestedLanguage);
   } catch (err) {
     throw err;
   }
@@ -2058,7 +2410,8 @@ async function searchCardsByGame(q, game = "MTG") {
 // ─────────────────────────────────────────────────────────────────────────────
 
 router.get("/api/search-card", async (req, res) => {
-  const { q = "", game = "MTG", allGames = "false", limit = "", offset = "" } = req.query;
+  const { q = "", game = "MTG", allGames = "false", lang = "EN", limit = "", offset = "" } = req.query;
+  const langUpper = String(lang || "EN").toUpperCase();
   if (!q.trim()) return res.json([]);
 
   const parsedLimit    = Number(limit);
@@ -2068,7 +2421,7 @@ router.get("/api/search-card", async (req, res) => {
     ? Math.max(1, Math.min(2000, Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 120))
     : Infinity;
   const allGamesEnabled = String(allGames).toLowerCase() === "true";
-  const cacheKey = `${String(q).trim().toLowerCase()}|${String(game)}|${allGamesEnabled ? "all" : "single"}|full`;
+  const cacheKey = `${String(q).trim().toLowerCase()}|${String(game)}|${langUpper}|${allGamesEnabled ? "all" : "single"}|full`;
 
   const sendPage = (fullList) => {
     if (!wantsPagination) return res.json(fullList);
@@ -2086,7 +2439,7 @@ router.get("/api/search-card", async (req, res) => {
     if (allGamesEnabled) {
       const gamesToSearch = ["MTG", "Pokémon", "Lorcana", "Riftbound", "One Piece"];
       const merged = new Map();
-      const settledResults = await Promise.allSettled(gamesToSearch.map(g => searchCardsByGame(q, g)));
+      const settledResults = await Promise.allSettled(gamesToSearch.map(g => searchCardsByGame(q, g, langUpper)));
       settledResults.forEach((state, idx) => {
         if (state.status !== "fulfilled") return;
         const g = gamesToSearch[idx];
@@ -2139,7 +2492,7 @@ router.get("/api/search-card", async (req, res) => {
       return sendPage(ranked);
     }
 
-    const results = await searchCardsByGame(q, game);
+    const results = await searchCardsByGame(q, game, langUpper);
     const isCjkQuery = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff66-\uff9f]/.test(String(q));
     const scored = (results || []).map(card => ({ card, score: scoreSearchCardResult(card, q) }));
     const strong = scored.filter(item => isCjkQuery || isStrongSearchCardMatch(item.card, q, item.score)).sort((a, b) => b.score - a.score);
@@ -2199,8 +2552,24 @@ router.post("/api/scan-card", upload.single("image"), async (req, res) => {
   if (!apiKey) return res.status(503).json({ error: "Vision scanner not configured", detail: "ANTHROPIC_API_KEY is not set on the server." });
 
   try {
-    const mediaType   = detectImageMediaType(req.file.buffer, req.file.mimetype);
-    const base64Image = req.file.buffer.toString("base64");
+    // Resize to max 1024px on the longest side before sending to the vision API.
+    // Typical phone photos are 3–12MP; this alone cuts token count 4–8x.
+    const sharp = require("sharp");
+    const SCAN_MAX_PX = 1024;
+    let imageBuffer = req.file.buffer;
+    try {
+      const meta = await sharp(imageBuffer).metadata();
+      if ((meta.width || 0) > SCAN_MAX_PX || (meta.height || 0) > SCAN_MAX_PX) {
+        imageBuffer = await sharp(imageBuffer)
+          .resize(SCAN_MAX_PX, SCAN_MAX_PX, { fit: "inside", withoutEnlargement: true })
+          .jpeg({ quality: 85 })
+          .toBuffer();
+      }
+    } catch {
+      // If sharp fails (e.g. unsupported format) fall back to the original buffer
+    }
+    const mediaType   = detectImageMediaType(imageBuffer, req.file.mimetype);
+    const base64Image = imageBuffer.toString("base64");
     const extractions = await extractCardsWithAnthropic({ apiKey, base64Image, mediaType, hintedGame: game || "" });
     const gamesToSearch = ["MTG", "Pokémon", "Lorcana", "Riftbound", "One Piece"];
 
@@ -2320,16 +2689,30 @@ router.post("/api/scan-feedback", async (req, res) => {
 router.get("/api/sets", async (req, res) => {
   const { game = "MTG", lang = "EN", sort = "code", q: query = "" } = req.query;
   const langUpper = String(lang || "EN").toUpperCase();
+  const cacheKey = buildSetListCacheKey({ game, langUpper, sort, query });
+  const pokemonGame = isPokemonGame(game);
+
+  const cachedSets = getSetListCache(cacheKey);
+  if (cachedSets) {
+    if (!pokemonGame || hasCompletePokemonSetData(cachedSets)) {
+      return res.json(cachedSets);
+    }
+    setListCache.delete(cacheKey);
+    console.log(`[sets] evicted incomplete cache game=${game} lang=${langUpper} sort=${sort} query=${query}`);
+  }
+
   try {
+    const catalogSets = await loadSetsForResponse({ game, langUpper, sort, query });
+    if (catalogSets.length) {
+      console.log(`[sets] catalog hit game=${game} lang=${langUpper} sort=${sort} query=${query} total=${catalogSets.length}`);
+      if (!pokemonGame || hasCompletePokemonSetData(catalogSets)) {
+        setSetListCache(cacheKey, catalogSets);
+      } else {
+        console.log(`[sets] skipped cache for incomplete catalog payload game=${game} lang=${langUpper}`);
+      }
+      return res.json(catalogSets);
+    }
     if (CATALOG_SET_READS_ENABLED) {
-      let catalogSets = await loadCatalogSets({ game: String(game || "MTG"), lang: langUpper, sort, query });
-      if (String(game || "").trim().toLowerCase() === "pokémon" || String(game || "").trim().toLowerCase() === "pokemon") {
-        catalogSets = await enrichPokemonSetReleaseDates(catalogSets, langUpper);
-      }
-      if (catalogSets.length) {
-        console.log(`[sets] catalog hit game=${game} lang=${langUpper} sort=${sort} query=${query} total=${catalogSets.length}`);
-        return res.json(catalogSets);
-      }
       console.log(`[sets] catalog miss game=${game}; falling back to provider APIs`);
     }
 
@@ -2352,9 +2735,14 @@ router.get("/api/sets", async (req, res) => {
       if (r.ok) {
         const data = await r.json();
         sets = (data || []).map(set => normalizeSetItem({
-          id: set.id, name: set.name, code: set.id,
+          id: set.id, name: getPokemonSetDisplayName(set.id, set.name), code: set.id,
           logo: set.logo, releaseDate: set.releaseDate, cardCount: set.cardCount,
         }, game, langUpper));
+        sets = sets.filter((set) => !isPokemonPocketSet({
+          setCode: set?.code,
+          setLogo: set?.iconUrl,
+          setName: set?.name,
+        }));
         sets = sets.map(s => ({ ...s, englishName: s.name }));
       }
     } else if (game === "Lorcana") {
@@ -2397,10 +2785,6 @@ router.get("/api/sets", async (req, res) => {
       }
     }
 
-    // ──────────────────────────────────────────────────────────────────────────
-    // Filter provider sets by actual variant existence in the requested language
-    // (only if the game has variant data in the catalog)
-    // ──────────────────────────────────────────────────────────────────────────
     if (sets.length) {
       const gameKey = toCatalogGameKey(game);
       const printingKeys = await CatalogVariant.distinct("printingKey", { game: gameKey, language: langUpper });
@@ -2422,6 +2806,11 @@ router.get("/api/sets", async (req, res) => {
       }
     }
 
+    if (!pokemonGame || hasCompletePokemonSetData(sets)) {
+      setSetListCache(cacheKey, sets);
+    } else {
+      console.log(`[sets] skipped cache for incomplete provider payload game=${game} lang=${langUpper}`);
+    }
     res.json(sets);
   } catch (err) {
     console.error(`[sets] error game=${game}:`, err.message);
@@ -2474,6 +2863,17 @@ router.get("/api/set-cards", async (req, res) => {
       }
       if (r.ok) {
         const data = await r.json();
+        await persistCatalogSetMetadata({
+          game,
+          setCode: firstNonEmpty(data?.id, setRef),
+          setName: getPokemonSetDisplayName(
+            firstNonEmpty(data?.id, setRef),
+            firstNonEmpty(data?.name, setName)
+          ),
+          setLogo: data?.logo ? `${data.logo}.webp` : "",
+          releaseDate: firstNonEmpty(data?.releaseDate, data?.release_date),
+          language: pokemonImageLanguage,
+        });
         cards = (data.cards || []).map(c => normalizeCardItem({
           id: c.id, name: c.name, set: c.set?.name, setCode: c.set?.id,
           tcgplayer: c.tcgplayer, cardmarket: c.cardmarket,
@@ -2499,7 +2899,6 @@ router.get("/api/set-cards", async (req, res) => {
       if (r.ok) {
         const data   = await r.json();
         const cardList = Array.isArray(data) ? data : (data.data || []);
-        console.log(c.price);
         cards = cardList.map(c => normalizeCardItem({
           id: c.id, card_id: c.card_id, card_set_id: c.card_set_id,
           name: c.name, card_name: c.card_name,
@@ -2533,7 +2932,14 @@ router.get("/api/card-prices", async (req, res, next) => {
 
   try {
     const variants = await loadCardPriceVariants({ game, name, apiId, setCode });
-    if (!variants.length) return next();
+    if (!variants.length) {
+      if (game === "Pokémon" || game === "Pokemon") {
+        const languageFromApiId = String(apiId || "").match(/@([A-Z]{2,3})/i)?.[1] || "EN";
+        const providerFallback = await loadPokemonProviderPriceSources({ apiId, language: languageFromApiId });
+        if (providerFallback) return res.json(providerFallback);
+      }
+      return next();
+    }
 
     const historySource = buildCardPriceHistorySource(variants);
     const snapshotSources = buildCardPriceSnapshotSources(variants);
@@ -2549,11 +2955,19 @@ router.get("/api/card-prices", async (req, res, next) => {
       response[sourceName] = payload;
     }
 
+    if (!response.sources.length && (game === "Pokémon" || game === "Pokemon")) {
+      const languageFromApiId = String(apiId || "").match(/@([A-Z]{2,3})/i)?.[1] || "EN";
+      const providerFallback = await loadPokemonProviderPriceSources({ apiId, language: languageFromApiId });
+      if (providerFallback) return res.json(providerFallback);
+    }
+
     return res.json(response.sources.length ? response : { sources: [] });
   } catch (err) {
     console.error(`[card-prices] error game=${game} name="${name}" apiId="${apiId}" setCode="${setCode}":`, err.message);
     return res.json({ sources: [] });
   }
 });
+
+scheduleSetListPrewarm();
 
 module.exports = router;

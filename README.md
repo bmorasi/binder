@@ -94,7 +94,7 @@ Free tier limits: 15 requests/minute. The server returns a clear message if rate
 # Generate a device link code for a userId
 node scripts/generate-link-code.js <userId>
 
-# Backfill development catalog from provider APIs (legacy path)
+# Backfill development catalog from provider APIs (deprecated alias; forwards to sync)
 npm run fetch:catalog:dev
 
 # Sync development catalog (recommended path; upsert/skip unchanged)
@@ -117,6 +117,9 @@ npm run dataset:build:public -- --games="MTG,Pokémon,Lorcana,One Piece,Riftboun
 
 # Push catalog dev -> production (safe: dry-run first)
 npm run push:catalog:prod -- --dry-run --since-hours=48 --batch-size=500 --collections=catalog_sets,catalog_cards,catalog_printings,catalog_variants
+
+# Compact existing catalog storage (trim history + remove empty placeholders)
+npm run compact:catalog:dev -- --games="onepiece" --price-history-limit=30 --dry-run
 ```
 
 ### Catalog refresh order (development)
@@ -173,7 +176,7 @@ Price note:
 
 Notes:
 - `sync:catalog:dev` is the recommended refresh command because it upserts and reports inserted/updated/unchanged stats.
-- `fetch:catalog:dev` is still available for targeted backfill/testing runs.
+- `fetch:catalog:dev` is deprecated and now forwards to `sync:catalog:dev` for backward compatibility.
 - `migrate:catalog:dev` is intended for legacy-to-catalog migration, not routine provider refreshes.
 - One Piece catalog ingest now preserves variant labels and reprint metadata. Variants are grouped by appearance set plus print code, so chase reprints (for example SP/TR cards printed in a later set) stay in the set they appear in while retaining their origin set as metadata.
 - For direct script calls, `collectOnePiece(0, 0)` returns zero rows because the helper treats `0` literally. The wrapper scripts convert `0` to unlimited before invoking collectors.
