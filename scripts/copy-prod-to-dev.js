@@ -51,8 +51,8 @@ function assertNotSameCluster(src, dst, label) {
 
 // ─── Copy one cluster ─────────────────────────────────────────────────────────
 async function copyCluster({ label, src, dst }) {
-  if (!src) { console.warn(`⚠️  [${label}] Source URI not set — skipping.`); return; }
-  if (!dst) { console.warn(`⚠️  [${label}] Dev URI not set — skipping.`); return; }
+  if (!src) { console.warn(`⚠️  [${label}] Source URI not set - skipping.`); return; }
+  if (!dst) { console.warn(`⚠️  [${label}] Dev URI not set - skipping.`); return; }
 
   assertNotSameCluster(src, dst, label);
 
@@ -76,7 +76,7 @@ async function copyCluster({ label, src, dst }) {
     process.stdout.write(`   ${name.padEnd(24)} ${String(docs.length).padStart(6)} docs  `);
 
     if (DRY_RUN) {
-      console.log("(dry-run — skipped)");
+      console.log("(dry-run - skipped)");
       continue;
     }
 
@@ -103,8 +103,8 @@ async function copyCluster({ label, src, dst }) {
 // ─── Main ─────────────────────────────────────────────────────────────────────
 (async () => {
   console.log("\n══════════════════════════════════════════════════════════");
-  console.log("  copy-prod-to-dev  —  mirror production → dev");
-  if (DRY_RUN) console.log("  ⚠️  DRY RUN — no data will be written");
+  console.log("  copy-prod-to-dev  -  mirror production → dev");
+  if (DRY_RUN) console.log("  ⚠️  DRY RUN - no data will be written");
   console.log("══════════════════════════════════════════════════════════");
 
   for (const pair of CLUSTER_PAIRS) {

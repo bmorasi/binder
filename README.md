@@ -9,7 +9,7 @@ A real-time TCG card collection tracker. Track your collection and wishlist, sha
 * **Real-time**: MongoDB Change Streams + Socket.io
 * **Frontend**: React (served as a static file from Express)
 * **Storage**: Cloudflare R2 (profile pictures, post images)
-* **AI Vision**: Google Gemini (card scanner — currently in mock mode)
+* **AI Vision**: Google Gemini (card scanner - currently in mock mode)
 * **Charts**: Chart.js 4.4.4 (CDN, price trend visualization)
 
 ## How real-time sync works
@@ -42,7 +42,7 @@ User adds card → REST API → MongoDB insert
 | **List management** | Confirm-before-delete with 5s undo toast for lists |
 | **AI Card Scanner** | Upload or capture a card photo; Gemini vision identifies the card across all games. Currently in mock/WIP mode. |
 | **Camera capture** | Scanner supports direct camera capture (getUserMedia) with front/back flip, plus mobile file-capture fallback |
-| **Themes** | 14 selectable themes: Obsidian Gold, Ivory Mint, Forest Atlas, Sunset Ember, Aurora Drift, Graphite Glow, Rosewood Dust, Glacier Tide, Lavender Dream, Mint Breeze, Peach Blossom, Sky Horizon, Lilac Whisper, Sage Meadow — plus fully custom color editor |
+| **Themes** | 14 selectable themes: Obsidian Gold, Ivory Mint, Forest Atlas, Sunset Ember, Aurora Drift, Graphite Glow, Rosewood Dust, Glacier Tide, Lavender Dream, Mint Breeze, Peach Blossom, Sky Horizon, Lilac Whisper, Sage Meadow - plus fully custom color editor |
 | **Audit logging** | Structured server-side logs for all card CRUD, search, scan, set, and pricing actions |
 
 ## Running the server
@@ -54,7 +54,7 @@ if ($p) { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue }
 node server.js
 ```
 
-> Use `node server.js` directly — avoid `npm start` to prevent port conflict issues.
+> Use `node server.js` directly - avoid `npm start` to prevent port conflict issues.
 
 ## Environment variables (`.env`)
 
@@ -70,11 +70,11 @@ node server.js
 | `R2_SECRET_ACCESS_KEY` | R2 secret key |
 | `R2_PUBLIC_URL` | Public base URL for R2 assets |
 
-> No API key is required for Pokémon card data — all Pokémon search, set, and pricing data is sourced from [TCGdex](https://tcgdex.dev) (free, no auth).
+> No API key is required for Pokémon card data - all Pokémon search, set, and pricing data is sourced from [TCGdex](https://tcgdex.dev) (free, no auth).
 
 ## AI Card Scanner
 
-The scanner uses **Google Gemini** (free tier, `gemini-2.0-flash`) as a backend proxy — the browser never calls Gemini directly, avoiding CORS issues.
+The scanner uses **Google Gemini** (free tier, `gemini-2.0-flash`) as a backend proxy - the browser never calls Gemini directly, avoiding CORS issues.
 
 Flow: `Browser → POST /api/scan-card → Gemini API → card search → results`
 
@@ -85,7 +85,7 @@ Free tier limits: 15 requests/minute. The server returns a clear message if rate
 ## Clients
 
 - Web app: current primary client in `public/`
-- Mobile app: Expo/React Native client in `mobile/` — full feature parity pass completed (see [MOBILE_WEB_PARITY.md](MOBILE_WEB_PARITY.md))
+- Mobile app: Expo/React Native client in `mobile/` - full feature parity pass completed (see [MOBILE_WEB_PARITY.md](MOBILE_WEB_PARITY.md))
 - Shared parity contract: see [MOBILE_WEB_PARITY.md](MOBILE_WEB_PARITY.md)
 
 ## Utility scripts

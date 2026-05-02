@@ -446,7 +446,7 @@
               <div className="field">
                 <label>Grading company</label>
                 <select value={form.gradingCompany || ''} onChange={e => f('gradingCompany', e.target.value)}>
-                  <option value="">— Select —</option>
+                  <option value="">- Select -</option>
                   {GRADING_COMPANIES.map(c => <option key={c} value={c}>{c}</option>)}
                 </select>
               </div>

@@ -690,7 +690,7 @@ function App() {
   function getCardTypeLabel(card) {
     const raw = String(card?.typeLine || '').trim();
     if (!raw) return '';
-    const base = raw.split(/\s[—-]\s/)[0] || raw;
+    const base = raw.split(/\s(?:\u2014|-)\s/)[0] || raw;
     return String(base || '').trim();
   }
 
@@ -711,20 +711,29 @@ function App() {
     return acc;
   }, {});
 
-  function createList() {
-    const name = newListName.trim();
+  function createListByName(rawName, options = {}) {
+    const name = String(rawName || '').trim();
     if (!name) return false;
     if (lists.some(l => l.name.toLowerCase() === name.toLowerCase())) {
       showToast('List already exists.', true);
-      return false;
+      return null;
     }
     const id = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `l_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
-    setManualLists(p => [...p, { id, name, isWishlist: false, isPrivate: newListPrivate }]);
+    const created = { id, name, isWishlist: false, isPrivate: !!options.isPrivate };
+    setManualLists(p => [...p, created]);
+    if (options.makeActive !== false) {
+      setActiveList(id);
+      setTargetList(id);
+    }
+    showToast(`Created list ${name}.`);
+    return created;
+  }
+
+  function createList() {
+    const created = createListByName(newListName, { isPrivate: newListPrivate, makeActive: true });
+    if (!created) return false;
     setNewListName('');
     setNewListPrivate(false);
-    setActiveList(id);
-    setTargetList(id);
-    showToast(`Created list ${name}.`);
     return true;
   }
 
@@ -1023,7 +1032,7 @@ function App() {
           onPreviewCard={(card) => { if (activeList) setTargetList(activeList); setPreviewCard(card); }}
         />
       )}
-      {previewCard && <CardDetailsModal card={previewCard} variants={previewVariants} onClose={() => { setPreviewCard(null); setPreviewVariants([]); }} lists={lists} allCards={cards} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} onRemoveCard={removeCardFromList} currency={currency} exchangeRates={exchangeRates} />}
+      {previewCard && <CardDetailsModal card={previewCard} variants={previewVariants} onClose={() => { setPreviewCard(null); setPreviewVariants([]); }} lists={lists} allCards={cards} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} onRemoveCard={removeCardFromList} onCreateList={createListByName} currency={currency} exchangeRates={exchangeRates} />}
       {shareOpen && <ShareModal listName={lists.find(l => l.id === activeList)?.name || ''} listId={activeList} itemCount={activeCards.length} onClose={() => setShareOpen(false)} manualLists={manualLists} />}
       {profileShareOpen && <ShareModal profile onClose={() => setProfileShareOpen(false)} manualLists={manualLists} nickname={nickname} />}
       {createListOpen && (

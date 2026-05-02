@@ -36,7 +36,7 @@ export default function ListCardsScreen() {
   function getCardTypeLabel(card: BinderCard) {
     const raw = String(card?.typeLine || '').trim();
     if (!raw) return '';
-    const base = raw.split(/\s[—-]\s/)[0] || raw;
+    const base = raw.split(/\s[--]\s/)[0] || raw;
     return String(base || '').trim();
   }
 
