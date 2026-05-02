@@ -4,12 +4,13 @@ const { Router } = require("express");
 const { Friend, FriendRequest, User, Card, ListModel } = require("../lib/db");
 const { areFriends, sortPair, listFriendIds, pushNotification } = require("../lib/social");
 const { publishRealtime } = require("../lib/realtimeBridge");
+const { resolveUserId } = require("../lib/auth");
 
 const router = Router();
 
 router.post("/api/friends/request", async (req, res) => {
   try {
-    const fromUserId = String(req.body.fromUserId || "").trim();
+    const fromUserId = resolveUserId(req);
     const toUserId   = String(req.body.toUserId   || "").trim();
     if (!fromUserId || !toUserId) return res.status(400).json({ error: "Missing user ids" });
     if (fromUserId === toUserId)  return res.status(400).json({ error: "Cannot friend yourself" });
@@ -42,7 +43,7 @@ router.post("/api/friends/request", async (req, res) => {
 router.post("/api/friends/respond", async (req, res) => {
   try {
     const requestId = String(req.body.requestId || "");
-    const userId    = String(req.body.userId    || "");
+    const userId    = resolveUserId(req);
     const accept    = !!req.body.accept;
     if (!requestId || !userId) return res.status(400).json({ error: "Missing parameters" });
 
@@ -82,8 +83,8 @@ router.post("/api/friends/respond", async (req, res) => {
 
 router.get("/api/friends", async (req, res) => {
   try {
-    const userId = String(req.query.userId || "");
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
     const friends   = await Friend.find({ $or: [{ userA: userId }, { userB: userId }] }).lean();
     const friendIds = friends.map(f => (f.userA === userId ? f.userB : f.userA));
     const users     = await User.find({ userId: { $in: friendIds } }).lean();
@@ -130,7 +131,7 @@ router.get("/api/friends/requests", async (req, res) => {
 
 router.delete("/api/friends/requests/:requestId", async (req, res) => {
   try {
-    const userId = String(req.query.userId || "");
+    const userId = resolveUserId(req);
     const doc    = await FriendRequest.findById(req.params.requestId);
     if (!doc) return res.status(404).json({ error: "Request not found" });
     if (doc.fromUserId !== userId && doc.toUserId !== userId) return res.status(403).json({ error: "Not allowed" });
@@ -143,7 +144,7 @@ router.delete("/api/friends/requests/:requestId", async (req, res) => {
 
 router.delete("/api/friends/:friendId", async (req, res) => {
   try {
-    const userId   = String(req.query.userId || "");
+    const userId   = resolveUserId(req);
     const friendId = req.params.friendId;
     if (!userId || !friendId) return res.status(400).json({ error: "Missing parameters" });
     const [a, b] = sortPair(userId, friendId);

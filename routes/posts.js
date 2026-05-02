@@ -5,6 +5,7 @@ const { Post, User, Friend, NotifPrefs, Impression, Card } = require("../lib/db"
 const { uploadToR2, deleteFromR2, postImageUpload } = require("../lib/r2");
 const { pushNotification, listFriendIds, attachAuthors } = require("../lib/social");
 const { publishRealtime } = require("../lib/realtimeBridge");
+const { resolveUserId } = require("../lib/auth");
 const {
   logFeedEvent,
   getUserWeights,
@@ -21,7 +22,7 @@ const router = Router();
 router.post("/api/posts/image", postImageUpload.single("image"), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
-    const userId = req.body.userId || "unknown";
+    const userId = resolveUserId(req);
     const ext    = path.extname(req.file.originalname) || ".jpg";
     const key    = `post-${userId}-${randomUUID()}${ext}`;
     const publicUrl = await uploadToR2(req.file.buffer, key, req.file.mimetype);
@@ -35,12 +36,12 @@ router.post("/api/posts/image", postImageUpload.single("image"), async (req, res
 
 router.post("/api/posts", async (req, res) => {
   try {
-    const userId   = String(req.body?.userId   || "").trim();
+    const userId   = resolveUserId(req);
     const text     = String(req.body?.text     || "").trim();
     const imageUrl = String(req.body?.imageUrl || "").trim();
     const cardRefRaw = req.body?.cardRef || null;
 
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
     if (!text && !imageUrl && !cardRefRaw) return res.status(400).json({ error: "Post is empty" });
     if (text.length > 4000) return res.status(400).json({ error: "Post text too long" });
 
@@ -86,8 +87,8 @@ router.post("/api/posts", async (req, res) => {
 
 router.get("/api/posts/feed", async (req, res) => {
   try {
-    const userId = String(req.query.userId || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
 
     const limit      = Math.min(100, Math.max(1, parseInt(String(req.query.limit || "50"), 10) || 50));
     const before     = req.query.before ? new Date(String(req.query.before)) : null;
@@ -206,9 +207,9 @@ router.get("/api/posts/feed", async (req, res) => {
 
 router.post("/api/posts/impressions", async (req, res) => {
   try {
-    const userId  = String(req.body?.userId  || "").trim();
+    const userId  = resolveUserId(req);
     const postIds = Array.isArray(req.body?.postIds) ? req.body.postIds : [];
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
     if (!postIds.length) return res.json({ logged: 0 });
     const unique = Array.from(new Set(postIds.map(id => String(id)).filter(Boolean))).slice(0, 200);
     if (!unique.length) return res.json({ logged: 0 });
@@ -231,7 +232,7 @@ router.post("/api/posts/impressions", async (req, res) => {
 
 router.post("/api/posts/feed-event", async (req, res) => {
   try {
-    const userId = String(req.body?.userId || "").trim();
+    const userId = resolveUserId(req);
     const postId = String(req.body?.postId || "").trim();
     const kind   = String(req.body?.kind   || "").trim();
     if (!userId || !postId || !kind) return res.status(400).json({ error: "Missing fields" });
@@ -277,8 +278,8 @@ router.get("/api/posts/user/:userId/replies", async (req, res) => {
 router.post("/api/posts/:postId/like", async (req, res) => {
   try {
     const postId = req.params.postId;
-    const userId = String(req.body?.userId || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
 
     // Attempt to like atomically – only succeeds if userId is not already present.
     const liked = await Post.findOneAndUpdate(
@@ -309,8 +310,8 @@ router.post("/api/posts/:postId/like", async (req, res) => {
 router.post("/api/posts/:postId/report", async (req, res) => {
   try {
     const postId = req.params.postId;
-    const userId = String(req.body?.userId || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
     const post = await Post.findById(postId);
     if (!post) return res.status(404).json({ error: "Post not found" });
     if (post.userId === userId) return res.status(400).json({ error: "Cannot report your own post" });
@@ -335,8 +336,8 @@ router.post("/api/posts/:postId/report", async (req, res) => {
 router.delete("/api/posts/:postId/report", async (req, res) => {
   try {
     const postId = req.params.postId;
-    const userId = String(req.body?.userId || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
     const post = await Post.findById(postId);
     if (!post) return res.status(404).json({ error: "Post not found" });
     post.reports       = post.reports.filter(id => id !== userId);
@@ -353,9 +354,9 @@ router.delete("/api/posts/:postId/report", async (req, res) => {
 router.post("/api/posts/:postId/comments", async (req, res) => {
   try {
     const postId = req.params.postId;
-    const userId = String(req.body?.userId || "").trim();
+    const userId = resolveUserId(req);
     const text   = String(req.body?.text   || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
     if (!text)   return res.status(400).json({ error: "Missing text" });
     if (text.length > 1000) return res.status(400).json({ error: "Comment too long" });
     const post = await Post.findById(postId);
@@ -383,8 +384,8 @@ router.post("/api/posts/:postId/comments", async (req, res) => {
 router.delete("/api/posts/:postId/comments/:commentId", async (req, res) => {
   try {
     const { postId, commentId } = req.params;
-    const userId = String(req.body?.userId || req.query.userId || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
     const post    = await Post.findById(postId);
     if (!post) return res.status(404).json({ error: "Post not found" });
     const comment = post.comments.id(commentId);
@@ -413,8 +414,8 @@ router.delete("/api/posts/:postId/comments/:commentId", async (req, res) => {
 router.post("/api/posts/:postId/comments/:commentId/restore", async (req, res) => {
   try {
     const { postId, commentId } = req.params;
-    const userId = String(req.body?.userId || req.query.userId || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
     const post    = await Post.findById(postId);
     if (!post) return res.status(404).json({ error: "Post not found" });
     const comment = post.comments.id(commentId);
@@ -444,8 +445,8 @@ router.post("/api/posts/:postId/comments/:commentId/restore", async (req, res) =
 router.delete("/api/posts/:postId", async (req, res) => {
   try {
     const postId = req.params.postId;
-    const userId = String(req.query.userId || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
     const post = await Post.findById(postId);
     if (!post) return res.status(404).json({ error: "Post not found" });
     if (post.userId !== userId) return res.status(403).json({ error: "Not your post" });

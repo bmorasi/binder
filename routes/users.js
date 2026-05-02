@@ -13,6 +13,7 @@ const {
   Notification,
 } = require("../lib/db");
 const { uploadToR2, listLogoUpload } = require("../lib/r2");
+const { resolveUserId } = require("../lib/auth");
 
 const router = Router();
 
@@ -131,8 +132,8 @@ async function cleanupLocalAccountData(userId) {
 
 router.post("/api/users/upsert", async (req, res) => {
   try {
-    const userId   = String(req.body.userId   || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId   = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
     const nickname       = String(req.body.nickname       || "").trim();
     const profilePicture = String(req.body.profilePicture || "");
     const user = await User.findOneAndUpdate(

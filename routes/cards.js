@@ -4,6 +4,7 @@ const { Router } = require("express");
 const { Card, ListModel, CardImageHash, CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = require("../lib/db");
 const { dhash: computeDhash, hammingDistance, THRESHOLD } = require("../lib/phash");
 const { toCatalogGameKey, getLocalizedText } = require("../lib/catalogKeys");
+const { resolveUserId } = require("../lib/auth");
 
 const router = Router();
 
@@ -248,8 +249,8 @@ function ensureCardIdentity(input = {}) {
 
 router.get("/api/cards", async (req, res) => {
   try {
-    const userId = String(req.query.userId || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
     const filter = { userId };
     if (req.query.listId) filter.listId = req.query.listId;
     else if (req.query.list) filter.list = req.query.list;
@@ -264,28 +265,30 @@ router.get("/api/cards", async (req, res) => {
 
 router.post("/api/cards", async (req, res) => {
   try {
-    if (!req.body.userId) return res.status(400).json({ error: "Missing userId" });
-    const payload = ensureCardIdentity(req.body);
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
+    const payload = ensureCardIdentity({ ...req.body, userId });
     const card = await Card.create(payload);
-    console.log(`[cards] POST userId=${req.body.userId} name="${req.body.name}" game=${req.body.game} id=${card._id}`);
+    console.log(`[cards] POST userId=${userId} name="${req.body.name}" game=${req.body.game} id=${card._id}`);
     res.status(201).json(card);
   } catch (err) {
-    console.error(`[cards] POST error userId=${req.body?.userId}:`, err.message);
+    console.error(`[cards] POST error:`, err.message);
     res.status(400).json({ error: err.message });
   }
 });
 
 router.put("/api/cards/:id", async (req, res) => {
   try {
-    if (!req.body.userId) return res.status(400).json({ error: "Missing userId" });
-    const payload = ensureCardIdentity(req.body);
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
+    const payload = ensureCardIdentity({ ...req.body, userId });
     const card = await Card.findOneAndUpdate(
-      { _id: req.params.id, userId: req.body.userId },
+      { _id: req.params.id, userId },
       payload,
       { new: true, runValidators: true }
     );
     if (!card) return res.status(404).json({ error: "Card not found" });
-    console.log(`[cards] PUT id=${req.params.id} userId=${req.body.userId} name="${card.name}"`);
+    console.log(`[cards] PUT id=${req.params.id} userId=${userId} name="${card.name}"`);
     res.json(card);
   } catch (err) {
     console.error(`[cards] PUT error id=${req.params.id}:`, err.message);
@@ -295,8 +298,8 @@ router.put("/api/cards/:id", async (req, res) => {
 
 router.delete("/api/cards/:id", async (req, res) => {
   try {
-    const userId = String(req.query.userId || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
     const card = await Card.findOneAndDelete({ _id: req.params.id, userId });
     if (!card) return res.status(404).json({ error: "Card not found" });
     console.log(`[cards] DELETE id=${req.params.id} userId=${userId} name="${card.name}"`);
