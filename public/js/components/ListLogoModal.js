@@ -36,7 +36,7 @@ function ListLogoModal({ list, cards = [], onClose, onSave, saving }) {
   return (
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal">
-        <h2>List logo — {list?.name}</h2>
+        <h2>List logo - {list?.name}</h2>
 
         {currentLogo && (
           <div className="field">

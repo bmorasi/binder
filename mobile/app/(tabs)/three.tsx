@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+﻿import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { BinderApi, BinderCard, SharedWishlist } from '@/lib/api';
@@ -11,7 +11,7 @@ type ShareGenerateType = 'snapshot' | 'live' | 'profile';
 
 const CARDMARKET_GAME_PATH: Record<string, string> = {
   MTG: 'Magic',
-  'Pokémon': 'Pokemon',
+  'PokÃ©mon': 'Pokemon',
   Lorcana: 'Lorcana',
   Riftbound: 'riftbound',
   'One Piece': 'OnePiece',
@@ -166,8 +166,8 @@ export default function SharedScreen() {
           <View style={{ flex: 1 }}>
             <Text style={styles.headerTitle}>Shared Wishlist</Text>
             <Text style={styles.headerSubtitle}>
-              {shared.code} • {cardCount} cards • {createdDate}
-              {isLive ? ' • 🔴 Live' : ''}
+              {shared.code} â€¢ {cardCount} cards â€¢ {createdDate}
+              {isLive ? ' â€¢ ðŸ”´ Live' : ''}
             </Text>
           </View>
           <Pressable style={styles.closeBtn} onPress={() => {
@@ -176,7 +176,7 @@ export default function SharedScreen() {
             setShared(null);
             setCode('');
           }}>
-            <Text style={styles.closeBtnText}>✕</Text>
+            <Text style={styles.closeBtnText}>âœ•</Text>
           </Pressable>
         </View>
 
@@ -187,14 +187,14 @@ export default function SharedScreen() {
                 <Image source={{ uri: card.imageUrl }} style={styles.cardImage} />
               ) : (
                 <View style={styles.cardImagePlaceholder}>
-                  <Text style={styles.cardImagePlaceholderText}>♠</Text>
+                  <Text style={styles.cardImagePlaceholderText}>â™ </Text>
                 </View>
               )}
               <View style={styles.cardBody}>
                 <Text style={styles.cardName} numberOfLines={2}>
                   {card.name}
                 </Text>
-                <Text style={styles.cardSet}>{[card.game, card.set].filter(Boolean).join(' • ')}</Text>
+                <Text style={styles.cardSet}>{[card.game, card.set].filter(Boolean).join(' â€¢ ')}</Text>
                 <View style={styles.tagRow}>
                   {card.language && card.language !== 'EN' && (
                     <View style={styles.tag}>
@@ -208,7 +208,7 @@ export default function SharedScreen() {
                   )}
                   {card.foil && (
                     <View style={styles.tag}>
-                      <Text style={styles.tagText}>✦ Foil</Text>
+                      <Text style={styles.tagText}>âœ¦ Foil</Text>
                     </View>
                   )}
                   {card.priority && (
@@ -219,7 +219,7 @@ export default function SharedScreen() {
                           card.priority === 'high' ? styles.tagHighText : card.priority === 'medium' ? styles.tagMedText : styles.tagLowText,
                         ]}
                       >
-                        {card.priority === 'high' ? '● High' : card.priority === 'medium' ? '◎ Med' : '○ Low'}
+                        {card.priority === 'high' ? 'â- High' : card.priority === 'medium' ? 'â-Ž Med' : 'â-‹ Low'}
                       </Text>
                     </View>
                   )}
@@ -231,10 +231,10 @@ export default function SharedScreen() {
                 )}
                 <View style={styles.cardLinks}>
                   <Pressable onPress={() => openUrl(getCardmarketUrl(card))}>
-                    <Text style={styles.cardLinkText}>Cardmarket ↗</Text>
+                    <Text style={styles.cardLinkText}>Cardmarket â†-</Text>
                   </Pressable>
                   <Pressable onPress={() => openUrl(getEbayUrl(card))}>
-                    <Text style={styles.cardLinkText}>eBay Sold ↗</Text>
+                    <Text style={styles.cardLinkText}>eBay Sold â†-</Text>
                   </Pressable>
                 </View>
               </View>
@@ -249,13 +249,13 @@ export default function SharedScreen() {
     return (
       <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
         <View style={styles.centerContent}>
-          <Text style={styles.icon}>✓</Text>
+          <Text style={styles.icon}>âœ“</Text>
           <Text style={styles.title}>Share Code Generated</Text>
           <View style={styles.codeBox}>
             <Text style={styles.code}>{generatedCode}</Text>
           </View>
           <Pressable style={styles.loadBtn} onPress={copyCode}>
-            <Text style={styles.loadBtnText}>{copied ? '✓ Copied!' : 'Copy Code'}</Text>
+            <Text style={styles.loadBtnText}>{copied ? 'âœ“ Copied!' : 'Copy Code'}</Text>
           </Pressable>
           <Pressable
             style={[styles.loadBtn, { backgroundColor: '#666' }]}
@@ -294,7 +294,7 @@ export default function SharedScreen() {
 
       {mode === 'view' ? (
         <View style={styles.centerContent}>
-          <Text style={styles.icon}>♦</Text>
+          <Text style={styles.icon}>â™¦</Text>
           <Text style={styles.title}>View a Shared Wishlist</Text>
           <Text style={styles.subtitle}>Enter the code someone shared with you</Text>
 
@@ -320,7 +320,7 @@ export default function SharedScreen() {
         </View>
       ) : (
         <View style={styles.centerContent}>
-          <Text style={styles.icon}>✎</Text>
+          <Text style={styles.icon}>âœŽ</Text>
           <Text style={styles.title}>Create a Share Code</Text>
           <Text style={styles.subtitle}>Share your wishlist with others</Text>
 
@@ -362,7 +362,7 @@ export default function SharedScreen() {
                     shareType === 'snapshot' && styles.typeButtonTextActive,
                   ]}
                 >
-                  📷 Read-only
+                  ðŸ“· Read-only
                 </Text>
               </Pressable>
               <Pressable
@@ -378,7 +378,7 @@ export default function SharedScreen() {
                     shareType === 'live' && styles.typeButtonTextActive,
                   ]}
                 >
-                  ✏️ Live
+                  âœï¸ Live
                 </Text>
               </Pressable>
               <Pressable
@@ -394,7 +394,7 @@ export default function SharedScreen() {
                     shareType === 'profile' && styles.typeButtonTextActive,
                   ]}
                 >
-                  👤 Profile
+                  ðŸ‘¤ Profile
                 </Text>
               </Pressable>
             </View>
@@ -479,3 +479,4 @@ const styles = StyleSheet.create({
   codeBox: { backgroundColor: '#1b2030', borderWidth: 1, borderColor: '#2a3146', borderRadius: 8, padding: 16, marginBottom: 20, width: '100%' },
   code: { color: '#fff2d9', fontSize: 18, fontWeight: '700', letterSpacing: 2, textAlign: 'center', fontFamily: 'monospace' },
 });
+

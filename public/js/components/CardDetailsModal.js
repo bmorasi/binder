@@ -1,5 +1,7 @@
-function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists = [], defaultListId = '', onAddCard, onRemoveCard, currency = 'usd', exchangeRates = null }) {
+function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists = [], defaultListId = '', onAddCard, onRemoveCard, onCreateList, currency = 'usd', exchangeRates = null }) {
   if (!card) return null;
+
+  const CREATE_LIST_OPTION = '__create_new_list__';
 
   const hasText = (value) => String(value || '').trim().length > 0;
   const normalizeLang = (value) => String(value || 'EN').toUpperCase();
@@ -322,7 +324,7 @@ function chooseBestEnrichedCard(target, results) {
     marketPriceCurrency: activeCard?.marketPriceCurrency || activeCard?.market_price_currency || enrichedCard?.marketPriceCurrency || enrichedCard?.market_price_currency || '',
     marketPriceSource: activeCard?.marketPriceSource || activeCard?.market_price_source || enrichedCard?.marketPriceSource || enrichedCard?.market_price_source || '',
     // Pass priceHistory through so PriceTrend can render a time-series line chart.
-    // activeCard owns this — enrichedCard is a search result and won't have it.
+    // activeCard owns this - enrichedCard is a search result and will not have it.
     priceHistory: activeCard?.priceHistory || null,
     price: activeCard?.price || null,
   };
@@ -437,7 +439,18 @@ function chooseBestEnrichedCard(target, results) {
   }, [marketPriceDisplay, displayCard.apiId, displayCard.game, displayCard.name, displayCard.setCode, currency, exchangeRates, selectedCurrencyMeta.code]);
 
   async function handleListChange(nextListId) {
-    const newListId = String(nextListId || '');
+    let newListId = String(nextListId || '');
+
+    if (newListId === CREATE_LIST_OPTION) {
+      if (typeof onCreateList !== 'function') return;
+      const promptedName = window.prompt('New list name');
+      const listName = String(promptedName || '').trim();
+      if (!listName) return;
+      const created = onCreateList(listName, { makeActive: false, isPrivate: false });
+      if (!created?.id) return;
+      newListId = String(created.id);
+    }
+
     if (newListId === selectedListId) return;
 
     const previousListId = selectedListId;
@@ -606,7 +619,7 @@ function chooseBestEnrichedCard(target, results) {
                       className={`variant-lang-btn${isActive ? ' active' : ''}`}
                       onClick={() => handleLangClick(b.code)}
                       disabled={!available}
-                      title={available ? (count > 1 ? `${b.label} (${count} prints — click to cycle)` : b.label) : `${b.label} (not available)`}
+                      title={available ? (count > 1 ? `${b.label} (${count} prints - click to cycle)` : b.label) : `${b.label} (not available)`}
                     >{b.label}{count > 1 ? <sup>{count}</sup> : null}</button>
                   );
                 })}
@@ -640,6 +653,7 @@ function chooseBestEnrichedCard(target, results) {
                 <select value={selectedListId} onChange={e => handleListChange(e.target.value)}>
                   <option value="">Select a list…</option>
                   {lists.map(list => <option key={list.id} value={list.id}>{list.name}</option>)}
+                  <option value={CREATE_LIST_OPTION}>+ Create new list...</option>
                 </select>
               </div>
               <div className="field">
@@ -660,7 +674,7 @@ function chooseBestEnrichedCard(target, results) {
               </div>
             ) : null}
             <div className="field">
-              <label>{adding ? ' — saving…' : ''}</label>
+              <label>{adding ? 'Saving...' : ''}</label>
               <div className="qty-stepper">
                 <button type="button" className="qty-btn" onClick={() => handleStep(Math.max(0, quantity - 1))}>−</button>
                 <div className="qty-stepper-status">
