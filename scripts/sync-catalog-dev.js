@@ -227,6 +227,14 @@ function shouldSkipCatalogCard(rawCard = {}) {
   );
 }
 
+function getPokemonSetDisplayName(setCode = "", fallbackName = "") {
+  const codeUpper = String(setCode || "").trim().toUpperCase();
+  const overrides = {
+    MEP: "MEP Black Star Promos",
+  };
+  return overrides[codeUpper] || String(fallbackName || "").trim();
+}
+
 function scoreCatalogCardForDedupe(card = {}) {
   let score = 0;
   if (String(card.apiId || '').trim()) score += 1;
@@ -263,11 +271,15 @@ function dedupeCatalogInputCards(rawCards = []) {
 }
 
 function buildSetDoc(card, keys) {
+  const resolvedSetName = keys.game === "pokemon"
+    ? getPokemonSetDisplayName(card.setCode, card.set)
+    : String(card.set || "").trim();
+
   return compactObject({
     game: keys.game,
     setKey: `${keys.game}:${String(card.setCode || card.set || "unknown").toLowerCase()}`,
     setCode: String(card.setCode || "").trim(),
-    setName: String(card.set || "").trim(),
+    setName: resolvedSetName,
     releaseDate: card.releaseDate ? new Date(card.releaseDate) : undefined,
     setLogo: String(card.setLogo || "").trim(),
     languageAvailability: keys.language ? [keys.language] : [],

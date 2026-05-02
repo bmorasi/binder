@@ -79,6 +79,14 @@ function isPokemonPocketSet({ setCode = "", setLogo = "", setName = "" } = {}) {
   return false;
 }
 
+function getPokemonSetDisplayName(setCode = "", fallbackName = "") {
+  const codeUpper = String(setCode || "").trim().toUpperCase();
+  const overrides = {
+    MEP: "MEP Black Star Promos",
+  };
+  return overrides[codeUpper] || String(fallbackName || "").trim();
+}
+
 function matchesRequestedLanguage(cardLanguage = "EN", requestedLanguage = "EN") {
   const candidates = getCatalogLanguageCandidates(requestedLanguage);
   const allowed = new Set(candidates.variantUpper.map((entry) => String(entry || "").toUpperCase()));
@@ -513,6 +521,11 @@ async function loadCatalogSets({ game = "", lang = "EN", sort = "code", query = 
   }
 
   if (gameKey === "pokemon" && sets.length) {
+    sets = sets.map((setDoc) => ({
+      ...setDoc,
+      setName: getPokemonSetDisplayName(setDoc?.setCode, setDoc?.setName),
+    }));
+
     sets = sets.filter((setDoc) => !isPokemonPocketSet({
       setCode: setDoc?.setCode,
       setLogo: setDoc?.setLogo,
@@ -2722,7 +2735,7 @@ router.get("/api/sets", async (req, res) => {
       if (r.ok) {
         const data = await r.json();
         sets = (data || []).map(set => normalizeSetItem({
-          id: set.id, name: set.name, code: set.id,
+          id: set.id, name: getPokemonSetDisplayName(set.id, set.name), code: set.id,
           logo: set.logo, releaseDate: set.releaseDate, cardCount: set.cardCount,
         }, game, langUpper));
         sets = sets.filter((set) => !isPokemonPocketSet({
@@ -2853,7 +2866,10 @@ router.get("/api/set-cards", async (req, res) => {
         await persistCatalogSetMetadata({
           game,
           setCode: firstNonEmpty(data?.id, setRef),
-          setName: firstNonEmpty(data?.name, setName),
+          setName: getPokemonSetDisplayName(
+            firstNonEmpty(data?.id, setRef),
+            firstNonEmpty(data?.name, setName)
+          ),
           setLogo: data?.logo ? `${data.logo}.webp` : "",
           releaseDate: firstNonEmpty(data?.releaseDate, data?.release_date),
           language: pokemonImageLanguage,
