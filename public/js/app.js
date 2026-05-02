@@ -134,6 +134,42 @@ function App() {
   const [pendingAddCard, setPendingAddCard] = useState(null); // { card, defaultListId }
   const [logoModalList, setLogoModalList] = useState(null);
   const scannerTaskIdRef = useRef(0);
+  const pendingCreateListResolverRef = React.useRef(null);
+
+  function resolvePendingCreateList(result) {
+    const resolver = pendingCreateListResolverRef.current;
+    if (typeof resolver === 'function') {
+      pendingCreateListResolverRef.current = null;
+      resolver(result || null);
+    }
+  }
+
+  function openCreateListModal(options = {}) {
+    const nextName = String(options?.name || '').trim();
+    setNewListName(nextName);
+    setNewListPrivate(!!options?.isPrivate);
+    setCreateListOpen(true);
+  }
+
+  function closeCreateListModal() {
+    setCreateListOpen(false);
+    setNewListName('');
+    setNewListPrivate(false);
+    resolvePendingCreateList(null);
+  }
+
+  function requestCreateListFromCardDetails(options = {}) {
+    if (pendingCreateListResolverRef.current) {
+      resolvePendingCreateList(null);
+    }
+    openCreateListModal({
+      name: options?.name || '',
+      isPrivate: !!options?.isPrivate,
+    });
+    return new Promise((resolve) => {
+      pendingCreateListResolverRef.current = resolve;
+    });
+  }
 
   async function startScannerTask(file, options = {}) {
     if (!file) return;
@@ -732,15 +768,17 @@ function App() {
 
   function createList() {
     const created = createListByName(newListName, { isPrivate: newListPrivate, makeActive: true });
-    if (!created) return false;
+    if (!created) return null;
     setNewListName('');
     setNewListPrivate(false);
-    return true;
+    return created;
   }
 
   function handleCreateList() {
-    if (createList()) {
+    const created = createList();
+    if (created) {
       setCreateListOpen(false);
+      resolvePendingCreateList(created);
     }
   }
 
@@ -920,7 +958,7 @@ function App() {
           onBackToSets={backToSetsFromCards}
           onPreviewCard={openPreview}
           onVariantsReady={setPreviewVariants}
-          onOpenCreateList={() => setCreateListOpen(true)}
+          onOpenCreateList={() => openCreateListModal()}
           initialQuery={pendingSearchQuery}
           onInitialQueryConsumed={() => setPendingSearchQuery(null)}
         />
@@ -971,7 +1009,7 @@ function App() {
           newIds={newIds}
           removeCardFromList={removeCardFromList}
           onPreviewCard={openPreview}
-          onOpenCreateList={() => setCreateListOpen(true)}
+          onOpenCreateList={() => openCreateListModal()}
           onEditListLogo={(list) => setLogoModalList(list)}
           onOpenShare={() => setShareOpen(true)}
           currency={currency}
@@ -1033,11 +1071,11 @@ function App() {
           onPreviewCard={(card) => { if (activeList) setTargetList(activeList); setPreviewCard(card); }}
         />
       )}
-      {previewCard && <CardDetailsModal card={previewCard} variants={previewVariants} onClose={() => { setPreviewCard(null); setPreviewVariants([]); }} lists={lists} allCards={cards} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} onRemoveCard={removeCardFromList} onCreateList={createListByName} currency={currency} exchangeRates={exchangeRates} />}
+      {previewCard && <CardDetailsModal card={previewCard} variants={previewVariants} onClose={() => { setPreviewCard(null); setPreviewVariants([]); }} lists={lists} allCards={cards} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} onRemoveCard={removeCardFromList} onCreateList={createListByName} onRequestCreateList={requestCreateListFromCardDetails} currency={currency} exchangeRates={exchangeRates} />}
       {shareOpen && <ShareModal listName={lists.find(l => l.id === activeList)?.name || ''} listId={activeList} itemCount={activeCards.length} onClose={() => setShareOpen(false)} manualLists={manualLists} />}
       {profileShareOpen && <ShareModal profile onClose={() => setProfileShareOpen(false)} manualLists={manualLists} nickname={nickname} />}
       {createListOpen && (
-        <div className="overlay" onClick={e => e.target === e.currentTarget && setCreateListOpen(false)}>
+        <div className="overlay" onClick={e => e.target === e.currentTarget && closeCreateListModal()}>
           <div className="modal">
             <h2>Create a list</h2>
             <div className="field" style={{ marginBottom: 14 }}>
@@ -1052,7 +1090,7 @@ function App() {
               </label>
             </div>
             <div className="modal-actions">
-              <button className="btn-cancel" onClick={() => { setCreateListOpen(false); setNewListName(''); setNewListPrivate(false); }}>Cancel</button>
+              <button className="btn-cancel" onClick={closeCreateListModal}>Cancel</button>
               <button className="btn-save" disabled={!newListName.trim()} onClick={handleCreateList}>
                 Create list
               </button>

@@ -1,4 +1,4 @@
-function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists = [], defaultListId = '', onAddCard, onRemoveCard, onCreateList, currency = 'usd', exchangeRates = null }) {
+function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists = [], defaultListId = '', onAddCard, onRemoveCard, onCreateList, onRequestCreateList, currency = 'usd', exchangeRates = null }) {
   if (!card) return null;
 
   const CREATE_LIST_OPTION = '__create_new_list__';
@@ -442,13 +442,15 @@ function chooseBestEnrichedCard(target, results) {
     let newListId = String(nextListId || '');
 
     if (newListId === CREATE_LIST_OPTION) {
-      if (typeof onCreateList !== 'function') return;
-      const promptedName = window.prompt('New list name');
-      const listName = String(promptedName || '').trim();
-      if (!listName) return;
-      const created = onCreateList(listName, { makeActive: false, isPrivate: false });
-      if (!created?.id) return;
-      newListId = String(created.id);
+      if (typeof onRequestCreateList === 'function') {
+        const created = await onRequestCreateList({ makeActive: false, isPrivate: false });
+        if (!created?.id) return;
+        newListId = String(created.id);
+      } else if (typeof onCreateList === 'function') {
+        return;
+      } else {
+        return;
+      }
     }
 
     if (newListId === selectedListId) return;
