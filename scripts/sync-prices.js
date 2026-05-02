@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// Lightweight daily price refresh — reads existing variants from the DB and
+// Lightweight daily price refresh - reads existing variants from the DB and
 // updates only the price + priceStatus fields.  Card data, sets, and printings
 // are left untouched.
 //
@@ -8,8 +8,8 @@
 // Pokémon: still per-card (no bulk price endpoint), but fully parallelised
 //
 // Usage examples:
-//   node scripts/sync-prices-dev.js
-//   node scripts/sync-prices-dev.js --games="MTG" --dry-run
+//   node scripts/sync-prices.js
+//   node scripts/sync-prices.js --games="MTG" --dry-run
 //   node scripts/sync-prices-dev.js --concurrency=32 --bulk-batch-size=500
 
 require('dotenv').config();
@@ -489,7 +489,7 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
     priced++;
   }
 
-  console.log(`[${game}] ${variants.length} variants — ${priced} to update, ${noPrice} no price data`);
+  console.log(`[${game}] ${variants.length} variants - ${priced} to update, ${noPrice} no price data`);
   stats.games[game] = { total: variants.length, updated: priced, skipped: noPrice };
   stats.updated += priced;
   stats.skipped += noPrice;

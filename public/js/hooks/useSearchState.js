@@ -141,7 +141,7 @@ function useSearchState({ cards, isWishlistCard }) {
     }
   }, [searchGame, searchSetLanguage]);
 
-  // Load sets when game/language changes only — filter is handled client-side
+  // Load sets when game/language changes only - filter is handled client-side
   useEffect(() => {
     loadSearchSets(searchGame, searchSetLanguage);
   }, [searchGame, searchSetLanguage]);

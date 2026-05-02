@@ -354,10 +354,10 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
         <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, padding: '18px 20px' }}>
           <div style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 6 }}>User ID</div>
           <code style={{ display: 'block', fontSize: 11, color: 'var(--text3)', wordBreak: 'break-all', background: 'var(--bg)', padding: '8px 10px', borderRadius: 7, border: '1px solid var(--border)' }}>
-            {typeof CLIENT_ID !== 'undefined' ? CLIENT_ID : '—'}
+            {typeof CLIENT_ID !== 'undefined' ? CLIENT_ID : '-'}
           </code>
           <p style={{ marginTop: 10, fontSize: 12, color: 'var(--text3)', lineHeight: 1.5 }}>
-            This ID is stored in your browser and in a cookie. Your cards are tied to it — use the Device Linking section below to move your account to another browser or device.
+            This ID is stored in your browser and in a cookie. Your cards are tied to it - use the Device Linking section below to move your account to another browser or device.
           </p>
         </div>
 
@@ -371,7 +371,7 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
         <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 20 }}>
 
           <div>
-            <div style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 6, fontWeight: 600 }}>Step 1 — On this device: generate a link code</div>
+            <div style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 6, fontWeight: 600 }}>Step 1 - On this device: generate a link code</div>
             <p style={{ fontSize: 12, color: 'var(--text3)', marginBottom: 10, lineHeight: 1.5 }}>
               Generate a one-time code, then enter it on another device within 15 minutes to bring your account there.
             </p>
@@ -381,7 +381,7 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
                   {linkCode}
                 </code>
                 <p style={{ marginTop: 6, fontSize: 11, color: 'var(--text3)', textAlign: 'center' }}>
-                  Expires at {linkCodeExpiry ? linkCodeExpiry.toLocaleTimeString() : '—'}
+                  Expires at {linkCodeExpiry ? linkCodeExpiry.toLocaleTimeString() : '-'}
                 </p>
                 <button className="btn-cancel" style={{ marginTop: 8, width: '100%' }} onClick={() => { setLinkCode(null); setLinkCodeExpiry(null); }}>
                   Clear
@@ -395,7 +395,7 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
           </div>
 
           <div style={{ borderTop: '1px solid var(--border)', paddingTop: 18 }}>
-            <div style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 6, fontWeight: 600 }}>Step 2 — On the new device: enter the code</div>
+            <div style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 6, fontWeight: 600 }}>Step 2 - On the new device: enter the code</div>
             <p style={{ fontSize: 12, color: 'var(--text3)', marginBottom: 10, lineHeight: 1.5 }}>
               Enter a code generated on another device. This will replace the current account on this browser with that account.
             </p>

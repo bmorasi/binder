@@ -2,8 +2,8 @@
 
 require("dotenv").config();
 
-// Ensure we hit the dev catalog connection/profile unless caller overrides it.
-if (!process.env.NODE_ENV) process.env.NODE_ENV = "development";
+// Ensure we hit the correct catalog connection based on --prod flag.
+if (!process.env.NODE_ENV) process.env.NODE_ENV = process.argv.includes("--prod") ? "production" : "development";
 process.env.CATALOG_SEARCH_READS_ENABLED = "1";
 
 const express = require("express");
