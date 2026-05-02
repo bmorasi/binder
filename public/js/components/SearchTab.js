@@ -126,6 +126,8 @@ function SearchTab({
   setSearchGame,
   searchSetLanguage,
   setSearchSetLanguage,
+  onePieceSetCategory,
+  setOnePieceSetCategory,
   targetList,
   setTargetList,
   lists,
@@ -154,8 +156,6 @@ function SearchTab({
   totalSearchSetPages,
   setSearchSetsPage,
   onSearchSetsPageChange,
-  validCardBinderUrls,
-  getCardBinderUrl,
   searchCardsRequestRef,
   setSearchSetCards,
   setSearchLoadingCards,
@@ -205,6 +205,14 @@ function SearchTab({
   const [pokedexOptions, setPokedexOptions] = React.useState([]);
   const [pokedexLoading, setPokedexLoading] = React.useState(false);
   const [selectedPokemon, setSelectedPokemon] = React.useState('');
+
+  function isOnePieceStarterSet(set = {}) {
+    const code = String(set?.code || set?.id || '').trim().toUpperCase();
+    const name = String(set?.name || set?.englishName || '').trim().toLowerCase();
+    if (/^ST-?\d{1,3}$/i.test(code)) return true;
+    if (name.includes('starter deck')) return true;
+    return false;
+  }
 
   // ── Refs for cancelling requests ────────────────────────────────
   const globalSearchInFlightRef = React.useRef(false);
@@ -467,7 +475,11 @@ function SearchTab({
   const setSuggestions = (() => {
     const q = String(searchSetFilter || '').trim().toLowerCase();
     if (q.length < 1) return [];
-    const source = Array.isArray(searchSets) ? searchSets : [];
+    const source = (Array.isArray(searchSets) ? searchSets : []).filter((set) => {
+      if (selectedSearchGame !== 'One Piece') return true;
+      const isStarter = isOnePieceStarterSet(set);
+      return onePieceSetCategory === 'starter-decks' ? isStarter : !isStarter;
+    });
     return source
       .filter((set) => String(set?.name || '').toLowerCase().includes(q) || String(set?.code || '').toLowerCase().includes(q))
       .slice(0, 8)
@@ -760,6 +772,7 @@ function SearchTab({
     setSelectedSearchSet('');
     setSearchSetFilter('');
     setSearchSetQuery('');
+    setOnePieceSetCategory('sets');
     setPokedexMode(false);
     setSelectedPokemon('');
     setGlobalSearchViewOpen(false);
@@ -1002,14 +1015,14 @@ function SearchTab({
                 </label>
 
                 <label className="search-inline-filter search-inline-filter-wide">
-                  <span>Set/Card Filter</span>
+                  <span>Set Filter</span>
                   <div className="search-wrap">
                     <input
                       value={searchSetFilter}
                       onChange={e => setSearchSetFilter(e.target.value)}
                       onFocus={() => setSetAutoCompleteOpen(true)}
                       onBlur={() => setTimeout(() => setSetAutoCompleteOpen(false), 120)}
-                      placeholder="Filter set names or card names..."
+                      placeholder="Filter by set name or code…"
                     />
                     {setAutoCompleteOpen && setSuggestions.length ? (
                       <div className="search-results">
@@ -1028,6 +1041,28 @@ function SearchTab({
                     ) : null}
                   </div>
                 </label>
+
+                {selectedSearchGame === 'One Piece' ? (
+                  <label className="search-inline-filter search-inline-filter-wide">
+                    <span>One Piece View</span>
+                    <div className="search-set-type-toggle" role="group" aria-label="One Piece set type filter">
+                      <button
+                        type="button"
+                        className={`search-set-type-btn${onePieceSetCategory === 'sets' ? ' is-active' : ''}`}
+                        onClick={() => setOnePieceSetCategory('sets')}
+                      >
+                        Sets
+                      </button>
+                      <button
+                        type="button"
+                        className={`search-set-type-btn${onePieceSetCategory === 'starter-decks' ? ' is-active' : ''}`}
+                        onClick={() => setOnePieceSetCategory('starter-decks')}
+                      >
+                        Starter Decks
+                      </button>
+                    </div>
+                  </label>
+                ) : null}
               </>
             ) : null}
           </div>
@@ -1101,7 +1136,7 @@ function SearchTab({
                   searchSwitchingGame || searchLoadingSets || !searchSetsAreCurrent ? (
                     <div className="loading-ring" />
                   ) : filteredSearchSets.length === 0 ? (
-                    <div className="empty"><div className="empty-icon">♣</div><h3>No sets found</h3><p>Try changing language or your set/card filter.</p></div>
+                    <div className="empty"><div className="empty-icon">♣</div><h3>No sets found</h3><p>Try changing language or your set filter.</p></div>
                   ) : (
                     <div className="set-picker-grid">
                       {filteredSearchSets.map(set => (
@@ -1126,9 +1161,9 @@ function SearchTab({
                             <div className="set-picker-fallback">{set.code || set.id || 'Set'}</div>
                           </div>
                           <div className="set-picker-body">
-                            <div className="set-picker-title">{set.englishName || set.name}</div>
+                            <div className="set-picker-title">{set.name || set.englishName}</div>
                             {set.englishName && set.name !== set.englishName && (
-                              <div className="set-picker-subtitle">{set.name}</div>
+                              <div className="set-picker-subtitle">{set.englishName}</div>
                             )}
                             <div className="set-picker-meta">{set.code || set.id || 'No code'}</div>
                             <div className="set-picker-meta">{set.releaseDate || 'Release date unknown'}</div>
@@ -1227,9 +1262,6 @@ function SearchTab({
                           >
                             ← Back to Pokédex
                           </button>
-                          <button className="btn-cancel" type="button" onClick={handleBackToTcgPicker}>
-                            Back to TCGs
-                          </button>
                           <div className="search-view-title">Cards matching “{selectedPokemon}”</div>
                         </div>
                         {globalSearchLoading ? (
@@ -1278,16 +1310,7 @@ function SearchTab({
             <button className="add-btn" type="button" onClick={onBackToSets}>← Back to sets</button>
             <button className="btn-cancel" type="button" onClick={handleBackToTcgPicker}>Back to TCGs</button>
             <div className="search-view-title">{selectedSearchSetObj?.name || 'Selected Set'} {selectedSearchSetObj?.code ? `(${selectedSearchSetObj.code})` : ''}</div>
-            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-              {(() => {
-                const buyUrl = selectedSearchSetObj ? getCardBinderUrl(searchGame, selectedSearchSetObj.code || selectedSearchSetObj.id, selectedSearchSetObj.name) : null;
-                return buyUrl && validCardBinderUrls.has(buyUrl) ? (
-                  <a className="add-btn" href={buyUrl} target="_blank" rel="noreferrer noopener">
-                    Find this set on Card-Binder.com
-                  </a>
-                ) : null;
-              })()}
-            </div>
+            <div style={{ marginLeft: 'auto' }} />
           </div>
           <div className="search-inline-filters" style={{ marginTop: 10 }}>
             <label className="search-inline-filter search-inline-filter-wide">

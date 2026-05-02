@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, Linking, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { BinderApi, BinderCard } from '@/lib/api';
 import { getAllLists, MobileList } from '@/lib/lists';
@@ -43,27 +43,6 @@ export default function SetCardsScreen() {
   const [syncMessage, setSyncMessage] = useState('');
   const [listPickerOpen, setListPickerOpen] = useState(false);
   const [sortPickerOpen, setSortPickerOpen] = useState(false);
-
-  const cardBinderUrl = useMemo(() => {
-    if (!setName) return null;
-    const slug = String(setName || '')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '');
-    const gamePrefix = {
-      MTG: 'magic-the-gathering',
-      'Pokémon': 'pokemon',
-      Lorcana: 'lorcana',
-      'One Piece': 'one-piece',
-      Riftbound: 'riftbound',
-    }[game];
-    if (!gamePrefix) return null;
-    if (game === 'One Piece') {
-      return `https://card-binder.com/products/${gamePrefix}-${setCode}-${slug}-booster-pack`;
-    }
-    return `https://card-binder.com/products/${gamePrefix}-${slug}-booster-pack`;
-  }, [game, setCode, setName]);
 
   async function loadCards() {
     if (!setRef) return;
@@ -129,20 +108,6 @@ export default function SetCardsScreen() {
       setSyncMessage(err instanceof Error ? err.message : 'Could not sync right now.');
     } finally {
       setSyncing(false);
-    }
-  }
-
-  async function openCardBinder() {
-    if (!cardBinderUrl) return;
-    try {
-      const supported = await Linking.canOpenURL(cardBinderUrl);
-      if (!supported) {
-        setError('Could not open Card-Binder link on this device.');
-        return;
-      }
-      await Linking.openURL(cardBinderUrl);
-    } catch {
-      setError('Could not open Card-Binder link on this device.');
     }
   }
 
@@ -247,11 +212,6 @@ export default function SetCardsScreen() {
       <View style={styles.topRow}>
         <Text style={styles.title}>{setName || setCode || 'Set Cards'}</Text>
         <View style={styles.topActions}>
-          {cardBinderUrl ? (
-            <Pressable style={styles.buyBtn} onPress={openCardBinder}>
-              <Text style={styles.buyBtnText}>Card-Binder</Text>
-            </Pressable>
-          ) : null}
           <Pressable style={styles.syncBtn} onPress={syncNow} disabled={syncing}>
             <Text style={styles.syncBtnText}>{syncing ? 'Syncing...' : 'Sync'}</Text>
           </Pressable>
@@ -428,8 +388,6 @@ const styles = StyleSheet.create({
   title: { color: '#efe6d1', fontSize: 22, fontWeight: '700', flex: 1, paddingRight: 10 },
   subtitle: { color: '#9ca3b4', marginTop: 3, marginBottom: 10 },
   syncMessage: { color: '#9fd7a4', marginTop: -4, marginBottom: 10, fontSize: 12 },
-  buyBtn: { borderRadius: 999, borderWidth: 1, borderColor: '#c9a84c', paddingHorizontal: 12, paddingVertical: 7, backgroundColor: '#222939' },
-  buyBtnText: { color: '#f0d27f', fontSize: 12, fontWeight: '700' },
   controlRow: { marginBottom: 10 },
   controlLabel: { color: '#9ca3b4', fontSize: 12, fontWeight: '700', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.6 },
   dropdownBtn: { borderWidth: 1, borderColor: '#2a3146', borderRadius: 10, backgroundColor: '#1b2030', paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
