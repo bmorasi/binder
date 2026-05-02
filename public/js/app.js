@@ -128,6 +128,9 @@ function App() {
     }
   });
   const [connectionStatus, setConnectionStatus] = useState('connecting');
+  const [authUser, setAuthUser] = useState(null);       // null = not loaded yet | false = anonymous | object = logged in
+  const [authReady, setAuthReady] = useState(false);    // true once session check complete
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [newIds, setNewIds] = useState(new Set());
   const [toast, setToast] = useState({ msg:'', err:false, action:null });
   const toastRef = useRef();
@@ -399,6 +402,45 @@ function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ tab, activeList, targetList, manualLists, theme, customTheme, currency }));
   }, [tab, activeList, targetList, manualLists, theme, customTheme, currency]);
+
+  // ── Auth: check server session cookie + listen for Supabase OAuth callbacks ──
+  useEffect(() => {
+    let cancelled = false;
+    // Check if we already have a valid HttpOnly session cookie
+    fetch('/api/auth/session', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (cancelled) return;
+        setAuthUser(data?.userId ? data : false);
+        setAuthReady(true);
+      })
+      .catch(() => { if (!cancelled) { setAuthUser(false); setAuthReady(true); } });
+
+    // Handle OAuth redirect / token refresh from Supabase
+    const supabase = window.__supabaseClient;
+    if (!supabase) return () => { cancelled = true; };
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (cancelled) return;
+      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.access_token) {
+        try {
+          const res = await fetch('/api/auth/session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ accessToken: session.access_token }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            setAuthUser(data?.userId ? data : false);
+            setLoginModalOpen(false);
+          }
+        } catch {}
+      } else if (event === 'SIGNED_OUT') {
+        setAuthUser(false);
+      }
+    });
+    return () => { cancelled = true; subscription.unsubscribe(); };
+  }, []);
 
   // Load account-scoped settings from the server so they travel across devices.
   useEffect(() => {
@@ -906,6 +948,13 @@ function App() {
         onOpenSettings={() => setTab('settings')}
         onNotificationsClick={openNotifPanel}
         notificationCount={notifUnread}
+        authUser={authUser}
+        onSignInClick={() => setLoginModalOpen(true)}
+        onSignOut={async () => {
+          await fetch('/api/auth/session', { method: 'DELETE', credentials: 'include' });
+          window.__supabaseClient?.auth.signOut().catch(() => {});
+          setAuthUser(false);
+        }}
       />
       {notifPanelOpen && (
         <NotificationPanel
@@ -922,7 +971,14 @@ function App() {
 
       <AppTabs
         tab={tab}
-        setTab={setTab}
+        setTab={(nextTab) => {
+          const GATED = ['scanner', 'socials'];
+          if (GATED.includes(nextTab) && !authUser) {
+            setLoginModalOpen(true);
+            return;
+          }
+          setTab(nextTab);
+        }}
         listCount={lists.length}
         friendRequestCount={friendRequestCount}
         socialBadge={friendRequestCount + newPostsCount}
@@ -984,7 +1040,14 @@ function App() {
         />
       )}
 
-      {tab === 'scanner' && (
+      {tab === 'scanner' && !authUser && authReady && (
+        <div className="auth-gate">
+          <h3>Sign in to use the Scanner</h3>
+          <p>Scan and identify your TCG cards instantly. Create an account to get started.</p>
+          <button className="auth-gate-btn" onClick={() => setLoginModalOpen(true)}>Sign in</button>
+        </div>
+      )}
+      {tab === 'scanner' && authUser && (
         <ScannerTab
           targetList={targetList}
           setTargetList={setTargetList}
@@ -1037,7 +1100,14 @@ function App() {
         />
       )}
 
-      {tab === 'socials' && (
+      {tab === 'socials' && !authUser && authReady && (
+        <div className="auth-gate">
+          <h3>Sign in to access Socials</h3>
+          <p>Connect with other collectors, share your collection and discover new friends.</p>
+          <button className="auth-gate-btn" onClick={() => setLoginModalOpen(true)}>Sign in</button>
+        </div>
+      )}
+      {tab === 'socials' && authUser && (
         <SocialsTab
           nickname={nickname}
           showToast={showToast}
@@ -1139,6 +1209,16 @@ function App() {
           onClose={() => setLogoModalList(null)}
         />
       )}
+      {loginModalOpen && (
+        <AuthModal
+          onClose={() => setLoginModalOpen(false)}
+          onAuth={(session, user) => {
+            setAuthUser({ userId: user.id, email: user.email, role: user.role });
+            setLoginModalOpen(false);
+          }}
+        />
+      )}
+
       {toast.msg && (
         <div className={`toast${toast.err?' err':''}${toast.action?' has-action':''}`}>
           {toast.msg}

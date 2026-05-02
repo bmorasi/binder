@@ -5,6 +5,9 @@ function AppHeader({
   onOpenSettings,
   onNotificationsClick,
   notificationCount = 0,
+  authUser,
+  onSignInClick,
+  onSignOut,
 }) {
   const brand = window.APP_BRAND || {};
   const appName = brand.appName;
@@ -53,6 +56,23 @@ function AppHeader({
           )}
         </button>
         <button className="header-settings-btn" onClick={onOpenSettings} title="Settings">⚙</button>
+        {authUser ? (
+          <button
+            className="header-auth-btn signed-in"
+            onClick={onSignOut}
+            title={`Signed in as ${authUser.email || 'you'} — click to sign out`}
+          >
+            Sign out
+          </button>
+        ) : (
+          <button
+            className="header-auth-btn"
+            onClick={onSignInClick}
+            title="Sign in or create account"
+          >
+            Sign in
+          </button>
+        )}
       </div>
     </div>
   );

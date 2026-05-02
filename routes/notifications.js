@@ -3,6 +3,7 @@
 const { Router } = require("express");
 const { Notification, NotifPrefs, FriendRequest, Friend, Post, User, AppUpdate } = require("../lib/db");
 const { listFriendIds } = require("../lib/social");
+const { resolveUserId } = require("../lib/auth");
 
 const ADMIN_KEY = process.env.ADMIN_KEY || "";
 
@@ -12,8 +13,8 @@ const router = Router();
 
 router.get("/api/notifications", async (req, res) => {
   try {
-    const userId = String(req.query.userId || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.json({ incomingRequests: 0, newPosts: 0, newFriends: [], now: new Date().toISOString() });
 
     const sincePosts   = req.query.sincePosts   ? new Date(String(req.query.sincePosts))   : null;
     const sinceFriends = req.query.sinceFriends ? new Date(String(req.query.sinceFriends)) : null;
@@ -56,8 +57,8 @@ router.get("/api/notifications", async (req, res) => {
 
 router.get("/api/notifications/inbox", async (req, res) => {
   try {
-    const userId = String(req.query.userId || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.json({ items: [], unreadCount: 0 });
     const limit       = Math.min(100, Math.max(1, parseInt(String(req.query.limit || "50"), 10) || 50));
     const items       = await Notification.find({ userId }).sort({ createdAt: -1 }).limit(limit).lean();
     const unreadCount = await Notification.countDocuments({ userId, read: false });
@@ -69,9 +70,9 @@ router.get("/api/notifications/inbox", async (req, res) => {
 
 router.post("/api/notifications/mark-read", async (req, res) => {
   try {
-    const userId = String(req.body?.userId || "").trim();
+    const userId = resolveUserId(req);
     const ids    = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    if (!userId) return res.status(401).json({ error: "Unauthorized" });
     await Notification.updateMany({ userId, _id: { $in: ids } }, { $set: { read: true } });
     res.json({ ok: true });
   } catch (err) {
@@ -81,8 +82,8 @@ router.post("/api/notifications/mark-read", async (req, res) => {
 
 router.post("/api/notifications/mark-all-read", async (req, res) => {
   try {
-    const userId = String(req.body?.userId || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Unauthorized" });
     await Notification.updateMany({ userId, read: false }, { $set: { read: true } });
     res.json({ ok: true });
   } catch (err) {
@@ -92,8 +93,8 @@ router.post("/api/notifications/mark-all-read", async (req, res) => {
 
 router.delete("/api/notifications/clear-all", async (req, res) => {
   try {
-    const userId = String(req.query.userId || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Unauthorized" });
     await Notification.deleteMany({ userId });
     res.json({ ok: true });
   } catch (err) {
@@ -105,8 +106,8 @@ router.delete("/api/notifications/clear-all", async (req, res) => {
 
 router.get("/api/notification-prefs", async (req, res) => {
   try {
-    const userId = String(req.query.userId || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Unauthorized" });
     const prefs = await NotifPrefs.findOne({ userId }).lean() || {
       userId, friendRequest: true, friendAccepted: true, newPost: true,
       newComment: true, appUpdate: true, conventionUpdate: true,
@@ -120,8 +121,8 @@ router.get("/api/notification-prefs", async (req, res) => {
 
 router.put("/api/notification-prefs", async (req, res) => {
   try {
-    const userId = String(req.body?.userId || "").trim();
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Unauthorized" });
     const allowed = ["friendRequest","friendAccepted","newPost","newComment","appUpdate","conventionUpdate","followedUsers","followedConventions"];
     const update  = {};
     for (const key of allowed) {

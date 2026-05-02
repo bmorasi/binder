@@ -25,7 +25,7 @@ const COOKIE_BASE_OPTS = {
 // Exchange a Supabase access token for a server-managed HttpOnly cookie session.
 // Body: { accessToken: string }
 // The token is verified before the cookie is set – we never trust unverified JWTs.
-router.post("/api/auth/session", (req, res) => {
+router.post("/api/auth/session", async (req, res) => {
   const body = req.body || {};
   const accessToken = typeof body.accessToken === "string" ? body.accessToken.trim() : "";
   if (!accessToken) {
@@ -34,13 +34,13 @@ router.post("/api/auth/session", (req, res) => {
 
   let payload;
   try {
-    payload = verifyJwt(accessToken);
+    payload = await verifyJwt(accessToken);
   } catch (err) {
-    if (err.name === "TokenExpiredError") {
+    const msg = String(err?.message || err?.code || "");
+    if (msg.includes("expired") || err?.code === "ERR_JWT_EXPIRED") {
       return res.status(401).json({ error: "Token expired", code: "TOKEN_EXPIRED" });
     }
-    const code = err.code === "AUTH_NOT_CONFIGURED" ? "AUTH_NOT_CONFIGURED" : "INVALID_TOKEN";
-    return res.status(401).json({ error: "Invalid token", code });
+    return res.status(401).json({ error: "Invalid token", code: "INVALID_TOKEN" });
   }
 
   // Set cookie expiry to match the token's own expiry time
