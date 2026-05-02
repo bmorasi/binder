@@ -666,7 +666,7 @@ function App() {
   useEffect(() => {
     loadAll();
     const realtimeUrl = String(window.APP_BRAND?.realtimeUrl || '').trim();
-    const socket = window.io ? window.io(realtimeUrl || undefined) : null;
+    const socket = window.io && realtimeUrl ? window.io(realtimeUrl) : null;
     if (!socket) return;
     socket.on('connect', () => setConnected(true));
     socket.on('disconnect', () => setConnected(false));

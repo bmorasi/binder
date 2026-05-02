@@ -1,8 +1,19 @@
+function resolveRealtimeBridgeUrl() {
+  const globalValue = String(window.REALTIME_BRIDGE_URL || window.__APP_CONFIG?.realtimeBridgeUrl || "").trim();
+  if (globalValue) return globalValue;
+
+  const metaValue = String(document.querySelector('meta[name="realtime-bridge-url"]')?.content || "").trim();
+  if (metaValue) return metaValue;
+
+  const isLocalhost = ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").trim().toLowerCase());
+  return isLocalhost ? "http://localhost:4000" : "";
+}
+
 window.APP_BRAND = {
   appName: "Mimix",
   tagline: "Your Digital Card Binder",
   supportEmail: "mimixsupport@gmail.com",
-  realtimeUrl: process.env.REALTIME_BRIDGE_URL || "http://localhost:4000",
+  realtimeUrl: resolveRealtimeBridgeUrl(),
 };
 
 window.APP_PLAN = {
