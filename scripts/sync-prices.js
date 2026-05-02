@@ -90,6 +90,54 @@ function shouldStoreDailySnapshot(variant, todayDate) {
   return lastDateStr !== todayStr;
 }
 
+function parseRecordedAt(value) {
+  if (!value) return null;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed;
+}
+
+function normalizeHistoryEntries(entries, defaults = {}) {
+  const sourceDefault = String(defaults.source || '').trim();
+  const currencyDefault = String(defaults.currency || '').trim().toUpperCase();
+  const list = Array.isArray(entries) ? entries : [];
+  const normalized = [];
+
+  for (const rawEntry of list) {
+    if (!rawEntry || typeof rawEntry !== 'object') continue;
+    const market = parsePositiveNumber(
+      rawEntry.market
+      ?? rawEntry.marketPrice
+      ?? rawEntry.value
+      ?? rawEntry.price,
+    );
+    if (!market) continue;
+
+    const recordedAt = parseRecordedAt(rawEntry.recordedAt ?? rawEntry.date ?? rawEntry.updatedAt);
+    if (!recordedAt) continue;
+
+    normalized.push({
+      source: String(rawEntry.source || sourceDefault || '').trim(),
+      market: Number(market),
+      currency: String(rawEntry.currency || currencyDefault || '').trim().toUpperCase(),
+      recordedAt,
+    });
+  }
+
+  // Keep deterministic order and avoid duplicates when upstream sends repeated points.
+  normalized.sort((a, b) => a.recordedAt.getTime() - b.recordedAt.getTime());
+  const deduped = [];
+  const seen = new Set();
+  for (const entry of normalized) {
+    const signature = `${entry.source}|${entry.currency}|${entry.market}|${entry.recordedAt.toISOString()}`;
+    if (seen.has(signature)) continue;
+    seen.add(signature);
+    deduped.push(entry);
+  }
+
+  return deduped;
+}
+
 async function processWithConcurrency(items, concurrency, worker) {
   if (!items.length) return;
   const count = Math.min(items.length, getConcurrency(concurrency, 1));
@@ -267,13 +315,24 @@ async function buildPokemonPriceMap(printings, concurrency) {
                       || parsePositiveNumber(tcp['reverse-holofoil']?.marketPrice);
 
         const isCardmarket = Boolean(cmAvg7 || cmAvg1 || cmTrend || cmAvg30);
+        const source = isCardmarket ? 'cardmarket' : 'tcgplayer';
+        const currency = isCardmarket ? 'EUR' : 'USD';
         const market = cmAvg7 || cmAvg1 || cmTrend || cmAvg30 || tcgMkt;
+        const historyEntries = normalizeHistoryEntries(
+          payload?.priceHistory
+            || payload?.pricing?.history
+            || payload?.pricing?.cardmarket?.history
+            || payload?.pricing?.tcgplayer?.history,
+          { source, currency },
+        );
+        const latestHistoryEntry = historyEntries[historyEntries.length - 1] || null;
+        const resolvedMarket = market || latestHistoryEntry?.market || null;
 
-        if (market) {
+        if (resolvedMarket) {
           const result = {
-            source: isCardmarket ? 'cardmarket' : 'tcgplayer',
-            currency: isCardmarket ? 'EUR' : 'USD',
-            market,
+            source,
+            currency,
+            market: resolvedMarket,
             details: compactObject({
               cardmarketAvg7:     cmAvg7,
               cardmarketAvg1:     cmAvg1,
@@ -281,6 +340,7 @@ async function buildPokemonPriceMap(printings, concurrency) {
               cardmarketTrend:    cmTrend,
               tcgplayerMarketUsd: tcgMkt,
             }),
+            historyEntries,
           };
           priceMap.set(normalizedApiId, result);
           const originalApiId = String(apiId || '').trim();
@@ -451,20 +511,51 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
 
     if (!result) { noPrice++; continue; }
 
-    const historyEntry = {
-      source: String(result.source || ''),
-      market: Number(result.market),
-      currency: String(result.currency || '').toUpperCase(),
-      recordedAt: nowDate,
-    };
+    const resultSource = String(result.source || '');
+    const resultCurrency = String(result.currency || '').toUpperCase();
+    const historyEntriesFromResult = normalizeHistoryEntries(result.historyEntries, {
+      source: resultSource,
+      currency: resultCurrency,
+    });
+
+    let historyEntriesToPush = [];
+    if (historyEntriesFromResult.length) {
+      const existing = Array.isArray(variant.priceHistory) ? variant.priceHistory : [];
+      const existingSignatures = new Set(
+        existing
+          .map((entry) => {
+            const parsedDate = parseRecordedAt(entry?.recordedAt);
+            const market = parsePositiveNumber(entry?.market);
+            if (!parsedDate || !market) return null;
+            const source = String(entry?.source || resultSource || '').trim();
+            const currency = String(entry?.currency || resultCurrency || '').trim().toUpperCase();
+            return `${source}|${currency}|${Number(market)}|${parsedDate.toISOString()}`;
+          })
+          .filter(Boolean),
+      );
+
+      historyEntriesToPush = historyEntriesFromResult.filter((entry) => {
+        const signature = `${entry.source}|${entry.currency}|${entry.market}|${entry.recordedAt.toISOString()}`;
+        if (existingSignatures.has(signature)) return false;
+        existingSignatures.add(signature);
+        return true;
+      });
+    } else if (shouldStoreDailySnapshot(variant, nowDate)) {
+      historyEntriesToPush = [{
+        source: resultSource,
+        market: Number(result.market),
+        currency: resultCurrency,
+        recordedAt: nowDate,
+      }];
+    }
 
     const update = {
       $set: {
         price: {
           sources: {
-            [result.source]: compactObject({
+            [resultSource]: compactObject({
               market: Number(result.market),
-              currency: result.currency,
+              currency: resultCurrency,
               ...result.details,
               updatedAt: now,
             }),
@@ -473,16 +564,16 @@ async function syncGamePrices(db, game, priceMap, config, stats) {
         },
         priceStatus: {
           status: 'available',
-          source: result.source,
-          currency: result.currency,
+          source: resultSource,
+          currency: resultCurrency,
           market: Number(result.market),
           updatedAt: now,
         },
       },
     };
 
-    if (shouldStoreDailySnapshot(variant, nowDate)) {
-      update.$push = { priceHistory: { $each: [historyEntry], $slice: -config.priceHistoryLimit } };
+    if (historyEntriesToPush.length) {
+      update.$push = { priceHistory: { $each: historyEntriesToPush, $slice: -config.priceHistoryLimit } };
     }
 
     ops.push({ updateOne: { filter: { variantKey: variant.variantKey }, update } });

@@ -62,11 +62,6 @@ function PriceTrend({ card, currency = 'usd', exchangeRates = null }) {
         const variantSuffix = getRawVariantSuffix(card.apiId);
         const artKeywords = ['alternate', 'parallel', 'manga', 'wanted', 'sp', 'treasure', 'golden', 'promo'];
 
-        if (d.sources && d.sources.includes('history')) {
-          d.sources = ['history'];
-          d = { ...d, sources: ['history'] };
-        }
-
         if (variantSuffix) {
           const segments = variantSuffix.split('-');
           const finish   = segments[0] || '';
@@ -133,7 +128,7 @@ function PriceTrend({ card, currency = 'usd', exchangeRates = null }) {
         }
 
         setData(d.sources.length ? d : null);
-        const firstSrc = d.sources?.[0] || null;
+  const firstSrc = d.sources?.find(src => src !== 'history') || d.sources?.[0] || null;
         setSource(firstSrc);
 
         let initialVariant = null;
@@ -226,6 +221,11 @@ function PriceTrend({ card, currency = 'usd', exchangeRates = null }) {
   if (loading) return <div className="price-trend-loading">Loading prices…</div>;
   if (!data || !data.sources?.length) return null;
 
+  const visibleSources = data.sources.filter(s => {
+    if (s !== 'history') return true;
+    const providerSource = data.history?.source;
+    return !providerSource || !data.sources.includes(providerSource);
+  });
   const sourceData = source ? data[source] : null;
   const variantData = sourceData?.variants?.[variant] ?? null;
   const variantKeys = (sourceData && sourceData.variants) ? Object.keys(sourceData.variants) : [];
@@ -241,7 +241,7 @@ function PriceTrend({ card, currency = 'usd', exchangeRates = null }) {
       <div className="price-trend-header">
         <span className="card-details-label">Price Data</span>
         <div className="price-trend-source-tabs">
-          {data.sources.map(s => (
+          {visibleSources.map(s => (
             <button key={s} className={`price-source-tab${source === s ? ' active' : ''}`} onClick={() => handleSourceChange(s)}>
               {priceTrendSourceLabel(s, data[s]?.source)}
             </button>
@@ -353,10 +353,10 @@ function priceTrendBuildChartData(source, vData) {
   }
   if (source === 'cardmarket') {
     const pts = [
-      { label: '30d avg', val: vData.avg30 },
-      { label: '7d avg',  val: vData.avg7  },
-      { label: '1d avg',  val: vData.avg1  },
-      { label: 'Today',   val: vData.trend },
+      { label: '30d avg', val: vData.avg30 ?? vData.cardmarketAvg30 },
+      { label: '7d avg',  val: vData.avg7  ?? vData.cardmarketAvg7  },
+      { label: '1d avg',  val: vData.avg1  ?? vData.cardmarketAvg1  },
+      { label: 'Today',   val: vData.trend ?? vData.cardmarketTrend },
     ].filter(p => p.val != null);
     return { labels: pts.map(p => p.label), values: pts.map(p => p.val), currency: '€' };
   }
@@ -422,10 +422,14 @@ function priceTrendBuildStats(source, vData, options = {}) {
   };
   const stats = [];
   if (source === 'cardmarket') {
-    if (vData.trend != null) stats.push({ label: 'Trend', value: formatValue(vData.trend) });
-    if (vData.avg1 != null) stats.push({ label: '1d Avg', value: formatValue(vData.avg1) });
-    if (vData.avg7 != null) stats.push({ label: '7d Avg', value: formatValue(vData.avg7) });
-    if (vData.avg30 != null) stats.push({ label: '30d Avg', value: formatValue(vData.avg30) });
+    const _trend = vData.trend ?? vData.cardmarketTrend;
+    const _avg1  = vData.avg1  ?? vData.cardmarketAvg1;
+    const _avg7  = vData.avg7  ?? vData.cardmarketAvg7;
+    const _avg30 = vData.avg30 ?? vData.cardmarketAvg30;
+    if (_trend != null) stats.push({ label: 'Trend',   value: formatValue(_trend) });
+    if (_avg1  != null) stats.push({ label: '1d Avg',  value: formatValue(_avg1)  });
+    if (_avg7  != null) stats.push({ label: '7d Avg',  value: formatValue(_avg7)  });
+    if (_avg30 != null) stats.push({ label: '30d Avg', value: formatValue(_avg30) });
   } else if ((source === 'tcgdex' || source === 'cardmarket') && priceTrendHasCardmarketAggregates(vData)) {
     if (vData.cardmarketTrend != null) stats.push({ label: 'Trend', value: formatValue(vData.cardmarketTrend) });
     if (vData.cardmarketAvg1 != null) stats.push({ label: '1d Avg', value: formatValue(vData.cardmarketAvg1) });
