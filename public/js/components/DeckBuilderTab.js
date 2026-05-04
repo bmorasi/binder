@@ -1175,9 +1175,6 @@ function DeckBuilderTab({ showToast }) {
 
     return (
       <div style={{ display: 'grid', gap: 16 }}>
-        <div className="socials-subtabs" style={{ marginBottom: 0 }}>
-          <span className="socials-subtab active">Stats</span>
-        </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
           {[
             { label: 'Total Cards', value: statsData.totalCards },
