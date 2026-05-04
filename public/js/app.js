@@ -1042,6 +1042,7 @@ function App() {
           nickname={nickname}
           showToast={showToast}
           onPreviewCard={openPreview}
+          initialSubTab="your-feed"
           newPostsCount={newPostsCount}
           onFeedViewed={() => {
             localStorage.setItem('mimix.lastSeenPosts', new Date().toISOString());
@@ -1054,8 +1055,23 @@ function App() {
         />
       )}
 
-      {/* Persist shared profile code across tab switches using sessionStorage */}
-      {tab === 'shared' && <ViewShared />}
+      {tab === 'shared' && (
+        <SocialsTab
+          nickname={nickname}
+          showToast={showToast}
+          onPreviewCard={openPreview}
+          initialSubTab="shared"
+          newPostsCount={newPostsCount}
+          onFeedViewed={() => {
+            localStorage.setItem('mimix.lastSeenPosts', new Date().toISOString());
+            sessionStorage.setItem('mimix.lastNewPosts', '0');
+            setNewPostsCount(0);
+          }}
+          onFriendsViewed={() => {
+            localStorage.setItem('mimix.lastSeenFriends', new Date().toISOString());
+          }}
+        />
+      )}
 
       {tab === 'settings' && (
         <SettingsTab

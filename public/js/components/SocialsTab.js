@@ -1,5 +1,5 @@
-function SocialsTab({ nickname, showToast, onPreviewCard, newPostsCount = 0, onFeedViewed, onFriendsViewed }) {
-  const [subTab, setSubTab] = useState('your-feed');
+function SocialsTab({ nickname, showToast, onPreviewCard, newPostsCount = 0, onFeedViewed, onFriendsViewed, initialSubTab = 'your-feed' }) {
+  const [subTab, setSubTab] = useState(initialSubTab);
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -26,6 +26,10 @@ function SocialsTab({ nickname, showToast, onPreviewCard, newPostsCount = 0, onF
   }
 
   useEffect(() => { refresh(); }, []);
+
+  useEffect(() => {
+    setSubTab(initialSubTab || 'your-feed');
+  }, [initialSubTab]);
 
   useEffect(() => {
     const q = String(debouncedQuery || '').trim();
@@ -145,6 +149,13 @@ function SocialsTab({ nickname, showToast, onPreviewCard, newPostsCount = 0, onF
         >
           Conventions
         </button>
+        <button
+          type="button"
+          className={`socials-subtab${subTab === 'shared' ? ' active' : ''}`}
+          onClick={() => setSubTab('shared')}
+        >
+          View Shared
+        </button>
       </div>
 
       {subTab === 'your-feed' && (
@@ -158,6 +169,8 @@ function SocialsTab({ nickname, showToast, onPreviewCard, newPostsCount = 0, onF
       {subTab === 'conventions' && (
         <ConventionsTab showToast={showToast} />
       )}
+
+      {subTab === 'shared' && <ViewShared />}
 
       {subTab === 'friends' && (
         <>

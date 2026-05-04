@@ -492,18 +492,24 @@ function rarityRank(game = '', rarity = '') {
   const baseRanks = { common: 1, uncommon: 2, rare: 3, mythic: 4, default: 5 };
 
   // One Piece uses compact rarity codes heavily; rank those explicitly.
-  if (String(game) === 'One Piece') {
+  if (String(game || '').trim().toLowerCase() === 'one piece'.toLowerCase()) {
     const onePieceRanks = {
       c: 1,
       uc: 2,
       r: 3,
-      sr: 4,
-      sec: 5,
-      l: 6,
+      l: 4,
+      sr: 5,
+      sec: 6,
       sp: 7,
-      tr: 8,
-      don: 8,
+      manga: 8,
+      tr: 9,
+      pr: 10,
+      event: 11,
+      don: 12,
     };
+    if (s.includes('manga')) return onePieceRanks.manga;
+    if (s.includes('event')) return onePieceRanks.event;
+    if (s.startsWith('don')) return onePieceRanks.don;
     if (onePieceRanks[s] !== undefined) return onePieceRanks[s];
   }
 

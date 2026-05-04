@@ -17,9 +17,6 @@ function AppTabs({ tab, setTab, listCount, friendRequestCount = 0, socialBadge =
       <button className={`tab${tab === 'socials' ? ' active' : ''}`} onClick={() => setTab('socials')}>
         ♦ Socials {badgeCount > 0 && <span className="tab-badge">{badgeCount}</span>}
       </button>
-      <button className={`tab${tab === 'shared' ? ' active' : ''}`} onClick={() => setTab('shared')}>
-        View shared
-      </button>
     </div>
   );
 }
