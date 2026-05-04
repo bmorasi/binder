@@ -8,6 +8,9 @@ function AppTabs({ tab, setTab, listCount, friendRequestCount = 0, socialBadge =
       <button className={`tab${tab === 'search' ? ' active' : ''}`} onClick={() => setTab('search')}>
         Search
       </button>
+      <button className={`tab${tab === 'decks' ? ' active' : ''}`} onClick={() => setTab('decks')}>
+        Decks
+      </button>
       <button
         className={`tab${tab === 'scanner' ? ' active' : ''}`}
         onClick={() => setTab('scanner')}

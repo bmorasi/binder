@@ -96,6 +96,27 @@ const API = {
   addCard:      (data) => requestJson('/api/cards', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ ...data, userId: CLIENT_ID }) }),
   updateCard:   (id,data) => requestJson(`/api/cards/${id}`, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ ...data, userId: CLIENT_ID }) }),
   deleteCard:   (id) => requestJson(`/api/cards/${id}`, { method:'DELETE' }),
+  getDecks:     () => requestJson('/api/decks'),
+  createDeck:   (payload = {}) => requestJson('/api/decks', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ ...payload, userId: CLIENT_ID }),
+  }),
+  updateDeck:   (id, payload = {}) => requestJson(`/api/decks/${encodeURIComponent(id)}`, {
+    method:'PATCH', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ ...payload, userId: CLIENT_ID }),
+  }),
+  deleteDeck:   (id) => requestJson(`/api/decks/${encodeURIComponent(id)}`, { method:'DELETE' }),
+  addDeckCard:  (id, card = {}) => requestJson(`/api/decks/${encodeURIComponent(id)}/cards`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ ...card, userId: CLIENT_ID }),
+  }),
+  updateDeckCard: (id, cardEntryId, payload = {}) => requestJson(`/api/decks/${encodeURIComponent(id)}/cards/${encodeURIComponent(cardEntryId)}`, {
+    method:'PATCH', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ ...payload, userId: CLIENT_ID }),
+  }),
+  removeDeckCard: (id, cardEntryId) => requestJson(`/api/decks/${encodeURIComponent(id)}/cards/${encodeURIComponent(cardEntryId)}`, {
+    method:'DELETE',
+  }),
   getStats:     () => requestJson('/api/stats'),
   createShare:  (list, listId, type='snapshot', privateLists=[], nickname='') => requestJson('/api/share', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ list, listId, type, userId: CLIENT_ID, privateLists, nickname }) }),
   getShare:     (code) => requestJson(`/api/share/${code}`),
