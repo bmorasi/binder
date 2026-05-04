@@ -743,6 +743,28 @@ function DeckBuilderTab({ showToast }) {
     return genericLeader || cards.find((card) => String(card?.imageUrl || '').trim()) || cards[0] || null;
   }
 
+  function parseThumbnailPosition(value = '') {
+    const match = String(value || '').trim().match(/^(-?\d+(?:\.\d+)?)%\s+(-?\d+(?:\.\d+)?)%$/);
+    if (!match) return { x: 50, y: 50, css: '50% 50%' };
+    const x = Math.max(0, Math.min(100, Math.round(Number(match[1]) || 50)));
+    const y = Math.max(0, Math.min(100, Math.round(Number(match[2]) || 50)));
+    return { x, y, css: `${x}% ${y}%` };
+  }
+
+  const selectedThumbnailPosition = useMemo(
+    () => parseThumbnailPosition(selectedDeck?.thumbnailPosition),
+    [selectedDeck?.thumbnailPosition]
+  );
+
+  function updateThumbnailPosition(nextX, nextY) {
+    if (!selectedDeck) return;
+    const x = Math.max(0, Math.min(100, Math.round(Number(nextX) || 0)));
+    const y = Math.max(0, Math.min(100, Math.round(Number(nextY) || 0)));
+    const css = `${x}% ${y}%`;
+    if (css === selectedThumbnailPosition.css) return;
+    patchDeck({ thumbnailPosition: css });
+  }
+
   const availableCardLookup = useMemo(() => {
     const lookup = new Map();
     availableCards.forEach((card) => {
@@ -1759,6 +1781,7 @@ function DeckBuilderTab({ showToast }) {
                     )}
                     {browseDecks.map((deck) => {
                       const rowBackground = String(deck.previewImageUrl || '').trim();
+                      const thumbnailPosition = parseThumbnailPosition(deck.thumbnailPosition).css;
                       return (
                       <div
                         key={deck.code}
@@ -1767,7 +1790,7 @@ function DeckBuilderTab({ showToast }) {
                           ? {
                               backgroundImage: `linear-gradient(rgba(8, 12, 24, 0.82), rgba(8, 12, 24, 0.92)), url("${rowBackground}")`,
                               backgroundSize: 'cover',
-                              backgroundPosition: 'center',
+                              backgroundPosition: thumbnailPosition,
                               backgroundRepeat: 'no-repeat',
                             }
                           : undefined}
@@ -1805,6 +1828,7 @@ function DeckBuilderTab({ showToast }) {
                   {decks.map((deck) => {
                     const leaderCard = getDeckLeaderCard(deck);
                     const rowBackground = String(leaderCard?.imageUrl || '').trim();
+                    const thumbnailPosition = parseThumbnailPosition(deck?.thumbnailPosition).css;
                     return (
                     <div
                       key={deck._id}
@@ -1815,7 +1839,7 @@ function DeckBuilderTab({ showToast }) {
                           ? {
                               backgroundImage: `linear-gradient(rgba(8, 12, 24, 0.82), rgba(8, 12, 24, 0.92)), url("${rowBackground}")`,
                               backgroundSize: 'cover',
-                              backgroundPosition: 'center',
+                              backgroundPosition: thumbnailPosition,
                               backgroundRepeat: 'no-repeat',
                             }
                           : {}),
@@ -1938,6 +1962,42 @@ function DeckBuilderTab({ showToast }) {
                 <option key={formatOption} value={formatOption}>{formatOption}</option>
               ))}
             </select>
+            <div style={{ gridColumn: '1 / -1', border: '1px solid var(--border)', borderRadius: 8, padding: 8, background: 'var(--bg2)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+                <span style={{ fontSize: 12, color: 'var(--text2)', fontWeight: 600 }}>Deck Thumbnail Position</span>
+                <button
+                  type="button"
+                  className="btn-cancel"
+                  style={{ padding: '4px 8px', fontSize: 11 }}
+                  onClick={() => updateThumbnailPosition(50, 50)}
+                  disabled={selectedThumbnailPosition.x === 50 && selectedThumbnailPosition.y === 50}
+                >
+                  Reset
+                </button>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: 8, alignItems: 'center' }}>
+                <span style={{ fontSize: 11, color: 'var(--text3)' }}>X</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={selectedThumbnailPosition.x}
+                  onChange={(event) => updateThumbnailPosition(Number(event.target.value), selectedThumbnailPosition.y)}
+                  style={{ width: '100%' }}
+                />
+                <span style={{ fontSize: 11, color: 'var(--text3)', minWidth: 40, textAlign: 'right' }}>{selectedThumbnailPosition.x}%</span>
+                <span style={{ fontSize: 11, color: 'var(--text3)' }}>Y</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={selectedThumbnailPosition.y}
+                  onChange={(event) => updateThumbnailPosition(selectedThumbnailPosition.x, Number(event.target.value))}
+                  style={{ width: '100%' }}
+                />
+                <span style={{ fontSize: 11, color: 'var(--text3)', minWidth: 40, textAlign: 'right' }}>{selectedThumbnailPosition.y}%</span>
+              </div>
+            </div>
           </div>
         </div>
         <div className="deckbuilder-header-actions">
