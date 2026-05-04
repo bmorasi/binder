@@ -106,6 +106,21 @@ const API = {
     body: JSON.stringify({ ...payload, userId: CLIENT_ID }),
   }),
   deleteDeck:   (id) => requestJson(`/api/decks/${encodeURIComponent(id)}`, { method:'DELETE' }),
+  getDeckRules: (game = 'One Piece', format = 'Standard') => requestJson(appendQuery('/api/decks/rules', {
+    game,
+    format,
+  })),
+  validateDeck: (id) => requestJson(`/api/decks/${encodeURIComponent(id)}/validate`),
+  exportDeck:   (id, format = 'json') => requestJson(appendQuery(`/api/decks/${encodeURIComponent(id)}/export`, { format })),
+  importDeck:   (payload = {}) => requestJson('/api/decks/import', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ ...payload, userId: CLIENT_ID }),
+  }),
+  createDeckShare: (id) => requestJson(`/api/decks/${encodeURIComponent(id)}/share`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ userId: CLIENT_ID }),
+  }),
+  getDeckShare: (code) => requestJson(`/api/deck-share/${encodeURIComponent(code)}`),
   addDeckCard:  (id, card = {}) => requestJson(`/api/decks/${encodeURIComponent(id)}/cards`, {
     method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({ ...card, userId: CLIENT_ID }),
