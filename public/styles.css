@@ -794,6 +794,35 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
   min-width: 280px;
 }
 
+.deck-thumb-drag-preview {
+  width: 100%;
+  height: 88px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 2px dashed var(--gold2);
+  cursor: grab;
+  position: relative;
+  user-select: none;
+  touch-action: none;
+  background-color: var(--bg3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.deck-thumb-drag-preview:active {
+  cursor: grabbing;
+}
+
+.deck-thumb-drag-coords {
+  position: absolute;
+  bottom: 5px;
+  right: 8px;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.45);
+  font-family: 'DM Mono', monospace;
+}
+
 .deckbuilder-header-actions {
   display: flex;
   gap: 8px;
