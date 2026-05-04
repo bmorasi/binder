@@ -34,30 +34,57 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
 
   // Riftbound symbol mappings for rendering
   const RIFTBOUND_SYMBOLS = {
-    ':rb_energy_0:': '⓪',
-    ':rb_energy_1:': '①',
-    ':rb_energy_2:': '②',
-    ':rb_energy_3:': '③',
-    ':rb_energy_4:': '④',
-    ':rb_energy_5:': '⑤',
-    ':rb_rune_rainbow:': '◇',
-    ':rb_rune_fury:': '⚡',
-    ':rb_rune_mind:': '🧠',
-    ':rb_rune_order:': '⚖',
-    ':rb_rune_chaos:': '⚛',
-    ':rb_rune_calm:': '☮',
-    ':rb_rune_body:': '❤',
-    ':rb_might:': '⚔',
-    ':rb_exhaust:': '💫',
+    ':rb_energy_0:':  { label: '0 Energy' },
+    ':rb_energy_1:':  { label: '1 Energy' },
+    ':rb_energy_2:':  { label: '2 Energy' },
+    ':rb_energy_3:':  { label: '3 Energy' },
+    ':rb_energy_4:':  { label: '4 Energy' },
+    ':rb_energy_5:':  { label: '5 Energy' },
+    ':rb_energy_6:':  { label: '6 Energy' },
+    ':rb_energy_7:':  { label: '7 Energy' },
+    ':rb_energy_8:':  { label: '8 Energy' },
+    ':rb_energy_9:':  { label: '9 Energy' },
+    ':rb_energy_10:': { label: '10 Energy' },
+    ':rb_energy_11:': { label: '11 Energy' },
+    ':rb_energy_12:': { label: '12 Energy' },
+    ':rb_rune_rainbow:': { label: 'Rune' },
+    ':rb_rune_fury:':    { label: 'Fury Rune' },
+    ':rb_rune_mind:':    { label: 'Mind Rune' },
+    ':rb_rune_order:':   { label: 'Order Rune' },
+    ':rb_rune_chaos:':   { label: 'Chaos Rune' },
+    ':rb_rune_calm:':    { label: 'Calm Rune' },
+    ':rb_rune_body:':    { label: 'Body Rune' },
+    ':rb_might:':   { label: 'Might' },
+    ':rb_exhaust:': { label: 'Exhaust' },
   };
 
   const renderRiftboundSymbols = (text) => {
     if (!text || typeof text !== 'string') return text;
-    let result = text;
-    for (const [symbol, unicode] of Object.entries(RIFTBOUND_SYMBOLS)) {
-      result = result.split(symbol).join(unicode);
+    const tokenRegex = /:rb_[a-z0-9_]+:/g;
+    const parts = [];
+    let lastIndex = 0;
+    let match;
+    while ((match = tokenRegex.exec(text)) !== null) {
+      if (match.index > lastIndex) parts.push(text.slice(lastIndex, match.index));
+      const token = match[0];
+      const key = token.slice(1, -1);
+      const sym = RIFTBOUND_SYMBOLS[token];
+      if (sym) {
+        parts.push(React.createElement('img', {
+          key: key + '-' + match.index,
+          src: '/images/riftbound-symbols/' + key + '.svg',
+          alt: sym.label,
+          title: sym.label,
+          className: 'rb-symbol-img',
+          style: { width: '1.1em', height: '1.1em', verticalAlign: 'middle', display: 'inline-block', margin: '0 1px' },
+        }));
+      } else {
+        parts.push(token);
+      }
+      lastIndex = tokenRegex.lastIndex;
     }
-    return result;
+    if (lastIndex < text.length) parts.push(text.slice(lastIndex));
+    return parts.length ? parts : text;
   };
   const extractDescriptionText = (value, depth = 0) => {
     if (depth > 5 || value == null) return '';
