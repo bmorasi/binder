@@ -409,6 +409,26 @@ function UserProfileView({ user, onBack, backLabel, showToast, onPreviewCard }) 
             </div>
           </div>
         )}
+        {post.deckRef?.name && (
+          <div className="post-deck-ref" style={{ marginTop: post.cardRef?.name ? 8 : 0 }}>
+            <span className="post-deck-ref-icon">🃏</span>
+            {post.deckRef.imageUrl && <img src={post.deckRef.imageUrl} alt="" />}
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="sri-name">{post.deckRef.name}</div>
+              <div className="sri-sub">{[post.deckRef.game, post.deckRef.format, `${Number(post.deckRef.cardCount || 0)} cards`].filter(Boolean).join(' · ')}</div>
+            </div>
+            {post.deckRef.shareCode && (
+              <button
+                type="button"
+                className="add-btn"
+                style={{ padding: '4px 10px', fontSize: 11 }}
+                onClick={() => window.open(`/api/deck-share/${encodeURIComponent(post.deckRef.shareCode)}`, '_blank', 'noopener,noreferrer')}
+              >
+                View Deck
+              </button>
+            )}
+          </div>
+        )}
         <div className="post-actions">
           <span className="post-action">♡ {post.likes?.length || 0}</span>
           <span className="post-action">💬 {post.comments?.length || 0}</span>
@@ -592,6 +612,10 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
   const [commentDrafts, setCommentDrafts] = useState({});
   const [openComments, setOpenComments] = useState({});
   const [pendingImageUrl, setPendingImageUrl] = useState('');
+  const [pendingDeckRef, setPendingDeckRef] = useState(null);
+  const [myDecks, setMyDecks] = useState([]);
+  const [deckPickerOpen, setDeckPickerOpen] = useState(false);
+  const [loadingDecks, setLoadingDecks] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [unlockedPosts, setUnlockedPosts] = useState(() => {
     try {
@@ -625,6 +649,72 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
 
   function persistUnlocked(next) {
     try { localStorage.setItem('mimix.unlockedPosts', JSON.stringify(Array.from(next))); } catch {}
+  }
+
+  function getDeckTotalCards(deck = {}) {
+    return (Array.isArray(deck.cards) ? deck.cards : []).reduce((sum, card) => {
+      return sum + Math.max(1, Math.floor(Number(card?.quantity) || 1));
+    }, 0);
+  }
+
+  function getDeckCoverImage(deck = {}) {
+    const cards = Array.isArray(deck.cards) ? deck.cards : [];
+    const byFace = String(deck.faceCardEntryId || '').trim();
+    if (byFace) {
+      const face = cards.find((card) => String(card?._id || '') === byFace && String(card?.imageUrl || '').trim());
+      if (face) return String(face.imageUrl || '').trim();
+    }
+    const leaderLike = cards.find((card) => String(card?.typeLine || '').toLowerCase().includes('leader') || String(card?.typeLine || '').toLowerCase().includes('legend') || String(card?.typeLine || '').toLowerCase().includes('commander'));
+    if (leaderLike?.imageUrl) return String(leaderLike.imageUrl || '').trim();
+    const firstWithImage = cards.find((card) => String(card?.imageUrl || '').trim());
+    return String(firstWithImage?.imageUrl || '').trim();
+  }
+
+  async function loadMyDecksForComposer(force = false) {
+    if (!force && myDecks.length > 0) return myDecks;
+    setLoadingDecks(true);
+    try {
+      const rows = await API.getDecks();
+      const list = Array.isArray(rows) ? rows : [];
+      setMyDecks(list);
+      return list;
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not load decks.', true);
+      return [];
+    } finally {
+      setLoadingDecks(false);
+    }
+  }
+
+  async function attachDeckToComposer(deckId) {
+    const targetId = String(deckId || '').trim();
+    if (!targetId) return;
+    setPosting(true);
+    try {
+      const decks = await loadMyDecksForComposer(false);
+      const deck = decks.find((entry) => String(entry?._id || '') === targetId);
+      if (!deck) throw new Error('Deck not found.');
+
+      const share = await API.createDeckShare(targetId);
+      const shareCode = String(share?.code || '').trim().toUpperCase();
+      const shareUrl = shareCode ? `${window.location.origin}/api/deck-share/${shareCode}` : '';
+      setPendingDeckRef({
+        deckId: targetId,
+        shareCode,
+        shareUrl,
+        name: String(deck.name || 'Untitled Deck'),
+        game: String(deck.game || ''),
+        format: String(deck.format || ''),
+        imageUrl: getDeckCoverImage(deck),
+        cardCount: Number(deck?.validation?.stats?.totalCopies || getDeckTotalCards(deck) || 0),
+      });
+      setDeckPickerOpen(false);
+      showToast && showToast('Deck attached to post.');
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not attach deck.', true);
+    } finally {
+      setPosting(false);
+    }
   }
 
   const [feedScope, setFeedScope] = useState(defaultScope || 'friends');
@@ -714,14 +804,15 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
 
   async function submitPost() {
     const trimmed = text.trim();
-    if (!trimmed && !pendingImageUrl) return;
+    if (!trimmed && !pendingImageUrl && !pendingDeckRef) return;
     setPosting(true);
     try {
-      const saved = await API.createPost({ text: trimmed, imageUrl: pendingImageUrl });
+      const saved = await API.createPost({ text: trimmed, imageUrl: pendingImageUrl, deckRef: pendingDeckRef || undefined });
       if (saved && !saved.error) {
         setPosts(p => [saved, ...p]);
         setText('');
         setPendingImageUrl('');
+        setPendingDeckRef(null);
       } else {
         throw new Error(saved?.error || 'Could not post.');
       }
@@ -950,6 +1041,52 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
               >×</button>
             </div>
           )}
+          {pendingDeckRef && (
+            <div className="post-deck-ref" style={{ marginTop: 10 }}>
+              <span className="post-deck-ref-icon">🃏</span>
+              {pendingDeckRef.imageUrl && <img src={pendingDeckRef.imageUrl} alt="" />}
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="sri-name">{pendingDeckRef.name || 'Deck'}</div>
+                <div className="sri-sub">{[pendingDeckRef.game, pendingDeckRef.format, `${pendingDeckRef.cardCount || 0} cards`].filter(Boolean).join(' · ')}</div>
+              </div>
+              <button
+                type="button"
+                className="btn-cancel"
+                style={{ padding: '4px 10px' }}
+                onClick={() => setPendingDeckRef(null)}
+                aria-label="Remove deck"
+              >
+                Remove
+              </button>
+            </div>
+          )}
+          {deckPickerOpen && (
+            <div className="socials-list" style={{ marginTop: 8, maxHeight: 220, overflow: 'auto' }}>
+              {loadingDecks && <div className="loading-ring" style={{ margin: 8 }} />}
+              {!loadingDecks && myDecks.length === 0 && (
+                <div style={{ color: 'var(--text3)', fontSize: 13, padding: '6px 8px' }}>No decks available.</div>
+              )}
+              {!loadingDecks && myDecks.map((deck) => (
+                <button
+                  key={deck._id}
+                  type="button"
+                  className="socials-row"
+                  style={{ width: '100%', textAlign: 'left', border: 0, background: 'transparent', cursor: 'pointer' }}
+                  onClick={() => attachDeckToComposer(deck._id)}
+                >
+                  <div className="socials-user" style={{ width: '100%' }}>
+                    {getDeckCoverImage(deck)
+                      ? <img className="socials-avatar" src={getDeckCoverImage(deck)} alt="" />
+                      : <div className="socials-avatar socials-avatar-ph">🃏</div>}
+                    <div style={{ minWidth: 0 }}>
+                      <div className="socials-name">{deck.name || 'Untitled deck'}</div>
+                      <div className="socials-sub">{[deck.game, deck.format, `${Number(deck?.validation?.stats?.totalCopies || getDeckTotalCards(deck) || 0)} cards`].filter(Boolean).join(' · ')}</div>
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -959,7 +1096,7 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
           />
           <div className="post-composer-actions">
             <div className="post-composer-count">{text.length}/4000</div>
-            <div style={{ display:'flex', gap:8 }}>
+            <div style={{ display:'flex', gap:8, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn-cancel"
@@ -970,8 +1107,20 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
               </button>
               <button
                 type="button"
+                className="btn-cancel"
+                disabled={posting || loadingDecks}
+                onClick={async () => {
+                  const nextOpen = !deckPickerOpen;
+                  setDeckPickerOpen(nextOpen);
+                  if (nextOpen) await loadMyDecksForComposer(false);
+                }}
+              >
+                {pendingDeckRef ? 'Swap deck' : 'Share deck'}
+              </button>
+              <button
+                type="button"
                 className="add-btn"
-                disabled={posting || (!text.trim() && !pendingImageUrl)}
+                disabled={posting || (!text.trim() && !pendingImageUrl && !pendingDeckRef)}
                 onClick={submitPost}
               >
                 {posting ? 'Posting…' : 'Post'}
@@ -1078,6 +1227,25 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
                             <div className="sri-name">{post.cardRef.name}</div>
                             <div className="sri-sub">{[post.cardRef.game, post.cardRef.set].filter(Boolean).join(' · ')}</div>
                           </div>
+                        </div>
+                      )}
+                      {post.deckRef?.name && (
+                        <div className="post-card-ref" style={{ marginTop: post.cardRef?.name ? 8 : 0 }}>
+                          {post.deckRef.imageUrl && <img src={post.deckRef.imageUrl} alt="" />}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div className="sri-name">{post.deckRef.name}</div>
+                            <div className="sri-sub">{[post.deckRef.game, post.deckRef.format, `${Number(post.deckRef.cardCount || 0)} cards`].filter(Boolean).join(' · ')}</div>
+                          </div>
+                          {post.deckRef.shareCode && (
+                            <button
+                              type="button"
+                              className="add-btn"
+                              style={{ padding: '4px 10px', fontSize: 11 }}
+                              onClick={() => window.open(`/api/deck-share/${encodeURIComponent(post.deckRef.shareCode)}`, '_blank', 'noopener,noreferrer')}
+                            >
+                              View Deck
+                            </button>
+                          )}
                         </div>
                       )}
                     </>

@@ -389,6 +389,10 @@ function normalizeCard(raw, game, source, language = 'EN', fallback = {}) {
     canonicalName: firstNonEmpty(raw.canonicalName, raw.name, raw.card_name, raw.title, raw.Name),
     enId: firstNonEmpty(raw.enId, raw.apiId, raw.id, raw.card_id),
     color: firstNonEmpty(raw.color, raw.card_color, raw.cardColor, raw.colour) || '',
+    domains: Array.isArray(raw.domains) ? raw.domains.map((d) => String(d || '').trim()).filter(Boolean) : [],
+    energy: raw.energy != null ? Number(raw.energy) : undefined,
+    might: raw.might != null ? Number(raw.might) : undefined,
+    power: raw.power != null ? Number(raw.power) : undefined,
   };
 }
 
@@ -1318,6 +1322,10 @@ async function collectRiftbound(maxSets, maxCards, config = {}) {
             imageUrl: c.media?.image_url,
             typeLine: c.classification?.type,
             rarity: c.classification?.rarity,
+            domains: c.classification?.domain || [],
+            energy: c.attributes?.energy != null ? c.attributes.energy : undefined,
+            might: c.attributes?.might != null ? c.attributes.might : undefined,
+            power: c.attributes?.power != null ? c.attributes.power : undefined,
             collector_number: c.collector_number,
             description,
             releaseDate: c.published_on,

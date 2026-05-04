@@ -23,7 +23,28 @@ function DeckBuilderTab({ showToast }) {
   const [detailCard, setDetailCard] = useState(null);
   const [detailEnriched, setDetailEnriched] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [draggingCardId, setDraggingCardId] = useState('');
+  const [dragOverSectionKey, setDragOverSectionKey] = useState('');
+  const [showNeedHints, setShowNeedHints] = useState(false);
+  const [ownedCards, setOwnedCards] = useState([]);
+  const [ownedCardsLoading, setOwnedCardsLoading] = useState(false);
+  const [builderEditorTab, setBuilderEditorTab] = useState('deck'); // 'deck' | 'add' | 'stats'
+  const [deckBrowserTab, setDeckBrowserTab] = useState('mine'); // 'mine' | 'browse'
+  const [deckBrowserAction, setDeckBrowserAction] = useState(''); // '' | 'create' | 'shared'
+  const [browseDecks, setBrowseDecks] = useState([]);
+  const [browseDecksLoading, setBrowseDecksLoading] = useState(false);
+  const [browseDecksError, setBrowseDecksError] = useState('');
+  const [browseDeckGame, setBrowseDeckGame] = useState('');
+  const [browseDeckFormat, setBrowseDeckFormat] = useState('');
+  const [browseDeckQuery, setBrowseDeckQuery] = useState('');
+  const [sharedPreviewTab, setSharedPreviewTab] = useState('cards');
   const [stage, setStage] = useState('selector'); // 'selector' | 'builder'
+  const [metaGame, setMetaGame] = useState('');
+  const [metaFormat, setMetaFormat] = useState('');
+  const [metaSinceDays, setMetaSinceDays] = useState('30');
+  const [metaData, setMetaData] = useState(null);
+  const [metaLoading, setMetaLoading] = useState(false);
+  const [metaError, setMetaError] = useState('');
 
   const KNOWN_FORMATS_BY_GAME = {
     'One Piece': ['Standard', 'CUSTOM'],
@@ -49,22 +70,117 @@ function DeckBuilderTab({ showToast }) {
     return selectedDeckFormatOptions.includes(currentFormat) ? currentFormat : 'CUSTOM';
   }, [selectedDeck?.format, selectedDeckFormatOptions]);
 
-  const classifyCardType = (card) => {
+  const deckSections = useMemo(() => {
+    const game = String(selectedDeck?.game || '').trim();
+    const format = String(selectedDeck?.format || 'Standard').trim() || 'Standard';
+
+    if (game === 'One Piece') {
+      return [
+        { key: 'leader', label: 'Leader', color: 'var(--gold2)' },
+        { key: 'don', label: 'DON', color: 'var(--gold2)' },
+        { key: 'main', label: 'Main', color: 'var(--text2)' },
+      ];
+    }
+
+    if (game === 'Pokémon') {
+      return [
+        { key: 'pokemon', label: 'Pokémon', color: 'var(--gold2)' },
+        { key: 'trainer', label: 'Trainer', color: 'var(--text2)' },
+        { key: 'energy', label: 'Energy', color: 'var(--success-green, #4caf50)' },
+        { key: 'other', label: 'Other', color: 'var(--text2)' },
+      ];
+    }
+
+    if (game === 'MTG' && format === 'Commander') {
+      return [
+        { key: 'commander', label: 'Commander', color: 'var(--gold2)' },
+        { key: 'main', label: 'Main', color: 'var(--text2)' },
+      ];
+    }
+
+    if (game === 'Lorcana') {
+      return [
+        { key: 'character', label: 'Character', color: 'var(--gold2)' },
+        { key: 'action', label: 'Action', color: 'var(--text2)' },
+        { key: 'item', label: 'Item', color: 'var(--text2)' },
+        { key: 'location', label: 'Location', color: 'var(--text2)' },
+        { key: 'song', label: 'Song', color: 'var(--success-green, #4caf50)' },
+        { key: 'other', label: 'Other', color: 'var(--text2)' },
+      ];
+    }
+
+    if (game === 'Riftbound') {
+      return [
+        { key: 'legend', label: 'Legend', color: 'var(--gold2)' },
+        { key: 'rune', label: 'Runes', color: 'var(--success-green, #4caf50)' },
+        { key: 'main', label: 'Main', color: 'var(--text2)' },
+        { key: 'sideboard', label: 'Sideboard', color: 'var(--blue)' },
+      ];
+    }
+
+    return [{ key: 'main', label: 'Main', color: 'var(--text2)' }];
+  }, [selectedDeck?.game, selectedDeck?.format]);
+
+  const classifyCardType = (card, game, format) => {
     const typeText = String(card.typeLine || '').toLowerCase();
     const rarityText = String(card.rarity || '').toLowerCase();
-    if (typeText.includes("leader")) return "leader";
-    if (typeText.includes("don") || rarityText.includes("don")) return "don";
-    return "main";
+
+    if (game === 'One Piece') {
+      if (typeText.includes('leader')) return 'leader';
+      if (typeText.includes('don') || rarityText.includes('don')) return 'don';
+      return 'main';
+    }
+
+    if (game === 'Pokémon') {
+      if (typeText.includes('energy')) return 'energy';
+      if (typeText.includes('trainer')) return 'trainer';
+      if (typeText.includes('pokemon') || typeText.includes('pokémon')) return 'pokemon';
+      return 'other';
+    }
+
+    if (game === 'MTG' && format === 'Commander') {
+      if (typeText.includes('commander') || typeText.includes('leader')) return 'commander';
+      return 'main';
+    }
+
+    if (game === 'Lorcana') {
+      if (typeText.includes('song')) return 'song';
+      if (typeText.includes('character')) return 'character';
+      if (typeText.includes('action')) return 'action';
+      if (typeText.includes('item')) return 'item';
+      if (typeText.includes('location')) return 'location';
+      return 'other';
+    }
+
+    if (game === 'Riftbound') {
+      if (String(card.section || '').trim().toLowerCase() === 'sideboard') return 'sideboard';
+      if (typeText.includes('legend')) return 'legend';
+      if (String(card.section || '').trim().toLowerCase() === 'rune' || typeText.includes('rune')) return 'rune';
+      return 'main';
+    }
+
+    if (typeText.includes('leader')) return 'leader';
+    if (typeText.includes('don') || rarityText.includes('don')) return 'don';
+    return 'main';
   };
 
   const groupedDeckCards = useMemo(() => {
-    const groups = { main: [], leader: [], don: [] };
-    (selectedDeck?.cards || []).forEach((card) => {
-      const type = classifyCardType(card);
-      if (groups[type]) groups[type].push(card);
+    const game = String(selectedDeck?.game || '').trim();
+    const format = String(selectedDeck?.format || 'Standard').trim() || 'Standard';
+    const groups = {};
+
+    deckSections.forEach((section) => {
+      groups[section.key] = [];
     });
+
+    (selectedDeck?.cards || []).forEach((card) => {
+      const type = classifyCardType(card, game, format);
+      if (!groups[type]) groups[type] = [];
+      groups[type].push(card);
+    });
+
     return groups;
-  }, [selectedDeck?.cards]);
+  }, [selectedDeck?.cards, selectedDeck?.game, selectedDeck?.format, deckSections]);
 
   async function loadDecks() {
     setLoading(true);
@@ -89,14 +205,86 @@ function DeckBuilderTab({ showToast }) {
   }, []);
 
   useEffect(() => {
+    if (deckBrowserTab !== 'browse') return;
+    loadBrowseDecks();
+  }, [deckBrowserTab]);
+
+  useEffect(() => {
     if (stage === 'builder' && !loading && !selectedDeck) {
       setStage('selector');
     }
   }, [stage, loading, selectedDeck]);
 
   useEffect(() => {
-    const game = String(selectedDeck?.game || '').trim();
-    if (!selectedDeck || !game) {
+    if (!showNeedHints) return;
+
+    let cancelled = false;
+    (async () => {
+      setOwnedCardsLoading(true);
+      try {
+        const rows = await API.getCards();
+        if (cancelled) return;
+        const list = Array.isArray(rows) ? rows : [];
+        // Hints compare against actually owned cards only; ignore wishlist entries.
+        const ownedOnly = list.filter((card) => String(card?.list || '').trim().toLowerCase() !== 'wishlist');
+        setOwnedCards(ownedOnly);
+      } catch {
+        if (!cancelled) setOwnedCards([]);
+      } finally {
+        if (!cancelled) setOwnedCardsLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showNeedHints]);
+
+  const activeCatalogGame = useMemo(() => {
+    if (stage === 'shared-preview' && sharedDeck?.deck?.game) {
+      return String(sharedDeck.deck.game || '').trim();
+    }
+    return String(selectedDeck?.game || '').trim();
+  }, [stage, sharedDeck?.deck?.game, selectedDeck?.game]);
+
+  async function fetchGameCatalogCards(game, { onProgress } = {}) {
+    const sets = await API.getSets(game, 'EN', 'newest', '');
+    const setList = (Array.isArray(sets) ? sets : [])
+      .filter((set) => String(set?.setCode || set?.code || set?.id || '').trim());
+
+    if (!setList.length) return [];
+
+    const allCards = [];
+    const CHUNK_SIZE = 6;
+    let processedSets = 0;
+
+    for (let index = 0; index < setList.length; index += CHUNK_SIZE) {
+      const chunk = setList.slice(index, index + CHUNK_SIZE);
+      const settled = await Promise.allSettled(
+        chunk.map(async (set) => {
+          const setCode = String(set?.setCode || set?.code || set?.id || '').trim();
+          const setName = String(set?.name || set?.setName || '').trim();
+          const cards = await API.getSetCards(game, setCode, 'EN', setName);
+          return Array.isArray(cards) ? cards : [];
+        })
+      );
+
+      for (const result of settled) {
+        if (result.status === 'fulfilled') allCards.push(...result.value);
+      }
+
+      processedSets += chunk.length;
+      if (typeof onProgress === 'function') {
+        onProgress({ cards: [...allCards], processedSets, totalSets: setList.length });
+      }
+    }
+
+    return allCards;
+  }
+
+  useEffect(() => {
+    const game = activeCatalogGame;
+    if (!game) {
       setAvailableCards([]);
       setAvailableSetLabel('');
       return;
@@ -105,31 +293,19 @@ function DeckBuilderTab({ showToast }) {
     let cancelled = false;
     (async () => {
       setLoadingAvailableCards(true);
+      setAvailableCards([]);
+      setAvailableSetLabel(`Loading ${game} cards…`);
       try {
-        const sets = await API.getSets(game, 'EN', 'newest', '');
-        const list = Array.isArray(sets) ? sets : [];
-        if (!list.length) {
-          if (!cancelled) { setAvailableCards([]); setAvailableSetLabel(''); }
-          return;
-        }
-
-        const allCards = [];
-        const settled = await Promise.allSettled(
-          list
-            .filter((set) => String(set?.setCode || set?.code || set?.id || '').trim())
-            .map(async (set) => {
-              const setCode = String(set?.setCode || set?.code || set?.id || '').trim();
-              const setName = String(set?.name || set?.setName || '').trim();
-              const cards = await API.getSetCards(game, setCode, 'EN', setName);
-              return Array.isArray(cards) ? cards : [];
-            })
-        );
-        for (const result of settled) {
-          if (result.status === 'fulfilled') allCards.push(...result.value);
-        }
+        const allCards = await fetchGameCatalogCards(game, {
+          onProgress: ({ cards, processedSets, totalSets }) => {
+            if (cancelled) return;
+            setAvailableCards(cards);
+            setAvailableSetLabel(`Loading ${game} cards… ${processedSets}/${totalSets} sets (${cards.length} cards)`);
+          },
+        });
 
         if (!cancelled) {
-          setAvailableCards(allCards);
+          setAvailableCards([...allCards]);
           setAvailableSetLabel(`All ${game} cards`);
         }
       } catch {
@@ -142,7 +318,7 @@ function DeckBuilderTab({ showToast }) {
     return () => {
       cancelled = true;
     };
-  }, [selectedDeckId, selectedDeck?.game]);
+  }, [activeCatalogGame]);
 
   async function openCardDetail(card) {
     setDetailCard(card);
@@ -185,6 +361,7 @@ function DeckBuilderTab({ showToast }) {
       setNewDeckName('');
       setDecks((prev) => [created, ...prev]);
       setSelectedDeckId(String(created?._id || ''));
+      setDeckBrowserAction('');
       setStage('builder');
       showToast && showToast('Deck created.');
     } catch (err) {
@@ -266,6 +443,85 @@ function DeckBuilderTab({ showToast }) {
     }
   }
 
+  async function incrementCardQuantity(card) {
+    const currentQty = Math.max(1, Number(card?.quantity) || 1);
+    await changeQuantity(card._id, currentQty + 1);
+  }
+
+  async function decrementCardQuantity(card) {
+    const currentQty = Math.max(1, Number(card?.quantity) || 1);
+    if (currentQty <= 1) {
+      await removeCard(card._id);
+      return;
+    }
+    await changeQuantity(card._id, currentQty - 1);
+  }
+
+  function getRiftboundIntrinsicSection(card) {
+    const typeText = String(card?.typeLine || '').toLowerCase();
+    if (typeText.includes('legend')) return 'legend';
+    if (typeText.includes('rune')) return 'rune';
+    return 'main';
+  }
+
+  function getCardIdentityKeys(card = {}) {
+    const apiId = String(card.apiId || '').trim().toLowerCase();
+    const cardId = String(card.cardId || '').trim().toLowerCase();
+    const name = String(card.name || '').trim().toLowerCase();
+    const setCode = String(card.setCode || '').trim().toLowerCase();
+    const number = String(card.number || '').trim().toLowerCase();
+    const fallback = `${name}|${setCode}|${number}`;
+
+    const keys = [];
+    if (apiId) keys.push(`api:${apiId}`);
+    if (cardId) keys.push(`card:${cardId}`);
+    if (fallback !== '||') keys.push(`fallback:${fallback}`);
+    return keys;
+  }
+
+  const ownedCountByIdentity = useMemo(() => {
+    const counts = new Map();
+    ownedCards.forEach((card) => {
+      const qty = Math.max(1, Number(card?.quantity) || 1);
+      const keys = getCardIdentityKeys(card);
+      keys.forEach((key) => {
+        counts.set(key, (counts.get(key) || 0) + qty);
+      });
+    });
+    return counts;
+  }, [ownedCards]);
+
+  function getOwnedCopiesForDeckCard(deckCard) {
+    const keys = getCardIdentityKeys(deckCard);
+    for (const key of keys) {
+      if (ownedCountByIdentity.has(key)) return Number(ownedCountByIdentity.get(key) || 0);
+    }
+    return 0;
+  }
+
+  function canMoveCardToSection(card, targetSectionKey) {
+    if (String(selectedDeck?.game || '').trim() !== 'Riftbound') return false;
+    const target = String(targetSectionKey || '').trim().toLowerCase();
+    if (!['legend', 'rune', 'main', 'sideboard'].includes(target)) return false;
+
+    const intrinsic = getRiftboundIntrinsicSection(card);
+    if (intrinsic === 'legend') return target === 'legend';
+    if (intrinsic === 'rune') return target === 'rune';
+    return target === 'main' || target === 'sideboard';
+  }
+
+  async function moveCardToSection(card, targetSectionKey) {
+    if (!selectedDeck || !card?._id) return;
+    if (!canMoveCardToSection(card, targetSectionKey)) return;
+
+    try {
+      const updated = await API.updateDeckCard(selectedDeck._id, card._id, { section: targetSectionKey });
+      setDecks((prev) => prev.map((deck) => String(deck._id || '') === String(updated._id || '') ? updated : deck));
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not move card section.', true);
+    }
+  }
+
   async function exportDeck(format) {
     if (!selectedDeck) return;
     try {
@@ -325,16 +581,41 @@ function DeckBuilderTab({ showToast }) {
     }
   }
 
-  async function loadSharedDeck() {
-    const code = String(shareCodeInput || '').trim();
+  async function loadSharedDeckByCode(codeInput = shareCodeInput) {
+    const code = String(codeInput || '').trim();
     if (!code) return;
     try {
       const payload = await API.getDeckShare(code);
       setSharedDeck(payload);
+      setSharedPreviewTab('cards');
+      setDeckBrowserAction('');
       setStage('shared-preview');
     } catch (err) {
       setSharedDeck(null);
       showToast && showToast(err?.message || 'Could not load shared deck.', true);
+    }
+  }
+
+  async function loadSharedDeck() {
+    return loadSharedDeckByCode(shareCodeInput);
+  }
+
+  async function loadBrowseDecks() {
+    setBrowseDecksLoading(true);
+    setBrowseDecksError('');
+    try {
+      const rows = await API.getBrowseDecks({
+        game: browseDeckGame || undefined,
+        format: browseDeckFormat || undefined,
+        q: browseDeckQuery || undefined,
+        limit: 24,
+      });
+      setBrowseDecks(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      setBrowseDecks([]);
+      setBrowseDecksError(err?.message || 'Could not load shared decks.');
+    } finally {
+      setBrowseDecksLoading(false);
     }
   }
 
@@ -423,6 +704,639 @@ function DeckBuilderTab({ showToast }) {
   const rules = validation?.rules || null;
   const stats = validation?.stats || null;
   const builderIsLegal = !validation?.issues?.length;
+  const selectedDeckGame = String(selectedDeck?.game || '').trim();
+  const totalDeckCopies = (selectedDeck?.cards || []).reduce((sum, card) => sum + Math.max(1, Number(card?.quantity) || 1), 0);
+  const leaderLabel = String(rules?.leaderLabel || (String(rules?.game || '') === 'MTG' ? 'Commander' : 'Leader'));
+  const sectionCopyStats = useMemo(() => {
+    return deckSections.map((section) => {
+      const cards = groupedDeckCards[section.key] || [];
+      const copies = cards.reduce((sum, card) => sum + Math.max(1, Number(card?.quantity) || 1), 0);
+      return { ...section, copies };
+    });
+  }, [deckSections, groupedDeckCards]);
+
+  function getDeckLeaderCard(deck = {}) {
+    const cards = Array.isArray(deck?.cards) ? deck.cards : [];
+    const game = String(deck?.game || '').trim();
+    const format = String(deck?.format || 'Standard').trim() || 'Standard';
+    const faceCardEntryId = String(deck?.faceCardEntryId || '').trim();
+
+    if (game === 'Pokémon' && faceCardEntryId) {
+      const selectedFaceCard = cards.find((card) => String(card?._id || '') === faceCardEntryId);
+      if (selectedFaceCard) return selectedFaceCard;
+    }
+
+    const preferredTypeOrder = (() => {
+      if (game === 'One Piece') return ['leader'];
+      if (game === 'Riftbound') return ['legend'];
+      if (game === 'MTG' && format === 'Commander') return ['commander'];
+      return ['leader', 'legend', 'commander'];
+    })();
+
+    const typedCards = cards.map((card) => ({ card, type: classifyCardType(card, game, format) }));
+    for (const preferredType of preferredTypeOrder) {
+      const match = typedCards.find((entry) => entry.type === preferredType)?.card;
+      if (match) return match;
+    }
+
+    const genericLeader = typedCards.find((entry) => ['leader', 'legend', 'commander'].includes(entry.type))?.card;
+    return genericLeader || cards.find((card) => String(card?.imageUrl || '').trim()) || cards[0] || null;
+  }
+
+  const availableCardLookup = useMemo(() => {
+    const lookup = new Map();
+    availableCards.forEach((card) => {
+      const keys = [
+        `api:${String(card?.apiId || '').trim().toLowerCase()}`,
+        `card:${String(card?.cardId || '').trim().toLowerCase()}`,
+        `set:${String(card?.setCode || card?.set || '').trim().toLowerCase()}|${String(card?.number || '').trim().toLowerCase()}`,
+        `name:${String(card?.name || '').trim().toLowerCase()}`,
+      ].filter((key) => !key.endsWith(':') && !key.endsWith('|'));
+      keys.forEach((key) => {
+        if (!lookup.has(key)) lookup.set(key, card);
+      });
+    });
+    return lookup;
+  }, [availableCards]);
+
+  function parseStatNumber(...values) {
+    for (const value of values) {
+      const str = String(value ?? '').trim();
+      if (!str) continue;
+      const match = str.match(/-?\d+(?:\.\d+)?/);
+      if (!match) continue;
+      const parsed = Number(match[0]);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return 0;
+  }
+
+  function normalizeRiftboundDomains(card = {}) {
+    const raw = [];
+    if (Array.isArray(card?.domains)) raw.push(...card.domains);
+    if (Array.isArray(card?.colors)) raw.push(...card.colors);
+    if (Array.isArray(card?.color)) raw.push(...card.color);
+    if (typeof card?.domains === 'string') raw.push(...card.domains.split(/[\/,&]/));
+    if (typeof card?.colors === 'string') raw.push(...card.colors.split(/[\/,&]/));
+    if (typeof card?.color === 'string') raw.push(...card.color.split(/[\/,&]/));
+
+    return Array.from(new Set(raw
+      .map((value) => String(value || '').trim())
+      .filter(Boolean)
+      .map((value) => value.charAt(0).toUpperCase() + value.slice(1).toLowerCase())));
+  }
+
+  function normalizeRiftboundCardType(typeLine = '') {
+    const raw = String(typeLine || '').toLowerCase();
+    if (raw.includes('unit')) return 'Unit';
+    if (raw.includes('spell')) return 'Spell';
+    if (raw.includes('gear')) return 'Gear';
+    if (raw.includes('battlefield')) return 'Battlefield';
+    if (raw.includes('rune')) return 'Rune';
+    if (raw.includes('legend')) return 'Legend';
+    return 'Other';
+  }
+
+  function buildRiftboundDeckStats(deck = {}) {
+    const cards = Array.isArray(deck?.cards) ? deck.cards : [];
+    const game = String(deck?.game || '').trim();
+    const format = String(deck?.format || 'Standard').trim() || 'Standard';
+    if (game !== 'Riftbound') return null;
+
+    const mainDeckCards = cards.filter((card) => classifyCardType(card, game, format) === 'main');
+    const domains = {};
+    const cardTypes = {};
+    const energyCurve = {};
+    const powerCurve = {};
+    let totalCards = 0;
+    let totalEnergy = 0;
+    let totalPower = 0;
+
+    const resolveCatalogCard = (card) => {
+      const keys = [
+        `api:${String(card?.apiId || '').trim().toLowerCase()}`,
+        `card:${String(card?.cardId || '').trim().toLowerCase()}`,
+        `set:${String(card?.setCode || card?.set || '').trim().toLowerCase()}|${String(card?.number || '').trim().toLowerCase()}`,
+        `name:${String(card?.name || '').trim().toLowerCase()}`,
+      ];
+      return keys.map((key) => availableCardLookup.get(key)).find(Boolean) || card;
+    };
+
+    mainDeckCards.forEach((card) => {
+      const quantity = Math.max(1, Number(card?.quantity) || 1);
+      const enriched = resolveCatalogCard(card);
+      const energy = Math.max(0, Math.round(parseStatNumber(
+        enriched?.energy,
+        enriched?.cost,
+        enriched?.energyCost,
+        enriched?.resourceCost,
+        enriched?.manaCost
+      )));
+      const power = Math.max(0, Math.round(parseStatNumber(
+        enriched?.power,
+        enriched?.attack,
+        enriched?.hp
+      )));
+      const primaryDomain = normalizeRiftboundDomains(enriched)[0] || 'Unknown';
+      const cardType = normalizeRiftboundCardType(enriched?.typeLine || card?.typeLine || '');
+
+      totalCards += quantity;
+      totalEnergy += energy * quantity;
+      totalPower += power * quantity;
+      domains[primaryDomain] = (domains[primaryDomain] || 0) + quantity;
+      cardTypes[cardType] = (cardTypes[cardType] || 0) + quantity;
+
+      if (!energyCurve[energy]) energyCurve[energy] = {};
+      energyCurve[energy][primaryDomain] = (energyCurve[energy][primaryDomain] || 0) + quantity;
+
+      if (!powerCurve[power]) powerCurve[power] = {};
+      powerCurve[power][primaryDomain] = (powerCurve[power][primaryDomain] || 0) + quantity;
+    });
+
+    return {
+      totalCards,
+      avgEnergy: totalCards ? (totalEnergy / totalCards).toFixed(1) : '0.0',
+      avgPower: totalCards ? (totalPower / totalCards).toFixed(1) : '0.0',
+      domains,
+      cardTypes,
+      energyCurve,
+      powerCurve,
+    };
+  }
+
+  function renderRiftboundCurveChart(title, curveMap = {}, legendCounts = {}) {
+    const domainColors = {
+      Calm: '#22c38e',
+      Chaos: '#8854d0',
+      Fury: '#ff8c42',
+      Order: '#4d8dff',
+      Unknown: '#7b8190',
+    };
+    const domainNames = Object.keys(legendCounts);
+    const buckets = Object.keys(curveMap).map(Number).filter(Number.isFinite).sort((left, right) => left - right);
+    const maxBucket = buckets.length ? buckets[buckets.length - 1] : 0;
+    const chartBuckets = Array.from({ length: Math.max(title === 'Energy Curve' ? 9 : 5, maxBucket + 1) }, (_, index) => index);
+    const maxCount = Math.max(1, ...chartBuckets.map((bucket) => Object.values(curveMap[bucket] || {}).reduce((sum, value) => sum + value, 0)));
+
+    return (
+      <div className="deckbuilder-section">
+        <div className="deckbuilder-section-header">
+          <h4>{title}</h4>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {domainNames.map((domain) => (
+              <span key={domain} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--text3)' }}>
+                <span style={{ width: 9, height: 9, borderRadius: '999px', background: domainColors[domain] || domainColors.Unknown }} />
+                {domain}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${chartBuckets.length}, minmax(0, 1fr))`, gap: 10, alignItems: 'end', height: 180, marginTop: 12 }}>
+          {chartBuckets.map((bucket) => {
+            const segments = curveMap[bucket] || {};
+            const total = Object.values(segments).reduce((sum, value) => sum + value, 0);
+            return (
+              <div key={`${title}-${bucket}`} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                <div style={{ fontSize: 11, color: 'var(--text3)', minHeight: 14 }}>{total || ''}</div>
+                <div style={{ width: '100%', maxWidth: 44, height: 126, borderRadius: 8, background: 'var(--bg3)', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column-reverse', overflow: 'hidden' }}>
+                  {domainNames.map((domain) => {
+                    const value = Number(segments[domain] || 0);
+                    if (!value) return null;
+                    return (
+                      <div
+                        key={`${bucket}-${domain}`}
+                        style={{
+                          height: `${(value / maxCount) * 100}%`,
+                          background: domainColors[domain] || domainColors.Unknown,
+                          minHeight: 4,
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text2)' }}>{bucket}</div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  function renderBreakdownDonut(title, counts = {}) {
+    const palette = ['#4d8dff', '#8854d0', '#ff8c42', '#22c38e', '#f4c542', '#7b8190'];
+    const entries = Object.entries(counts).filter(([, value]) => Number(value) > 0);
+    const total = entries.reduce((sum, [, value]) => sum + Number(value || 0), 0);
+    const segments = [];
+    let cursor = 0;
+
+    entries.forEach(([label, value], index) => {
+      const portion = total ? (Number(value) / total) * 100 : 0;
+      const next = cursor + portion;
+      segments.push(`${palette[index % palette.length]} ${cursor}% ${next}%`);
+      cursor = next;
+    });
+
+    return (
+      <div className="deckbuilder-section">
+        <div className="deckbuilder-section-header"><h4>{title}</h4></div>
+        <div style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap', marginTop: 12 }}>
+          <div style={{ width: 108, height: 108, borderRadius: '999px', background: entries.length ? `conic-gradient(${segments.join(', ')})` : 'var(--bg3)', position: 'relative', flexShrink: 0 }}>
+            <div style={{ position: 'absolute', inset: 22, borderRadius: '999px', background: 'var(--bg2)' }} />
+          </div>
+          <div style={{ display: 'grid', gap: 8 }}>
+            {entries.length === 0 && <div style={{ fontSize: 12, color: 'var(--text3)' }}>No data available.</div>}
+            {entries.map(([label, value], index) => (
+              <div key={`${title}-${label}`} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                <span style={{ width: 10, height: 10, borderRadius: '999px', background: palette[index % palette.length] }} />
+                <span style={{ color: 'var(--text2)' }}>{label}</span>
+                <span style={{ color: 'var(--text)', fontWeight: 600 }}>{value}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  function renderDeckStatsPanel(deck = {}, statsData = null) {
+    if (String(deck?.game || '').trim() !== 'Riftbound') {
+      return (
+        <div className="deckbuilder-section">
+          <div className="deckbuilder-section-header"><h4>Deck Stats</h4></div>
+          <div className="deckbuilder-empty" style={{ paddingTop: 18 }}>Detailed stats are currently available for Riftbound decks.</div>
+        </div>
+      );
+    }
+
+    if (loadingAvailableCards && !availableCards.length) {
+      return <div className="loading-ring" style={{ margin: '32px auto' }} />;
+    }
+
+    if (!statsData || !statsData.totalCards) {
+      return (
+        <div className="deckbuilder-section">
+          <div className="deckbuilder-section-header"><h4>Deck Stats</h4></div>
+          <div className="deckbuilder-empty" style={{ paddingTop: 18 }}>No Riftbound main-deck stats available yet.</div>
+        </div>
+      );
+    }
+
+    return (
+      <div style={{ display: 'grid', gap: 16 }}>
+        <div className="socials-subtabs" style={{ marginBottom: 0 }}>
+          <span className="socials-subtab active">Stats</span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
+          {[
+            { label: 'Total Cards', value: statsData.totalCards },
+            { label: 'Avg Energy', value: statsData.avgEnergy },
+            { label: 'Avg Power', value: statsData.avgPower },
+          ].map((item) => (
+            <div key={item.label} className="deckbuilder-section" style={{ marginTop: 0 }}>
+              <div style={{ fontSize: 28, fontWeight: 700, textAlign: 'center', marginTop: 6 }}>{item.value}</div>
+              <div style={{ textAlign: 'center', fontSize: 11, color: 'var(--text3)', marginTop: 6, textTransform: 'uppercase', letterSpacing: '.08em' }}>{item.label}</div>
+            </div>
+          ))}
+        </div>
+        {renderRiftboundCurveChart('Energy Curve', statsData.energyCurve, statsData.domains)}
+        {renderRiftboundCurveChart('Power Curve', statsData.powerCurve, statsData.domains)}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16 }}>
+          {renderBreakdownDonut('Domains', statsData.domains)}
+          {renderBreakdownDonut('Card Types', statsData.cardTypes)}
+        </div>
+      </div>
+    );
+  }
+
+  const selectedDeckStatsData = useMemo(() => buildRiftboundDeckStats(selectedDeck), [selectedDeck, availableCardLookup]);
+  const sharedDeckStatsData = useMemo(() => buildRiftboundDeckStats(sharedDeck?.deck), [sharedDeck?.deck, availableCardLookup]);
+
+  async function setPokemonFaceCard(cardEntryId) {
+    if (!selectedDeck || String(selectedDeck?.game || '').trim() !== 'Pokémon') return;
+    try {
+      const updated = await API.updateDeck(selectedDeck._id, { faceCardEntryId: String(cardEntryId || '').trim() });
+      setDecks((prev) => prev.map((deck) => String(deck._id || '') === String(updated._id || '') ? updated : deck));
+      showToast && showToast('Face card updated.');
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not set face card.', true);
+    }
+  }
+
+  async function loadMetaData() {
+    setMetaLoading(true);
+    setMetaError('');
+    try {
+      const result = await API.getGlobalDeckMeta({
+        game: metaGame || undefined,
+        format: metaFormat || undefined,
+        sinceDays: metaSinceDays && metaSinceDays !== 'all' ? Number(metaSinceDays) : undefined,
+        topCards: 20,
+        topTypes: 20,
+      });
+      setMetaData(result);
+    } catch (err) {
+      setMetaError(err?.message || 'Failed to load meta data.');
+    } finally {
+      setMetaLoading(false);
+    }
+  }
+
+  function renderMetaFilters() {
+    const knownGames = ['One Piece', 'Pokémon', 'MTG', 'Lorcana', 'Riftbound'];
+    return (
+      <div className="deckbuilder-section" style={{ marginTop: 12 }}>
+        <div className="deckbuilder-section-header">
+          <h4>Meta Filters</h4>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+          <div>
+            <label style={{ fontSize: 11, color: 'var(--text3)', display: 'block', marginBottom: 3 }}>Game</label>
+            <select
+              className="search-input"
+              value={metaGame}
+              onChange={(ev) => setMetaGame(ev.target.value)}
+              style={{ width: '100%', padding: '4px 6px' }}
+            >
+              <option value="">All games</option>
+              {knownGames.map((g) => <option key={g} value={g}>{g}</option>)}
+            </select>
+          </div>
+          <div>
+            <label style={{ fontSize: 11, color: 'var(--text3)', display: 'block', marginBottom: 3 }}>Format</label>
+            <input
+              className="search-input"
+              value={metaFormat}
+              onChange={(ev) => setMetaFormat(ev.target.value)}
+              placeholder="Any format"
+              style={{ width: '100%', padding: '4px 6px' }}
+            />
+          </div>
+          <div>
+            <label style={{ fontSize: 11, color: 'var(--text3)', display: 'block', marginBottom: 3 }}>Since</label>
+            <select
+              className="search-input"
+              value={metaSinceDays}
+              onChange={(ev) => setMetaSinceDays(ev.target.value)}
+              style={{ width: '100%', padding: '4px 6px' }}
+            >
+              <option value="7">Last 7 days</option>
+              <option value="30">Last 30 days</option>
+              <option value="90">Last 90 days</option>
+              <option value="all">All time</option>
+            </select>
+          </div>
+          <button className="add-btn" onClick={loadMetaData} disabled={metaLoading} style={{ marginTop: 4 }}>
+            {metaLoading ? 'Loading…' : 'Load Meta'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  function renderMetaPanel() {
+    if (!metaData && !metaLoading && !metaError) {
+      return (
+        <div className="deckbuilder-section" style={{ marginTop: 12 }}>
+          <div className="deckbuilder-empty" style={{ padding: '24px 0', textAlign: 'center' }}>
+            Configure filters and click <strong>Load Meta</strong> to see global deck statistics.
+          </div>
+        </div>
+      );
+    }
+    if (metaLoading) {
+      return <div className="loading-ring" style={{ margin: '32px auto' }} />;
+    }
+    if (metaError) {
+      return <div style={{ color: 'var(--issue-red, #ff5252)', fontSize: 13, padding: 8 }}>{metaError}</div>;
+    }
+
+    const { summary = {}, byGame = [], byFormat = [], topCards = [], topTypeLines = [] } = metaData || {};
+    const maxGameCount = Math.max(1, ...byGame.map((g) => g.deckCount || 0));
+    const maxTypeCount = Math.max(1, ...topTypeLines.map((t) => t.deckCount || 0));
+    const maxCardCount = Math.max(1, ...topCards.map((c) => c.deckCount || 0));
+
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 12 }}>
+        {/* Summary */}
+        <div className="deckbuilder-section">
+          <div className="deckbuilder-section-header"><h4>Summary</h4></div>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginTop: 10 }}>
+            {[
+              { label: 'Decks', value: summary.deckCount ?? '—' },
+              { label: 'Players', value: summary.userCount ?? '—' },
+              { label: 'Total copies', value: summary.totalCopies ?? '—' },
+            ].map(({ label, value }) => (
+              <div key={label} style={{ textAlign: 'center', flex: '1 1 80px' }}>
+                <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--gold2, #b8860b)' }}>{value}</div>
+                <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 2 }}>{label}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* By Game */}
+        {byGame.length > 0 && (
+          <div className="deckbuilder-section">
+            <div className="deckbuilder-section-header"><h4>By Game</h4></div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+              {byGame.map((row) => (
+                <div key={row._id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div style={{ width: 90, fontSize: 12, color: 'var(--text2)', flexShrink: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{row._id || 'Unknown'}</div>
+                  <div style={{ flex: 1, background: 'var(--bg3)', borderRadius: 4, height: 14, overflow: 'hidden' }}>
+                    <div style={{ width: `${Math.round((row.deckCount / maxGameCount) * 100)}%`, height: '100%', background: 'var(--gold2, #b8860b)', borderRadius: 4, transition: 'width .3s' }} />
+                  </div>
+                  <div style={{ width: 32, fontSize: 11, color: 'var(--text3)', textAlign: 'right', flexShrink: 0 }}>{row.deckCount}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* By Format */}
+        {byFormat.length > 0 && (
+          <div className="deckbuilder-section">
+            <div className="deckbuilder-section-header"><h4>By Format</h4></div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 8 }}>
+              {byFormat.map((row) => {
+                const label = row._id?.format ? `${row._id.game} — ${row._id.format}` : (row._id?.game || 'Unknown');
+                const maxFmt = Math.max(1, ...byFormat.map((r) => r.deckCount || 0));
+                return (
+                  <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div style={{ width: 130, fontSize: 11, color: 'var(--text2)', flexShrink: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</div>
+                    <div style={{ flex: 1, background: 'var(--bg3)', borderRadius: 4, height: 10, overflow: 'hidden' }}>
+                      <div style={{ width: `${Math.round((row.deckCount / maxFmt) * 100)}%`, height: '100%', background: 'var(--gold, #d4af37)', borderRadius: 4, transition: 'width .3s' }} />
+                    </div>
+                    <div style={{ width: 28, fontSize: 11, color: 'var(--text3)', textAlign: 'right', flexShrink: 0 }}>{row.deckCount}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Top Cards */}
+        {topCards.length > 0 && (
+          <div className="deckbuilder-section">
+            <div className="deckbuilder-section-header"><h4>Top Cards</h4></div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+              {topCards.map((row) => (
+                <div key={row._id?.cardId || row._id?.name} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {row.imageUrl && <img src={row.imageUrl} alt="" style={{ width: 28, height: 'auto', borderRadius: 3, flexShrink: 0, objectFit: 'cover' }} />}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 12, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginBottom: 3 }}>{row._id?.name || row._id?.cardId || 'Unknown'}</div>
+                    <div style={{ background: 'var(--bg3)', borderRadius: 4, height: 8, overflow: 'hidden' }}>
+                      <div style={{ width: `${Math.round((row.deckCount / maxCardCount) * 100)}%`, height: '100%', background: 'var(--gold2, #b8860b)', borderRadius: 4, transition: 'width .3s' }} />
+                    </div>
+                  </div>
+                  <div style={{ width: 32, fontSize: 11, color: 'var(--text3)', textAlign: 'right', flexShrink: 0 }}>{row.deckCount}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Top Type Lines */}
+        {topTypeLines.length > 0 && (
+          <div className="deckbuilder-section">
+            <div className="deckbuilder-section-header"><h4>Top Type Lines</h4></div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 8 }}>
+              {topTypeLines.map((row) => (
+                <div key={row._id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div style={{ width: 120, fontSize: 11, color: 'var(--text2)', flexShrink: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{row._id || 'Unknown'}</div>
+                  <div style={{ flex: 1, background: 'var(--bg3)', borderRadius: 4, height: 10, overflow: 'hidden' }}>
+                    <div style={{ width: `${Math.round((row.deckCount / maxTypeCount) * 100)}%`, height: '100%', background: 'var(--gold, #d4af37)', borderRadius: 4, transition: 'width .3s' }} />
+                  </div>
+                  <div style={{ width: 28, fontSize: 11, color: 'var(--text3)', textAlign: 'right', flexShrink: 0 }}>{row.deckCount}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderDeckListSection() {
+    return (
+      <div className="deckbuilder-section">
+        <div className="deckbuilder-section-header">
+          <h4>Deck List</h4>
+          <span>{(selectedDeck?.cards || []).length} unique • {totalDeckCopies} total</span>
+        </div>
+        <div className="socials-list" style={{ marginTop: 8 }}>
+          {(selectedDeck?.cards || []).length === 0 && <div className="deckbuilder-empty">No cards in deck yet.</div>}
+
+          {(String(selectedDeckGame || '').trim() === 'Riftbound'
+            ? deckSections
+            : deckSections.filter((section) => (groupedDeckCards[section.key] || []).length > 0)
+          )
+            .map((section, sectionIndex) => {
+              const cards = groupedDeckCards[section.key] || [];
+              const sectionCopies = cards.reduce((sum, card) => sum + Math.max(1, Number(card?.quantity) || 1), 0);
+              const canDropHere = String(selectedDeckGame || '').trim() === 'Riftbound';
+              return (
+                <div
+                  key={section.key}
+                  style={{
+                    marginBottom: sectionIndex < deckSections.length - 1 ? 16 : 0,
+                    borderRadius: 8,
+                    padding: canDropHere ? 6 : 0,
+                    border: canDropHere && dragOverSectionKey === section.key ? '1px dashed var(--gold2)' : '1px dashed transparent',
+                    background: canDropHere && dragOverSectionKey === section.key ? 'color-mix(in srgb, var(--gold2) 10%, transparent)' : 'transparent',
+                  }}
+                  onDragOver={(event) => {
+                    if (!canDropHere) return;
+                    event.preventDefault();
+                    setDragOverSectionKey(section.key);
+                  }}
+                  onDragLeave={() => {
+                    if (!canDropHere) return;
+                    setDragOverSectionKey((prev) => (prev === section.key ? '' : prev));
+                  }}
+                  onDrop={async (event) => {
+                    if (!canDropHere) return;
+                    event.preventDefault();
+                    const movedCardId = String(event.dataTransfer?.getData('text/plain') || draggingCardId || '');
+                    const movedCard = (selectedDeck?.cards || []).find((entry) => String(entry?._id || '') === movedCardId);
+                    if (movedCard && canMoveCardToSection(movedCard, section.key)) {
+                      await moveCardToSection(movedCard, section.key);
+                    }
+                    setDragOverSectionKey('');
+                    setDraggingCardId('');
+                  }}
+                >
+                  <div style={{ paddingLeft: 10, marginBottom: 8, borderLeft: `3px solid ${section.color}`, fontSize: 12, fontWeight: 600, color: section.color, textTransform: 'uppercase' }}>
+                    {section.label} ({sectionCopies})
+                  </div>
+                  {cards.length === 0 && String(selectedDeckGame || '').trim() === 'Riftbound' && (
+                    <div className="deckbuilder-empty" style={{ paddingTop: 0 }}>Drag cards here</div>
+                  )}
+                  {cards.map((card) => (
+                    (() => {
+                      const ownedCopies = getOwnedCopiesForDeckCard(card);
+                      const neededCopies = Math.max(0, Math.max(1, Number(card?.quantity) || 1) - ownedCopies);
+                      return (
+                        <div
+                          key={card._id}
+                          className="socials-row deckbuilder-deck-row"
+                          draggable={String(selectedDeckGame || '').trim() === 'Riftbound'}
+                          onDragStart={(event) => {
+                            setDraggingCardId(String(card?._id || ''));
+                            event.dataTransfer?.setData('text/plain', String(card?._id || ''));
+                            event.dataTransfer.effectAllowed = 'move';
+                          }}
+                          onDragEnd={() => {
+                            setDraggingCardId('');
+                            setDragOverSectionKey('');
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="socials-user deckbuilder-deck-row-btn"
+                            onClick={() => openCardDetail(card)}
+                            title="View card details"
+                          >
+                            <div className="deckbuilder-row-thumb">
+                              {card.imageUrl ? <img src={card.imageUrl} alt={card.name || 'Deck card'} loading="lazy" /> : <span>🃏</span>}
+                            </div>
+                            <div style={{ textAlign: 'left', flex: 1, minWidth: 0 }}>
+                              <div className="socials-name">{card.name || card.apiId || 'Unnamed card'}</div>
+                              <div className="socials-sub">{[card.setCode, card.number, card.rarity, card.typeLine].filter(Boolean).join(' • ') || 'No metadata yet'}</div>
+                              {showNeedHints && !ownedCardsLoading && (
+                                <div style={{ marginTop: 4, fontSize: 11, color: neededCopies > 0 ? 'var(--issue-red, #ff5252)' : 'var(--success-green, #4caf50)' }}>
+                                  {neededCopies > 0
+                                    ? `Need ${neededCopies} more (own ${ownedCopies}/${Math.max(1, Number(card?.quantity) || 1)})`
+                                    : `Owned ${ownedCopies}/${Math.max(1, Number(card?.quantity) || 1)}`}
+                                </div>
+                              )}
+                            </div>
+                          </button>
+                          <div className="socials-actions" style={{ gap: 8 }}>
+                            {String(selectedDeckGame || '').trim() === 'Pokémon' && (
+                              <button
+                                className={String(selectedDeck?.faceCardEntryId || '') === String(card?._id || '') ? 'add-btn' : 'btn-cancel'}
+                                title="Set this as deck face card"
+                                onClick={() => setPokemonFaceCard(card._id)}
+                              >
+                                Face
+                              </button>
+                            )}
+                            <button className="btn-cancel" title="Decrease quantity" onClick={() => decrementCardQuantity(card)}>-</button>
+                            <div className="socials-tag" style={{ minWidth: 52, textAlign: 'center', justifyContent: 'center' }}>x{Math.max(1, Number(card.quantity) || 1)}</div>
+                            <button className="add-btn" title="Increase quantity" onClick={() => incrementCardQuantity(card)}>+</button>
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ))}
+                </div>
+              );
+            })}
+        </div>
+      </div>
+    );
+  }
 
   function renderDetailModal(canAddToDeck = false) {
     if (!detailCard) return null;
@@ -541,34 +1455,43 @@ function DeckBuilderTab({ showToast }) {
         </div>
 
         <div className="panel" style={{ marginTop: 12 }}>
-          <div className="deckbuilder-section-header" style={{ marginBottom: 12 }}>
-            <h4 style={{ margin: 0 }}>Cards</h4>
-            <span>{(sd.cards || []).length} unique cards</span>
+          <div className="socials-subtabs" style={{ marginBottom: 12 }}>
+            <button className={`socials-subtab ${sharedPreviewTab === 'cards' ? 'active' : ''}`} onClick={() => setSharedPreviewTab('cards')}>Cards</button>
+            <button className={`socials-subtab ${sharedPreviewTab === 'stats' ? 'active' : ''}`} onClick={() => setSharedPreviewTab('stats')}>Stats</button>
           </div>
-          <div className="socials-list">
-            {(sd.cards || []).length === 0 && <div className="deckbuilder-empty">No cards in this deck.</div>}
-            {(sd.cards || []).map((card, idx) => (
-              <div key={card._id || idx} className="socials-row deckbuilder-deck-row">
-                <button
-                  type="button"
-                  className="socials-user deckbuilder-deck-row-btn"
-                  onClick={() => openCardDetail(card)}
-                  title="View card details"
-                >
-                  <div className="deckbuilder-row-thumb">
-                    {card.imageUrl
-                      ? <img src={card.imageUrl} alt={card.name || 'Card'} loading="lazy" />
-                      : <span>🃏</span>}
-                  </div>
-                  <div style={{ flex: 1, textAlign: 'left' }}>
-                    <div className="socials-name">{card.name || card.apiId || 'Unnamed card'}</div>
-                    <div className="socials-sub">{[card.setCode, card.number, card.rarity, card.typeLine].filter(Boolean).join(' • ') || 'No metadata'}</div>
-                  </div>
-                </button>
-                <div style={{ color: 'var(--text2)', fontWeight: 600, fontSize: 14, minWidth: 28, textAlign: 'right' }}>×{card.quantity || 1}</div>
+          {sharedPreviewTab === 'cards' && (
+            <>
+              <div className="deckbuilder-section-header" style={{ marginBottom: 12 }}>
+                <h4 style={{ margin: 0 }}>Cards</h4>
+                <span>{(sd.cards || []).length} unique cards</span>
               </div>
-            ))}
-          </div>
+              <div className="socials-list">
+                {(sd.cards || []).length === 0 && <div className="deckbuilder-empty">No cards in this deck.</div>}
+                {(sd.cards || []).map((card, idx) => (
+                  <div key={card._id || idx} className="socials-row deckbuilder-deck-row">
+                    <button
+                      type="button"
+                      className="socials-user deckbuilder-deck-row-btn"
+                      onClick={() => openCardDetail(card)}
+                      title="View card details"
+                    >
+                      <div className="deckbuilder-row-thumb">
+                        {card.imageUrl
+                          ? <img src={card.imageUrl} alt={card.name || 'Card'} loading="lazy" />
+                          : <span>🃏</span>}
+                      </div>
+                      <div style={{ flex: 1, textAlign: 'left' }}>
+                        <div className="socials-name">{card.name || card.apiId || 'Unnamed card'}</div>
+                        <div className="socials-sub">{[card.setCode, card.number, card.rarity, card.typeLine].filter(Boolean).join(' • ') || 'No metadata'}</div>
+                      </div>
+                    </button>
+                    <div style={{ color: 'var(--text2)', fontWeight: 600, fontSize: 14, minWidth: 28, textAlign: 'right' }}>×{card.quantity || 1}</div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          {sharedPreviewTab === 'stats' && renderDeckStatsPanel(sd, sharedDeckStatsData)}
         </div>
 
         {renderDetailModal(false)}
@@ -581,13 +1504,168 @@ function DeckBuilderTab({ showToast }) {
     return (
       <div className="panel deckbuilder-selector">
         <h3 style={{ marginTop: 0 }}>Deck Builder</h3>
-        <p style={{ color: 'var(--text3)', marginTop: 0, marginBottom: 20 }}>Create or select a deck to start building.</p>
 
-        <div className="deckbuilder-selector-top">
-          <div className="deckbuilder-selector-col">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
+          <div className="socials-subtabs" style={{ marginBottom: 0, flex: '0 1 auto' }}>
+            <button
+              className={`socials-subtab ${deckBrowserTab === 'mine' ? 'active' : ''}`}
+              onClick={() => setDeckBrowserTab('mine')}
+            >
+              My Decks
+            </button>
+            <button
+              className={`socials-subtab ${deckBrowserTab === 'browse' ? 'active' : ''}`}
+              onClick={() => setDeckBrowserTab('browse')}
+            >
+              Browse Decks
+            </button>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            <button
+              className={deckBrowserAction === 'create' ? 'add-btn' : 'share-btn'}
+              onClick={() => setDeckBrowserAction((prev) => (prev === 'create' ? '' : 'create'))}
+            >
+              Create Deck
+            </button>
+            <button
+              className={deckBrowserAction === 'shared' ? 'add-btn' : 'share-btn'}
+              onClick={() => setDeckBrowserAction((prev) => (prev === 'shared' ? '' : 'shared'))}
+            >
+              View Shared Deck
+            </button>
+          </div>
+        </div>
+
+        {deckBrowserTab === 'browse' && (
+          <div className="deckbuilder-selector-top" style={{ alignItems: 'flex-start' }}>
+            <div className="deckbuilder-selector-col">
+              <div className="deckbuilder-section">
+                <div className="deckbuilder-section-header"><h4>Browse Filters</h4></div>
+                <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+                  <select className="search-input" value={browseDeckGame} onChange={(event) => setBrowseDeckGame(event.target.value)}>
+                    <option value="">All games</option>
+                    <option value="One Piece">One Piece</option>
+                    <option value="Pokémon">Pokémon</option>
+                    <option value="MTG">MTG</option>
+                    <option value="Lorcana">Lorcana</option>
+                    <option value="Riftbound">Riftbound</option>
+                  </select>
+                  <input className="search-input" value={browseDeckFormat} onChange={(event) => setBrowseDeckFormat(event.target.value)} placeholder="Any format" />
+                  <input className="search-input" value={browseDeckQuery} onChange={(event) => setBrowseDeckQuery(event.target.value)} placeholder="Search deck name or share code" />
+                  <button className="add-btn" onClick={loadBrowseDecks} disabled={browseDecksLoading}>{browseDecksLoading ? 'Loading…' : 'Refresh Browse Decks'}</button>
+                </div>
+              </div>
+            </div>
+            <div className="deckbuilder-selector-col">
+              <div className="deckbuilder-section">
+                <div className="deckbuilder-section-header">
+                  <h4>Shared Deck Library</h4>
+                  <span>{browseDecks.length} deck{browseDecks.length !== 1 ? 's' : ''}</span>
+                </div>
+                {browseDecksLoading && <div className="loading-ring" style={{ marginTop: 8 }} />}
+                {!browseDecksLoading && browseDecksError && <div style={{ color: 'var(--issue-red, #ff5252)', fontSize: 13, marginTop: 8 }}>{browseDecksError}</div>}
+                {!browseDecksLoading && !browseDecksError && (
+                  <div className="socials-list" style={{ marginTop: 8 }}>
+                    {browseDecks.length === 0 && (
+                      <div style={{ color: 'var(--text3)', fontSize: 13 }}>No shared decks matched those filters.</div>
+                    )}
+                    {browseDecks.map((deck) => {
+                      const rowBackground = String(deck.previewImageUrl || '').trim();
+                      return (
+                      <div
+                        key={deck.code}
+                        className="socials-row"
+                        style={rowBackground
+                          ? {
+                              backgroundImage: `linear-gradient(rgba(8, 12, 24, 0.82), rgba(8, 12, 24, 0.92)), url("${rowBackground}")`,
+                              backgroundSize: 'cover',
+                              backgroundPosition: 'center',
+                              backgroundRepeat: 'no-repeat',
+                            }
+                          : undefined}
+                      >
+                        <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div className="socials-name">{deck.name || 'Untitled deck'}</div>
+                            <div className="socials-sub">{[deck.game, deck.format, `${deck.cardCount || 0} cards`, deck.code].filter(Boolean).join(' • ')}</div>
+                            {deck.description && <div className="socials-sub" style={{ marginTop: 4 }}>{deck.description}</div>}
+                          </div>
+                        </div>
+                        <div className="socials-actions">
+                          <button className="add-btn" onClick={() => loadSharedDeckByCode(deck.code)}>Open</button>
+                        </div>
+                      </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {deckBrowserTab === 'mine' && (
+          <>
+            <p style={{ color: 'var(--text3)', marginTop: 0, marginBottom: 20 }}>Create or select a deck to start building.</p>
+            <div>
             <div className="deckbuilder-section">
-              <div className="deckbuilder-section-header"><h4>Create Deck</h4></div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {loading ? <div className="loading-ring" style={{ marginTop: 8 }} /> : (
+                <div className="socials-list" style={{ marginTop: 8, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 10 }}>
+                  {decks.length === 0 && (
+                    <div style={{ color: 'var(--text3)', fontSize: 13, gridColumn: '1 / -1' }}>No decks yet. Create one to get started.</div>
+                  )}
+                  {decks.map((deck) => {
+                    const leaderCard = getDeckLeaderCard(deck);
+                    const rowBackground = String(leaderCard?.imageUrl || '').trim();
+                    return (
+                    <div
+                      key={deck._id}
+                      className="socials-row"
+                      style={{
+                        minWidth: 0,
+                        ...(rowBackground
+                          ? {
+                              backgroundImage: `linear-gradient(rgba(8, 12, 24, 0.82), rgba(8, 12, 24, 0.92)), url("${rowBackground}")`,
+                              backgroundSize: 'cover',
+                              backgroundPosition: 'center',
+                              backgroundRepeat: 'no-repeat',
+                            }
+                          : {}),
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className="socials-name" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span>{deck.name || 'Untitled deck'}</span>
+                          <span className={`deckbuilder-status-pill ${deck.validation?.issues?.length ? 'deckbuilder-status-warn' : 'deckbuilder-status-ok'}`}>
+                            {deck.validation?.issues?.length ? 'Needs fixes' : 'Legal'}
+                          </span>
+                        </div>
+                        <div className="socials-sub">{deck.game || 'Unknown'} • {deck.format || 'Standard'} • {deck.validation?.stats?.totalCopies || 0} cards</div>
+                        </div>
+                      </div>
+                      <div className="socials-actions">
+                        <button
+                          className="add-btn"
+                          onClick={() => { setSelectedDeckId(String(deck._id || '')); setStage('builder'); }}
+                        >Edit Deck</button>
+                        <button className="btn-cancel" onClick={() => removeDeck(deck._id)}>Delete</button>
+                      </div>
+                    </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+          </>
+        )}
+
+        {deckBrowserAction === 'create' && (
+          <div className="overlay" onClick={(event) => event.target === event.currentTarget && setDeckBrowserAction('')}>
+            <div className="modal" style={{ maxWidth: 520 }}>
+              <h2>Create Deck</h2>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <input className="search-input" placeholder="Deck name" value={newDeckName} onChange={(event) => setNewDeckName(event.target.value)} />
                 <select
                   className="search-input"
@@ -609,57 +1687,32 @@ function DeckBuilderTab({ showToast }) {
                     <option key={formatOption} value={formatOption}>{formatOption}</option>
                   ))}
                 </select>
+              </div>
+              <div className="modal-actions">
+                <button className="btn-cancel" onClick={() => setDeckBrowserAction('')}>Cancel</button>
                 <button className="add-btn" onClick={createDeck} disabled={creating || !String(newDeckName || '').trim()}>
                   {creating ? 'Creating…' : 'Create Deck'}
                 </button>
               </div>
             </div>
+          </div>
+        )}
 
-            <div className="deckbuilder-section" style={{ marginTop: 12 }}>
-              <div className="deckbuilder-section-header"><h4>View Shared Deck</h4></div>
+        {deckBrowserAction === 'shared' && (
+          <div className="overlay" onClick={(event) => event.target === event.currentTarget && setDeckBrowserAction('')}>
+            <div className="modal" style={{ maxWidth: 520 }}>
+              <h2>View Shared Deck</h2>
+              <div className="deckbuilder-modal-copy" style={{ marginBottom: 10 }}>Paste a share code to open a deck someone else shared.</div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <input className="search-input" value={shareCodeInput} onChange={(event) => setShareCodeInput(event.target.value)} placeholder="Share code" />
-                <button className="add-btn" onClick={loadSharedDeck}>Load</button>
+                <button className="add-btn" onClick={loadSharedDeck} disabled={!String(shareCodeInput || '').trim()}>Load</button>
+              </div>
+              <div className="modal-actions">
+                <button className="btn-cancel" onClick={() => setDeckBrowserAction('')}>Close</button>
               </div>
             </div>
           </div>
-
-          <div className="deckbuilder-selector-col">
-            <div className="deckbuilder-section">
-              <div className="deckbuilder-section-header">
-                <h4>My Decks</h4>
-                <span>{decks.length} deck{decks.length !== 1 ? 's' : ''}</span>
-              </div>
-              {loading ? <div className="loading-ring" style={{ marginTop: 8 }} /> : (
-                <div className="socials-list" style={{ marginTop: 8 }}>
-                  {decks.length === 0 && (
-                    <div style={{ color: 'var(--text3)', fontSize: 13 }}>No decks yet. Create one to get started.</div>
-                  )}
-                  {decks.map((deck) => (
-                    <div key={deck._id} className="socials-row">
-                      <div style={{ flex: 1 }}>
-                        <div className="socials-name" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <span>{deck.name || 'Untitled deck'}</span>
-                          <span className={`deckbuilder-status-pill ${deck.validation?.issues?.length ? 'deckbuilder-status-warn' : 'deckbuilder-status-ok'}`}>
-                            {deck.validation?.issues?.length ? 'Needs fixes' : 'Legal'}
-                          </span>
-                        </div>
-                        <div className="socials-sub">{deck.game || 'Unknown'} • {deck.format || 'Standard'} • {deck.validation?.stats?.totalCopies || 0} cards</div>
-                      </div>
-                      <div className="socials-actions">
-                        <button
-                          className="add-btn"
-                          onClick={() => { setSelectedDeckId(String(deck._id || '')); setStage('builder'); }}
-                        >Edit Deck</button>
-                        <button className="btn-cancel" onClick={() => removeDeck(deck._id)}>Delete</button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        )}
       </div>
     );
   }
@@ -720,7 +1773,7 @@ function DeckBuilderTab({ showToast }) {
                   {rules.game} {rules.format} • Main {rules.mainDeckMin}{rules.mainDeckMin !== rules.mainDeckMax ? `–${rules.mainDeckMax}` : ''} • Per-card {rules.perCardMax === Infinity ? '∞' : rules.perCardMax}
                   {rules.allowLeader && (
                     <>
-                      {' • Leader '}
+                      {` • ${leaderLabel} `}
                       {rules.leaderMin}
                       {rules.leaderMin !== rules.leaderMax && `–${rules.leaderMax}`}
                     </>
@@ -732,18 +1785,43 @@ function DeckBuilderTab({ showToast }) {
                       {rules.donMin !== rules.donMax && `–${rules.donMax}`}
                     </>
                   )}
+                  {rules.allowRunes && (
+                    <>
+                      {' • Runes '}
+                      {rules.runeMin}
+                      {rules.runeMin !== rules.runeMax && `–${rules.runeMax}`}
+                    </>
+                  )}
+                  {rules.allowSideboard && (
+                    <>
+                      {' • Sideboard '}
+                      {rules.sideboardAllowedTotals?.join(' or ') || `${rules.sideboardMin}–${rules.sideboardMax}`}
+                    </>
+                  )}
                 </div>
               </>
             )}
             {stats && (
               <div style={{ marginTop: 8, color: 'var(--text2)', fontSize: 13 }}>
                 Main: {stats.mainDeckCount}
-                {rules.allowLeader && ` • Leader: ${stats.leaderCount}`}
+                {rules.allowLeader && ` • ${leaderLabel}: ${stats.leaderCount}`}
                 {rules.allowDon && ` • DON: ${stats.donCount}`}
+                {rules.allowRunes && ` • Runes: ${stats.runeCount || 0}`}
+                {rules.allowSideboard && ` • Sideboard: ${stats.sideboardCount || 0}`}
                 {' • Total: '}
                 {stats.totalCopies}
               </div>
             )}
+            <label style={{ marginTop: 8, display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text2)', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={showNeedHints}
+                onChange={(event) => setShowNeedHints(event.target.checked)}
+                style={{ accentColor: 'var(--gold2)' }}
+              />
+              Show missing-card hints
+              {showNeedHints && ownedCardsLoading && <span style={{ color: 'var(--text3)' }}>loading owned cards…</span>}
+            </label>
             {validation?.issues?.length > 0 && (
               <ul style={{ marginTop: 8, marginBottom: 0, color: 'var(--issue-red, #ff5252)', fontSize: 13 }}>
                 {validation.issues.map((issue, index) => <li key={`${issue}-${index}`}>{issue}</li>)}
@@ -756,132 +1834,51 @@ function DeckBuilderTab({ showToast }) {
             )}
           </div>
 
-          <div className="deckbuilder-section" style={{ marginTop: 12 }}>
-            <div className="deckbuilder-section-header">
-              <h4>Deck List</h4>
-              <span>{(selectedDeck?.cards || []).length} unique cards</span>
-            </div>
-            <div className="socials-list" style={{ marginTop: 8 }}>
-              {(selectedDeck?.cards || []).length === 0 && <div className="deckbuilder-empty">No cards in deck yet.</div>}
-
-              {/* Leader Section */}
-              {groupedDeckCards.leader.length > 0 && (
-                <div style={{ marginBottom: 16 }}>
-                  <div style={{ paddingLeft: 10, marginBottom: 8, borderLeft: "3px solid var(--gold2)", fontSize: 12, fontWeight: 600, color: "var(--gold2)", textTransform: "uppercase" }}>
-                    Leader ({groupedDeckCards.leader.length})
-                  </div>
-                  {groupedDeckCards.leader.map((card) => (
-                    <div key={card._id} className="socials-row deckbuilder-deck-row">
-                      <button
-                        type="button"
-                        className="socials-user deckbuilder-deck-row-btn"
-                        onClick={() => openCardDetail(card)}
-                        title="View card details"
-                      >
-                        <div className="deckbuilder-row-thumb">
-                          {card.imageUrl ? <img src={card.imageUrl} alt={card.name || 'Deck card'} loading="lazy" /> : <span>🃏</span>}
-                        </div>
-                        <div style={{ textAlign: 'left' }}>
-                          <div className="socials-name">{card.name || card.apiId || 'Unnamed card'}</div>
-                          <div className="socials-sub">{[card.setCode, card.number, card.rarity, card.typeLine].filter(Boolean).join(' • ') || 'No metadata yet'}</div>
-                        </div>
-                      </button>
-                      <div className="socials-actions" style={{ gap: 8 }}>
-                        <input
-                          className="search-input"
-                          style={{ width: 72 }}
-                          value={String(card.quantity || 1)}
-                          onChange={(event) => changeQuantity(card._id, Math.max(1, Number(event.target.value) || 1))}
-                        />
-                        <button className="btn-cancel" onClick={() => removeCard(card._id)}>Remove</button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* DON Section (One Piece only) */}
-              {groupedDeckCards.don.length > 0 && (
-                <div style={{ marginBottom: 16 }}>
-                  <div style={{ paddingLeft: 10, marginBottom: 8, borderLeft: "3px solid var(--gold2)", fontSize: 12, fontWeight: 600, color: "var(--gold2)", textTransform: "uppercase" }}>
-                    DON ({groupedDeckCards.don.length})
-                  </div>
-                  {groupedDeckCards.don.map((card) => (
-                    <div key={card._id} className="socials-row deckbuilder-deck-row">
-                      <button
-                        type="button"
-                        className="socials-user deckbuilder-deck-row-btn"
-                        onClick={() => openCardDetail(card)}
-                        title="View card details"
-                      >
-                        <div className="deckbuilder-row-thumb">
-                          {card.imageUrl ? <img src={card.imageUrl} alt={card.name || 'Deck card'} loading="lazy" /> : <span>🃏</span>}
-                        </div>
-                        <div style={{ textAlign: 'left' }}>
-                          <div className="socials-name">{card.name || card.apiId || 'Unnamed card'}</div>
-                          <div className="socials-sub">{[card.setCode, card.number, card.rarity, card.typeLine].filter(Boolean).join(' • ') || 'No metadata yet'}</div>
-                        </div>
-                      </button>
-                      <div className="socials-actions" style={{ gap: 8 }}>
-                        <input
-                          className="search-input"
-                          style={{ width: 72 }}
-                          value={String(card.quantity || 1)}
-                          onChange={(event) => changeQuantity(card._id, Math.max(1, Number(event.target.value) || 1))}
-                        />
-                        <button className="btn-cancel" onClick={() => removeCard(card._id)}>Remove</button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Main Deck Section */}
-              {groupedDeckCards.main.length > 0 && (
-                <div>
-                  <div style={{ paddingLeft: 10, marginBottom: 8, borderLeft: "3px solid var(--text2)", fontSize: 12, fontWeight: 600, color: "var(--text2)", textTransform: "uppercase" }}>
-                    Main ({groupedDeckCards.main.length})
-                  </div>
-                  {groupedDeckCards.main.map((card) => (
-                    <div key={card._id} className="socials-row deckbuilder-deck-row">
-                      <button
-                        type="button"
-                        className="socials-user deckbuilder-deck-row-btn"
-                        onClick={() => openCardDetail(card)}
-                        title="View card details"
-                      >
-                        <div className="deckbuilder-row-thumb">
-                          {card.imageUrl ? <img src={card.imageUrl} alt={card.name || 'Deck card'} loading="lazy" /> : <span>🃏</span>}
-                        </div>
-                        <div style={{ textAlign: 'left' }}>
-                          <div className="socials-name">{card.name || card.apiId || 'Unnamed card'}</div>
-                          <div className="socials-sub">{[card.setCode, card.number, card.rarity, card.typeLine].filter(Boolean).join(' • ') || 'No metadata yet'}</div>
-                        </div>
-                      </button>
-                      <div className="socials-actions" style={{ gap: 8 }}>
-                        <input
-                          className="search-input"
-                          style={{ width: 72 }}
-                          value={String(card.quantity || 1)}
-                          onChange={(event) => changeQuantity(card._id, Math.max(1, Number(event.target.value) || 1))}
-                        />
-                        <button className="btn-cancel" onClick={() => removeCard(card._id)}>Remove</button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+          <div className="socials-subtabs" style={{ marginTop: 12 }}>
+            <button
+              className={`socials-subtab ${builderEditorTab === 'deck' ? 'active' : ''}`}
+              onClick={() => setBuilderEditorTab('deck')}
+            >
+              Deck Cards
+            </button>
+            <button
+              className={`socials-subtab ${builderEditorTab === 'add' ? 'active' : ''}`}
+              onClick={() => setBuilderEditorTab('add')}
+            >
+              Add Cards
+            </button>
           </div>
+
+          {builderEditorTab === 'add' && (
+            <div className="deckbuilder-section" style={{ marginTop: 12 }}>
+              <div className="deckbuilder-section-header">
+                <h4>Deck Statistics</h4>
+                <span>{builderIsLegal ? 'Legal' : 'Needs fixes'}</span>
+              </div>
+              <div className="socials-list" style={{ marginTop: 8 }}>
+                {sectionCopyStats
+                  .filter((section) => String(selectedDeckGame || '').trim() === 'Riftbound' || section.copies > 0)
+                  .map((section) => (
+                    <div key={section.key} className="socials-row" style={{ padding: '8px 10px' }}>
+                      <div className="socials-name" style={{ fontSize: 12 }}>{section.label}</div>
+                      <div className="socials-tag">{section.copies}</div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          {builderEditorTab === 'deck' && renderDeckStatsPanel(selectedDeck, selectedDeckStatsData)}
         </section>
 
         <section className="panel deckbuilder-main">
+          {builderEditorTab === 'add' && (
           <div className="deckbuilder-section">
             <div className="deckbuilder-section-header">
               <h4>Available Cards</h4>
               <span>
                 {loadingAvailableCards
-                  ? `Loading ${selectedDeck?.game} cards…`
+                  ? (availableSetLabel || `Loading ${selectedDeck?.game} cards…`)
                   : `${availableSetLabel || selectedDeck?.game}${q.length >= 1 ? ` — ${filteredCards.length} result${filteredCards.length !== 1 ? 's' : ''}` : ` (${availableCards.length})`}`
                 }
               </span>
@@ -906,6 +1903,10 @@ function DeckBuilderTab({ showToast }) {
               <div className="deckbuilder-empty">Could not load cards for this game yet.</div>
             )}
           </div>
+          )}
+          {builderEditorTab === 'deck' && (
+            renderDeckListSection()
+          )}
         </section>
       </div>
 

@@ -18,8 +18,13 @@ function sanitizeDeckCard(input = {}) {
     rarity: String(input.rarity || "").trim(),
     typeLine: String(input.typeLine || "").trim(),
     imageUrl: String(input.imageUrl || "").trim(),
+    section: String(input.section || "").trim().toLowerCase(),
     quantity: Math.max(1, Math.floor(Number(input.quantity) || 1)),
   };
+}
+
+function normalizeDeckSection(value = "") {
+  return String(value || "").trim().toLowerCase();
 }
 
 function deckCardIdentity(card = {}) {
@@ -230,14 +235,24 @@ function getDeckRules(game = "", format = "") {
         mainDeckMin: 40,
         mainDeckMax: 40,
         perCardMax: 3,
-        allowLeader: false,
-        leaderMin: 0,
-        leaderMax: 0,
+        allowLeader: true,
+        leaderMin: 1,
+        leaderMax: 1,
         allowDon: false,
         donMin: 0,
         donMax: 0,
-        perTypeCopyOverrides: [],
-        description: "Riftbound Standard: 40 main deck (including 1 Chosen Champion), 12 rune deck, 3 battlefields, 8 or 0 sideboard, 3-copy limit per card",
+        allowRunes: true,
+        runeMin: 12,
+        runeMax: 12,
+        allowSideboard: true,
+        sideboardMin: 0,
+        sideboardMax: 8,
+        sideboardAllowedTotals: [0, 8],
+        perTypeCopyOverrides: [
+          { match: "leader", maxCopies: 1 },
+        ],
+        leaderLabel: "Legend",
+        description: "Riftbound Standard: 1 Legend + 40 main deck cards (39 + 1 Chosen Champion), 12 runes, 3 battlefields, optional 8-card sideboard, 3-copy limit per card",
       };
     }
     return {
@@ -246,14 +261,24 @@ function getDeckRules(game = "", format = "") {
       mainDeckMin: 40,
       mainDeckMax: 40,
       perCardMax: 3,
-      allowLeader: false,
-      leaderMin: 0,
-      leaderMax: 0,
+      allowLeader: true,
+      leaderMin: 1,
+      leaderMax: 1,
       allowDon: false,
       donMin: 0,
       donMax: 0,
-      perTypeCopyOverrides: [],
-      description: "Riftbound Standard: 40 main deck (including 1 Chosen Champion), 12 rune deck, 3 battlefields, 8 or 0 sideboard, 3-copy limit per card",
+      allowRunes: true,
+      runeMin: 12,
+      runeMax: 12,
+      allowSideboard: true,
+      sideboardMin: 0,
+      sideboardMax: 8,
+      sideboardAllowedTotals: [0, 8],
+      perTypeCopyOverrides: [
+        { match: "leader", maxCopies: 1 },
+      ],
+      leaderLabel: "Legend",
+      description: "Riftbound Standard: 1 Legend + 40 main deck cards (39 + 1 Chosen Champion), 12 runes, 3 battlefields, optional 8-card sideboard, 3-copy limit per card",
     };
   }
 
@@ -274,16 +299,31 @@ function getDeckRules(game = "", format = "") {
   };
 }
 
-function classifyDeckCard(card = {}) {
+function classifyDeckCard(card = {}, game = "", format = "") {
+  const normalizedGame = normalizeGame(game);
+  const normalizedFormat = String(format || "").trim() || "Standard";
   const typeText = String(card.typeLine || "").toLowerCase();
   const rarityText = String(card.rarity || "").toLowerCase();
+  const section = normalizeDeckSection(card.section);
+
+  if (normalizedGame === "Riftbound") {
+    if (section === "sideboard") return "sideboard";
+    if (typeText.includes("legend")) return "leader";
+    if (section === "rune" || typeText.includes("rune")) return "rune";
+    return "main";
+  }
+
+  if (normalizedGame === "MTG" && normalizedFormat === "Commander") {
+    if (typeText.includes("commander")) return "leader";
+  }
+
   if (typeText.includes("leader")) return "leader";
   if (typeText.includes("don") || rarityText.includes("don")) return "don";
   return "main";
 }
 
 function getPerCardLimit(rules = {}, card = {}) {
-  const classification = classifyDeckCard(card);
+  const classification = classifyDeckCard(card, rules.game, rules.format);
   if (Array.isArray(rules.perTypeCopyOverrides)) {
     for (const override of rules.perTypeCopyOverrides) {
       if (!override?.match) continue;
@@ -301,14 +341,18 @@ function validateDeck(deck = {}) {
   let mainDeckCount = 0;
   let leaderCount = 0;
   let donCount = 0;
+  let runeCount = 0;
+  let sideboardCount = 0;
   const copyViolations = [];
   const cardIds = {}; // Track card identity for singleton check
 
   for (const card of cards) {
     const qty = Math.max(1, Math.floor(Number(card?.quantity) || 1));
-    const classification = classifyDeckCard(card);
+    const classification = classifyDeckCard(card, deck.game, deck.format);
     if (classification === "leader") leaderCount += qty;
     else if (classification === "don") donCount += qty;
+    else if (classification === "rune") runeCount += qty;
+    else if (classification === "sideboard") sideboardCount += qty;
     else mainDeckCount += qty;
 
     // Track card identity for singleton enforcement
@@ -339,10 +383,10 @@ function validateDeck(deck = {}) {
 
   // Validate leader
   if (rules.allowLeader && leaderCount < rules.leaderMin) {
-    issues.push(`Commander/Leader count is ${leaderCount}; required is ${rules.leaderMin}.`);
+    issues.push(`${String(rules.leaderLabel || "Commander/Leader")} count is ${leaderCount}; required is ${rules.leaderMin}.`);
   }
   if (rules.allowLeader && leaderCount > rules.leaderMax) {
-    issues.push(`Commander/Leader count is ${leaderCount}; maximum is ${rules.leaderMax}.`);
+    issues.push(`${String(rules.leaderLabel || "Commander/Leader")} count is ${leaderCount}; maximum is ${rules.leaderMax}.`);
   }
 
   // Validate DON
@@ -351,6 +395,27 @@ function validateDeck(deck = {}) {
   }
   if (rules.allowDon && donCount > rules.donMax) {
     issues.push(`DON deck has ${donCount} cards; maximum is ${rules.donMax}.`);
+  }
+
+  // Validate runes
+  if (rules.allowRunes && runeCount < Number(rules.runeMin || 0)) {
+    issues.push(`Rune deck has ${runeCount} cards; minimum is ${rules.runeMin}.`);
+  }
+  if (rules.allowRunes && runeCount > Number(rules.runeMax || 0)) {
+    issues.push(`Rune deck has ${runeCount} cards; maximum is ${rules.runeMax}.`);
+  }
+
+  // Validate sideboard
+  if (rules.allowSideboard) {
+    if (sideboardCount < Number(rules.sideboardMin || 0)) {
+      issues.push(`Sideboard has ${sideboardCount} cards; minimum is ${rules.sideboardMin}.`);
+    }
+    if (sideboardCount > Number(rules.sideboardMax || 0)) {
+      issues.push(`Sideboard has ${sideboardCount} cards; maximum is ${rules.sideboardMax}.`);
+    }
+    if (Array.isArray(rules.sideboardAllowedTotals) && rules.sideboardAllowedTotals.length > 0 && !rules.sideboardAllowedTotals.includes(sideboardCount)) {
+      issues.push(`Sideboard must contain ${rules.sideboardAllowedTotals.join(" or ")} cards; current is ${sideboardCount}.`);
+    }
   }
 
   // Validate copy limits
@@ -374,8 +439,10 @@ function validateDeck(deck = {}) {
       mainDeckCount,
       leaderCount,
       donCount,
+      runeCount,
+      sideboardCount,
       uniqueCards: cards.length,
-      totalCopies: mainDeckCount + leaderCount + donCount,
+      totalCopies: mainDeckCount + leaderCount + donCount + runeCount + sideboardCount,
     },
     copyViolations,
     issues,
@@ -425,6 +492,57 @@ function decorateDeck(deckDoc = {}) {
   };
 }
 
+function getDeckPreviewCard(cards = [], game = "", format = "") {
+  const list = Array.isArray(cards) ? cards : [];
+  const normalizedGame = String(game || "").trim();
+  const normalizedFormat = String(format || "Standard").trim() || "Standard";
+
+  const classifyPreviewCard = (card = {}) => {
+    const typeText = String(card.typeLine || "").toLowerCase();
+    const rarityText = String(card.rarity || "").toLowerCase();
+    const sectionText = String(card.section || "").toLowerCase();
+
+    if (normalizedGame === "One Piece") {
+      if (typeText.includes("leader")) return "leader";
+      if (typeText.includes("don") || rarityText.includes("don")) return "don";
+      return "main";
+    }
+
+    if (normalizedGame === "Riftbound") {
+      if (sectionText === "sideboard") return "sideboard";
+      if (typeText.includes("legend")) return "legend";
+      if (sectionText === "rune" || typeText.includes("rune")) return "rune";
+      return "main";
+    }
+
+    if (normalizedGame === "MTG" && normalizedFormat === "Commander") {
+      if (typeText.includes("commander") || typeText.includes("leader")) return "commander";
+      return "main";
+    }
+
+    if (typeText.includes("leader")) return "leader";
+    if (typeText.includes("legend")) return "legend";
+    if (typeText.includes("commander")) return "commander";
+    return "main";
+  };
+
+  const preferredTypeOrder = (() => {
+    if (normalizedGame === "One Piece") return ["leader"];
+    if (normalizedGame === "Riftbound") return ["legend"];
+    if (normalizedGame === "MTG" && normalizedFormat === "Commander") return ["commander"];
+    return ["leader", "legend", "commander"];
+  })();
+
+  const typedCards = list.map((card) => ({ card, type: classifyPreviewCard(card) }));
+  for (const preferredType of preferredTypeOrder) {
+    const match = typedCards.find((entry) => entry.type === preferredType)?.card;
+    if (match) return match;
+  }
+
+  const genericLeader = typedCards.find((entry) => ["leader", "legend", "commander"].includes(entry.type))?.card;
+  return genericLeader || list.find((card) => String(card?.imageUrl || "").trim()) || list[0] || null;
+}
+
 function generateDeckShareCode() {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let out = "";
@@ -455,6 +573,240 @@ async function createDeckShare(deck = {}) {
   throw new Error("Could not generate a unique share code");
 }
 
+function parsePositiveInt(value, fallback, { min = 1, max = 100 } = {}) {
+  const parsed = Math.floor(Number(value));
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, parsed));
+}
+
+function buildDeckMetaMatch(req) {
+  const match = {};
+  const game = String(req.query?.game || "").trim();
+  const format = String(req.query?.format || "").trim();
+  const sinceDays = Number(req.query?.sinceDays);
+
+  if (game) match.game = normalizeGame(game);
+  if (format) match.format = format;
+  if (Number.isFinite(sinceDays) && sinceDays > 0) {
+    const floorMs = Date.now() - (Math.floor(sinceDays) * 24 * 60 * 60 * 1000);
+    match.updatedAt = { $gte: new Date(floorMs) };
+  }
+
+  return match;
+}
+
+async function buildGlobalDeckMeta(match = {}, options = {}) {
+  const topCardLimit = parsePositiveInt(options.topCardLimit, 20, { min: 1, max: 100 });
+  const topTypeLimit = parsePositiveInt(options.topTypeLimit, 20, { min: 1, max: 100 });
+
+  const [summaryRows, gameRows, formatRows, topCards, topTypeLines] = await Promise.all([
+    Deck.aggregate([
+      { $match: match },
+      {
+        $project: {
+          userId: 1,
+          cardCount: {
+            $sum: {
+              $map: {
+                input: { $ifNull: ["$cards", []] },
+                as: "card",
+                in: { $max: [1, { $ifNull: ["$$card.quantity", 1] }] },
+              },
+            },
+          },
+          uniqueEntries: { $size: { $ifNull: ["$cards", []] } },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          deckCount: { $sum: 1 },
+          userIds: { $addToSet: "$userId" },
+          totalCopies: { $sum: "$cardCount" },
+          totalEntries: { $sum: "$uniqueEntries" },
+        },
+      },
+    ]),
+    Deck.aggregate([
+      { $match: match },
+      {
+        $project: {
+          game: { $ifNull: ["$game", "Unknown"] },
+          userId: 1,
+          cardCount: {
+            $sum: {
+              $map: {
+                input: { $ifNull: ["$cards", []] },
+                as: "card",
+                in: { $max: [1, { $ifNull: ["$$card.quantity", 1] }] },
+              },
+            },
+          },
+        },
+      },
+      {
+        $group: {
+          _id: "$game",
+          deckCount: { $sum: 1 },
+          userIds: { $addToSet: "$userId" },
+          totalCopies: { $sum: "$cardCount" },
+        },
+      },
+      { $sort: { deckCount: -1, _id: 1 } },
+    ]),
+    Deck.aggregate([
+      { $match: match },
+      {
+        $group: {
+          _id: {
+            game: { $ifNull: ["$game", "Unknown"] },
+            format: { $ifNull: ["$format", ""] },
+          },
+          deckCount: { $sum: 1 },
+        },
+      },
+      { $sort: { deckCount: -1, "_id.game": 1, "_id.format": 1 } },
+      { $limit: 100 },
+    ]),
+    Deck.aggregate([
+      { $match: match },
+      { $unwind: { path: "$cards", preserveNullAndEmptyArrays: false } },
+      {
+        $project: {
+          deckId: "$_id",
+          game: { $ifNull: ["$game", "Unknown"] },
+          format: { $ifNull: ["$format", ""] },
+          name: { $ifNull: ["$cards.name", ""] },
+          imageUrl: { $ifNull: ["$cards.imageUrl", ""] },
+          typeLine: { $ifNull: ["$cards.typeLine", ""] },
+          quantity: { $max: [1, { $ifNull: ["$cards.quantity", 1] }] },
+          key: {
+            $concat: [
+              { $toLower: { $ifNull: ["$cards.apiId", ""] } },
+              "|",
+              { $toLower: { $ifNull: ["$cards.cardId", ""] } },
+              "|",
+              { $toLower: { $ifNull: ["$cards.name", ""] } },
+              "|",
+              { $toLower: { $ifNull: ["$cards.setCode", ""] } },
+              "|",
+              { $toLower: { $ifNull: ["$cards.number", ""] } },
+              "|",
+              { $toLower: { $ifNull: ["$cards.typeLine", ""] } },
+            ],
+          },
+        },
+      },
+      {
+        $group: {
+          _id: {
+            key: "$key",
+            deckId: "$deckId",
+            game: "$game",
+            format: "$format",
+            name: "$name",
+            imageUrl: "$imageUrl",
+            typeLine: "$typeLine",
+          },
+          deckCopies: { $sum: "$quantity" },
+        },
+      },
+      {
+        $group: {
+          _id: {
+            key: "$_id.key",
+            game: "$_id.game",
+            format: "$_id.format",
+            name: "$_id.name",
+            imageUrl: "$_id.imageUrl",
+            typeLine: "$_id.typeLine",
+          },
+          deckCount: { $sum: 1 },
+          totalCopies: { $sum: "$deckCopies" },
+        },
+      },
+      { $sort: { deckCount: -1, totalCopies: -1 } },
+      { $limit: topCardLimit },
+    ]),
+    Deck.aggregate([
+      { $match: match },
+      { $unwind: { path: "$cards", preserveNullAndEmptyArrays: false } },
+      {
+        $project: {
+          game: { $ifNull: ["$game", "Unknown"] },
+          format: { $ifNull: ["$format", ""] },
+          typeLine: {
+            $trim: {
+              input: {
+                $ifNull: ["$cards.typeLine", "Unknown"],
+              },
+            },
+          },
+          quantity: { $max: [1, { $ifNull: ["$cards.quantity", 1] }] },
+        },
+      },
+      {
+        $group: {
+          _id: {
+            game: "$game",
+            format: "$format",
+            typeLine: "$typeLine",
+          },
+          totalCopies: { $sum: "$quantity" },
+          cardEntries: { $sum: 1 },
+        },
+      },
+      { $sort: { totalCopies: -1, cardEntries: -1 } },
+      { $limit: topTypeLimit },
+    ]),
+  ]);
+
+  const summary = summaryRows[0] || {
+    deckCount: 0,
+    userIds: [],
+    totalCopies: 0,
+    totalEntries: 0,
+  };
+
+  return {
+    generatedAt: new Date().toISOString(),
+    summary: {
+      deckCount: Number(summary.deckCount || 0),
+      userCount: Array.isArray(summary.userIds) ? summary.userIds.length : 0,
+      totalCardCopies: Number(summary.totalCopies || 0),
+      totalCardEntries: Number(summary.totalEntries || 0),
+    },
+    byGame: gameRows.map((row) => ({
+      game: String(row._id || "Unknown"),
+      deckCount: Number(row.deckCount || 0),
+      userCount: Array.isArray(row.userIds) ? row.userIds.length : 0,
+      totalCardCopies: Number(row.totalCopies || 0),
+    })),
+    byFormat: formatRows.map((row) => ({
+      game: String(row?._id?.game || "Unknown"),
+      format: String(row?._id?.format || ""),
+      deckCount: Number(row.deckCount || 0),
+    })),
+    topCards: topCards.map((row) => ({
+      key: String(row?._id?.key || ""),
+      game: String(row?._id?.game || "Unknown"),
+      format: String(row?._id?.format || ""),
+      name: String(row?._id?.name || "Unnamed card"),
+      imageUrl: String(row?._id?.imageUrl || ""),
+      typeLine: String(row?._id?.typeLine || ""),
+      deckCount: Number(row.deckCount || 0),
+      totalCopies: Number(row.totalCopies || 0),
+    })),
+    topTypeLines: topTypeLines.map((row) => ({
+      game: String(row?._id?.game || "Unknown"),
+      format: String(row?._id?.format || ""),
+      typeLine: String(row?._id?.typeLine || "Unknown"),
+      totalCopies: Number(row.totalCopies || 0),
+      cardEntries: Number(row.cardEntries || 0),
+    })),
+  };
+}
+
 router.get("/api/decks", async (req, res) => {
   const userId = resolveUserId(req);
   if (!userId) return res.status(400).json({ error: "Missing userId" });
@@ -463,10 +815,93 @@ router.get("/api/decks", async (req, res) => {
   res.json(decks.map(decorateDeck));
 });
 
+router.get("/api/decks/browse", async (req, res) => {
+  try {
+    const userId = resolveUserId(req);
+    const game = String(req.query?.game || "").trim();
+    const format = String(req.query?.format || "").trim();
+    const search = String(req.query?.q || "").trim();
+    const limit = parsePositiveInt(req.query?.limit, 24, { min: 1, max: 60 });
+    const query = {};
+
+    if (userId) query.userId = { $ne: userId };
+    if (game) query.game = game;
+    if (format) query.format = format;
+    if (search) {
+      const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+      query.$or = [
+        { name: regex },
+        { game: regex },
+        { format: regex },
+        { code: regex },
+      ];
+    }
+
+    const shares = await DeckShare.find(query).sort({ createdAt: -1 }).limit(limit).lean();
+    res.json(shares.map((share) => {
+      const cards = Array.isArray(share.cards) ? share.cards : [];
+      const previewCard = getDeckPreviewCard(cards, share.game, share.format);
+      return {
+        code: String(share.code || ""),
+        deckId: String(share.deckId || ""),
+        userId: String(share.userId || ""),
+        name: String(share.name || "Untitled Deck"),
+        game: String(share.game || ""),
+        format: String(share.format || ""),
+        description: String(share.description || ""),
+        createdAt: share.createdAt,
+        cardCount: cards.reduce((sum, card) => sum + Math.max(1, Number(card?.quantity) || 1), 0),
+        previewImageUrl: String(previewCard?.imageUrl || ""),
+      };
+    }));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.get("/api/decks/rules", async (req, res) => {
   const game = String(req.query?.game || "One Piece");
   const format = String(req.query?.format || "");
   res.json(getDeckRules(game, format));
+});
+
+const _metaCache = new Map(); // key → { payload, expiresAt }
+const META_CACHE_TTL_MS = 60_000;
+
+router.get("/api/decks/meta/global", async (req, res) => {
+  try {
+    const game = String(req.query?.game || "").trim();
+    const format = String(req.query?.format || "").trim();
+    const sinceDays = Number(req.query?.sinceDays) > 0 ? Math.floor(Number(req.query?.sinceDays)) : 0;
+    const topCards = Number(req.query?.topCards) > 0 ? Math.floor(Number(req.query?.topCards)) : 0;
+    const topTypes = Number(req.query?.topTypes) > 0 ? Math.floor(Number(req.query?.topTypes)) : 0;
+    const cacheKey = `${game}|${format}|${sinceDays}|${topCards}|${topTypes}`;
+
+    const cached = _metaCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return res.json(cached.payload);
+    }
+
+    const match = buildDeckMetaMatch(req);
+    const data = await buildGlobalDeckMeta(match, {
+      topCardLimit: req.query?.topCards,
+      topTypeLimit: req.query?.topTypes,
+    });
+
+    const payload = {
+      filters: {
+        game: game || "all",
+        format: format || "all",
+        sinceDays: sinceDays || null,
+      },
+      ...data,
+    };
+
+    _metaCache.set(cacheKey, { payload, expiresAt: Date.now() + META_CACHE_TTL_MS });
+    res.json(payload);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 router.post("/api/decks", async (req, res) => {
@@ -482,6 +917,7 @@ router.post("/api/decks", async (req, res) => {
     game: String(req.body?.game || "One Piece").trim() || "One Piece",
     format: String(req.body?.format || "").trim(),
     description: String(req.body?.description || "").trim(),
+    faceCardEntryId: String(req.body?.faceCardEntryId || "").trim(),
     cards: [],
   });
 
@@ -507,6 +943,7 @@ router.patch("/api/decks/:id", async (req, res) => {
   if (req.body?.game != null) patch.game = String(req.body.game || "").trim();
   if (req.body?.format != null) patch.format = String(req.body.format || "").trim();
   if (req.body?.description != null) patch.description = String(req.body.description || "").trim();
+  if (req.body?.faceCardEntryId != null) patch.faceCardEntryId = String(req.body.faceCardEntryId || "").trim();
 
   if (patch.name != null && !patch.name) {
     return res.status(400).json({ error: "Deck name is required" });
@@ -585,6 +1022,37 @@ router.patch("/api/decks/:id/cards/:cardEntryId", async (req, res) => {
     cardEntry.quantity = nextQuantity;
   }
 
+  if (req.body?.section != null) {
+    const targetSection = normalizeDeckSection(req.body.section);
+    const normalizedGame = normalizeGame(deck.game);
+    const intrinsicType = classifyDeckCard({ ...cardEntry.toObject(), section: "" }, deck.game, deck.format);
+
+    if (normalizedGame === "Riftbound") {
+      const allowed = ["main", "legend", "rune", "sideboard"];
+      if (!allowed.includes(targetSection)) {
+        return res.status(400).json({ error: "Invalid section for Riftbound deck." });
+      }
+      if (targetSection === "sideboard" && (intrinsicType === "leader" || intrinsicType === "rune")) {
+        return res.status(400).json({ error: "Legend and Rune cards cannot be moved to sideboard." });
+      }
+      if (targetSection === "legend" && intrinsicType !== "leader") {
+        return res.status(400).json({ error: "Only Legend cards can be moved to the Legend section." });
+      }
+      if (targetSection === "rune" && intrinsicType !== "rune") {
+        return res.status(400).json({ error: "Only Rune cards can be moved to the Rune section." });
+      }
+      if (targetSection === "main" && intrinsicType === "leader") {
+        return res.status(400).json({ error: "Legend cards must stay in the Legend section." });
+      }
+      if (targetSection === "main" && intrinsicType === "rune") {
+        return res.status(400).json({ error: "Rune cards must stay in the Rune section." });
+      }
+      cardEntry.section = targetSection;
+    } else {
+      cardEntry.section = "";
+    }
+  }
+
   await deck.save();
   res.json(decorateDeck(deck));
 });
@@ -598,6 +1066,10 @@ router.delete("/api/decks/:id/cards/:cardEntryId", async (req, res) => {
 
   const cardEntry = deck.cards.id(req.params.cardEntryId);
   if (!cardEntry) return res.status(404).json({ error: "Card entry not found" });
+
+  if (String(deck.faceCardEntryId || "") === String(req.params.cardEntryId || "")) {
+    deck.faceCardEntryId = "";
+  }
 
   cardEntry.deleteOne();
   await deck.save();
@@ -649,6 +1121,7 @@ router.post("/api/decks/import", async (req, res) => {
 
   let cards = [];
   let description = String(req.body?.description || "").trim();
+  let faceCardEntryId = String(req.body?.faceCardEntryId || "").trim();
 
   if (importFormat === "text" || importFormat === "txt") {
     cards = parseDeckText(String(req.body?.content || ""));
@@ -657,6 +1130,7 @@ router.post("/api/decks/import", async (req, res) => {
     const parsed = typeof raw === "string" ? JSON.parse(raw) : (raw || {});
     cards = Array.isArray(parsed.cards) ? parsed.cards.map(sanitizeDeckCard) : [];
     if (!description) description = String(parsed.description || "").trim();
+    if (!faceCardEntryId) faceCardEntryId = String(parsed.faceCardEntryId || "").trim();
   }
 
   const deck = await Deck.create({
@@ -665,6 +1139,7 @@ router.post("/api/decks/import", async (req, res) => {
     game,
     format,
     description,
+    faceCardEntryId,
     cards,
   });
 
