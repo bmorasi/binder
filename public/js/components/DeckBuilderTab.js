@@ -20,6 +20,7 @@ function DeckBuilderTab({ showToast }) {
   const [sharedCopying, setSharedCopying] = useState(false);
   const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [deckEditModalOpen, setDeckEditModalOpen] = useState(false);
   const [detailCard, setDetailCard] = useState(null);
   const [detailEnriched, setDetailEnriched] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -763,6 +764,81 @@ function DeckBuilderTab({ showToast }) {
     const css = `${x}% ${y}%`;
     if (css === selectedThumbnailPosition.css) return;
     patchDeck({ thumbnailPosition: css });
+  }
+
+  const [localThumbPos, setLocalThumbPos] = React.useState(null);
+  const thumbDragRef = React.useRef(null);
+  const thumbDragState = React.useRef(null);
+
+  const displayThumbPos = localThumbPos || selectedThumbnailPosition;
+
+  function startThumbDrag(clientX, clientY) {
+    const container = thumbDragRef.current;
+    if (!container) return;
+    thumbDragState.current = {
+      startMouseX: clientX,
+      startMouseY: clientY,
+      startPosX: displayThumbPos.x,
+      startPosY: displayThumbPos.y,
+      containerWidth: container.offsetWidth,
+      containerHeight: container.offsetHeight,
+    };
+  }
+
+  function computeThumbPos(clientX, clientY) {
+    const s = thumbDragState.current;
+    if (!s) return null;
+    const dx = clientX - s.startMouseX;
+    const dy = clientY - s.startMouseY;
+    return {
+      x: Math.max(0, Math.min(100, Math.round(s.startPosX - (dx / s.containerWidth * 100)))),
+      y: Math.max(0, Math.min(100, Math.round(s.startPosY - (dy / s.containerHeight * 100)))),
+    };
+  }
+
+  function onThumbMouseDown(e) {
+    if (!selectedDeck) return;
+    e.preventDefault();
+    startThumbDrag(e.clientX, e.clientY);
+    function onMouseMove(ev) {
+      const pos = computeThumbPos(ev.clientX, ev.clientY);
+      if (pos) setLocalThumbPos(pos);
+    }
+    function onMouseUp(ev) {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      const pos = computeThumbPos(ev.clientX, ev.clientY);
+      thumbDragState.current = null;
+      setLocalThumbPos(null);
+      if (pos) updateThumbnailPosition(pos.x, pos.y);
+    }
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  }
+
+  function onThumbTouchStart(e) {
+    if (!selectedDeck) return;
+    e.preventDefault();
+    const touch = e.touches[0];
+    if (!touch) return;
+    startThumbDrag(touch.clientX, touch.clientY);
+    function onTouchMove(ev) {
+      const t = ev.touches[0] || ev.changedTouches[0];
+      if (!t) return;
+      const pos = computeThumbPos(t.clientX, t.clientY);
+      if (pos) setLocalThumbPos(pos);
+    }
+    function onTouchEnd(ev) {
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      const t = ev.changedTouches[0];
+      const pos = t ? computeThumbPos(t.clientX, t.clientY) : null;
+      thumbDragState.current = null;
+      setLocalThumbPos(null);
+      if (pos) updateThumbnailPosition(pos.x, pos.y);
+    }
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd);
   }
 
   const availableCardLookup = useMemo(() => {
@@ -1821,7 +1897,7 @@ function DeckBuilderTab({ showToast }) {
             <div>
             <div className="deckbuilder-section">
               {loading ? <div className="loading-ring" style={{ marginTop: 8 }} /> : (
-                <div className="socials-list" style={{ marginTop: 8, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 10 }}>
+                <div className="socials-list" style={{ marginTop: 8, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))', gap: 10 }}>
                   {decks.length === 0 && (
                     <div style={{ color: 'var(--text3)', fontSize: 13, gridColumn: '1 / -1' }}>No decks yet. Create one to get started.</div>
                   )}
@@ -1934,73 +2010,19 @@ function DeckBuilderTab({ showToast }) {
     <div>
       <div className="panel deckbuilder-builder-header">
         <button className="btn-cancel" onClick={() => setStage('selector')} style={{ whiteSpace: 'nowrap' }}>← Decks</button>
-        <div style={{ flex: 1, display: 'grid', gap: 8 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <strong>{selectedDeck?.name || 'Untitled deck'}</strong>
+            <strong style={{ fontSize: 15 }}>{selectedDeck?.name || 'Untitled deck'}</strong>
             <span className={`deckbuilder-status-pill ${builderIsLegal ? 'deckbuilder-status-ok' : 'deckbuilder-status-warn'}`}>
               {builderIsLegal ? 'Legal' : 'Needs fixes'}
             </span>
           </div>
-          <div className="deckbuilder-header-fields">
-            <input className="search-input" value={selectedDeck?.name || ''} onChange={(event) => patchDeck({ name: event.target.value })} />
-            <select
-              className="search-input"
-              value={selectedDeck?.game || ''}
-              onChange={(event) => {
-                const nextGame = event.target.value;
-                patchDeck({ game: nextGame, format: getKnownFormatsForGame(nextGame)[0] || 'Standard' });
-              }}
-            >
-              <option>One Piece</option>
-              <option>Pokémon</option>
-              <option>MTG</option>
-              <option>Lorcana</option>
-              <option>Riftbound</option>
-            </select>
-            <select className="search-input" value={selectedDeckFormatValue} onChange={(event) => patchDeck({ format: event.target.value })}>
-              {selectedDeckFormatOptions.map((formatOption) => (
-                <option key={formatOption} value={formatOption}>{formatOption}</option>
-              ))}
-            </select>
-            <div style={{ gridColumn: '1 / -1', border: '1px solid var(--border)', borderRadius: 8, padding: 8, background: 'var(--bg2)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
-                <span style={{ fontSize: 12, color: 'var(--text2)', fontWeight: 600 }}>Deck Thumbnail Position</span>
-                <button
-                  type="button"
-                  className="btn-cancel"
-                  style={{ padding: '4px 8px', fontSize: 11 }}
-                  onClick={() => updateThumbnailPosition(50, 50)}
-                  disabled={selectedThumbnailPosition.x === 50 && selectedThumbnailPosition.y === 50}
-                >
-                  Reset
-                </button>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: 8, alignItems: 'center' }}>
-                <span style={{ fontSize: 11, color: 'var(--text3)' }}>X</span>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  value={selectedThumbnailPosition.x}
-                  onChange={(event) => updateThumbnailPosition(Number(event.target.value), selectedThumbnailPosition.y)}
-                  style={{ width: '100%' }}
-                />
-                <span style={{ fontSize: 11, color: 'var(--text3)', minWidth: 40, textAlign: 'right' }}>{selectedThumbnailPosition.x}%</span>
-                <span style={{ fontSize: 11, color: 'var(--text3)' }}>Y</span>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  value={selectedThumbnailPosition.y}
-                  onChange={(event) => updateThumbnailPosition(selectedThumbnailPosition.x, Number(event.target.value))}
-                  style={{ width: '100%' }}
-                />
-                <span style={{ fontSize: 11, color: 'var(--text3)', minWidth: 40, textAlign: 'right' }}>{selectedThumbnailPosition.y}%</span>
-              </div>
-            </div>
+          <div style={{ color: 'var(--text3)', fontSize: 12, marginTop: 3 }}>
+            {[selectedDeck?.game, selectedDeck?.format].filter(Boolean).join(' • ')}
           </div>
         </div>
         <div className="deckbuilder-header-actions">
+          <button className="share-btn" onClick={() => setDeckEditModalOpen(true)}>Edit</button>
           <button className="share-btn" onClick={() => setTransferModalOpen(true)}>Import / Export</button>
           <button className="share-btn" onClick={() => setShareModalOpen(true)}>Share Deck</button>
         </div>
@@ -2210,6 +2232,97 @@ function DeckBuilderTab({ showToast }) {
 
             <div className="modal-actions">
               <button className="btn-cancel" onClick={() => setShareModalOpen(false)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deckEditModalOpen && (
+        <div className="overlay" onClick={(event) => event.target === event.currentTarget && setDeckEditModalOpen(false)}>
+          <div className="modal" style={{ maxWidth: 480 }}>
+            <h2>Edit Deck</h2>
+            <div style={{ display: 'grid', gap: 10 }}>
+              <div>
+                <label style={{ fontSize: 12, color: 'var(--text2)', fontWeight: 600, display: 'block', marginBottom: 4 }}>Name</label>
+                <input className="search-input" style={{ width: '100%' }} value={selectedDeck?.name || ''} onChange={(event) => patchDeck({ name: event.target.value })} />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label style={{ fontSize: 12, color: 'var(--text2)', fontWeight: 600, display: 'block', marginBottom: 4 }}>Game</label>
+                  <select
+                    className="search-input"
+                    style={{ width: '100%' }}
+                    value={selectedDeck?.game || ''}
+                    onChange={(event) => {
+                      const nextGame = event.target.value;
+                      patchDeck({ game: nextGame, format: getKnownFormatsForGame(nextGame)[0] || 'Standard' });
+                    }}
+                  >
+                    <option>One Piece</option>
+                    <option>Pokémon</option>
+                    <option>MTG</option>
+                    <option>Lorcana</option>
+                    <option>Riftbound</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, color: 'var(--text2)', fontWeight: 600, display: 'block', marginBottom: 4 }}>Format</label>
+                  <select className="search-input" style={{ width: '100%' }} value={selectedDeckFormatValue} onChange={(event) => patchDeck({ format: event.target.value })}>
+                    {selectedDeckFormatOptions.map((formatOption) => (
+                      <option key={formatOption} value={formatOption}>{formatOption}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              {(() => {
+                const leaderCard = getDeckLeaderCard(selectedDeck);
+                const thumbImageUrl = String(leaderCard?.imageUrl || '').trim();
+                return (
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+                      <label style={{ fontSize: 12, color: 'var(--text2)', fontWeight: 600 }}>Thumbnail Position</label>
+                      <button
+                        type="button"
+                        className="btn-cancel"
+                        style={{ padding: '4px 8px', fontSize: 11 }}
+                        onClick={() => updateThumbnailPosition(50, 50)}
+                        disabled={displayThumbPos.x === 50 && displayThumbPos.y === 50}
+                      >
+                        Reset
+                      </button>
+                    </div>
+                    <div
+                      ref={thumbDragRef}
+                      onMouseDown={onThumbMouseDown}
+                      onTouchStart={onThumbTouchStart}
+                      className="deck-thumb-drag-preview"
+                      style={{
+                        backgroundImage: thumbImageUrl
+                          ? `linear-gradient(rgba(8,12,24,0.55), rgba(8,12,24,0.7)), url("${thumbImageUrl}")`
+                          : undefined,
+                        backgroundSize: 'cover',
+                        backgroundPosition: `${displayThumbPos.x}% ${displayThumbPos.y}%`,
+                        backgroundRepeat: 'no-repeat',
+                      }}
+                    >
+                      {!thumbImageUrl && (
+                        <span style={{ fontSize: 12, color: 'var(--text3)', pointerEvents: 'none' }}>
+                          No image — add a leader / face card first
+                        </span>
+                      )}
+                      <span className="deck-thumb-drag-coords" style={{ pointerEvents: 'none' }}>
+                        {displayThumbPos.x}% {displayThumbPos.y}%
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 5, textAlign: 'center' }}>
+                      Drag to reposition thumbnail
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+            <div className="modal-actions">
+              <button className="btn-cancel" onClick={() => setDeckEditModalOpen(false)}>Done</button>
             </div>
           </div>
         </div>
