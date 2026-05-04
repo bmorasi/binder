@@ -49,10 +49,18 @@ function DeckBuilderTab({ showToast }) {
 
   const KNOWN_FORMATS_BY_GAME = {
     'One Piece': ['Standard', 'CUSTOM'],
-    'Pokémon': ['Standard', 'CUSTOM'],
-    MTG: ['Standard', 'Commander', 'CUSTOM'],
-    Lorcana: ['Standard', 'CUSTOM'],
+    'Pokémon': ['Standard', 'Expanded', 'Unlimited', 'CUSTOM'],
+    MTG: ['Standard', 'Commander', 'Pioneer', 'Modern', 'Pauper', 'Legacy', 'Vintage', 'CUSTOM'],
+    Lorcana: ['Core Constructed', 'Infinity Constructed', 'Standard', 'CUSTOM'],
     Riftbound: ['Standard', 'CUSTOM'],
+  };
+
+  const TCG_PICKER_LOGOS = {
+    MTG: 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ad/Magic_the_Gathering_2017.svg/1920px-Magic_the_Gathering_2017.svg.png',
+    'Pokémon': 'https://upload.wikimedia.org/wikipedia/commons/9/98/International_Pok%C3%A9mon_logo.svg',
+    Lorcana: 'https://upload.wikimedia.org/wikipedia/en/0/08/Disney_Lorcana_Logo.png',
+    'One Piece': 'https://upload.wikimedia.org/wikipedia/en/c/c2/One_Piece_Card_Game_logo.webp',
+    Riftbound: 'https://upload.wikimedia.org/wikipedia/en/2/2c/Riftbound_League_of_Legends_Trading_Card_Game_cover.png',
   };
 
   function getKnownFormatsForGame(game) {
@@ -60,6 +68,7 @@ function DeckBuilderTab({ showToast }) {
     return KNOWN_FORMATS_BY_GAME[normalizedGame] || ['Standard', 'CUSTOM'];
   }
 
+  const createDeckGameOptions = useMemo(() => Object.keys(KNOWN_FORMATS_BY_GAME), []);
   const createDeckFormatOptions = useMemo(() => getKnownFormatsForGame(newDeckGame), [newDeckGame]);
   const selectedDeck = useMemo(
     () => decks.find((deck) => String(deck._id || '') === String(selectedDeckId || '')) || null,
@@ -70,6 +79,19 @@ function DeckBuilderTab({ showToast }) {
     const currentFormat = String(selectedDeck?.format || 'Standard').trim() || 'Standard';
     return selectedDeckFormatOptions.includes(currentFormat) ? currentFormat : 'CUSTOM';
   }, [selectedDeck?.format, selectedDeckFormatOptions]);
+
+  function sortDecksByRecentOpen(deckList = []) {
+    const parseMs = (value) => {
+      const ms = new Date(value || 0).getTime();
+      return Number.isFinite(ms) ? ms : 0;
+    };
+
+    return [...(Array.isArray(deckList) ? deckList : [])].sort((a, b) => {
+      const byOpened = parseMs(b?.lastOpenedAt) - parseMs(a?.lastOpenedAt);
+      if (byOpened !== 0) return byOpened;
+      return parseMs(b?.updatedAt) - parseMs(a?.updatedAt);
+    });
+  }
 
   const deckSections = useMemo(() => {
     const game = String(selectedDeck?.game || '').trim();
@@ -188,10 +210,11 @@ function DeckBuilderTab({ showToast }) {
     try {
       const rows = await API.getDecks();
       const list = Array.isArray(rows) ? rows : [];
-      setDecks(list);
-      if (!selectedDeckId && list.length) setSelectedDeckId(String(list[0]._id || ''));
-      if (selectedDeckId && !list.some((deck) => String(deck._id || '') === String(selectedDeckId))) {
-        setSelectedDeckId(list[0]?._id || '');
+      const sortedList = sortDecksByRecentOpen(list);
+      setDecks(sortedList);
+      if (!selectedDeckId && sortedList.length) setSelectedDeckId(String(sortedList[0]._id || ''));
+      if (selectedDeckId && !sortedList.some((deck) => String(deck._id || '') === String(selectedDeckId))) {
+        setSelectedDeckId(sortedList[0]?._id || '');
       }
     } catch (err) {
       showToast && showToast(err?.message || 'Could not load decks.', true);
@@ -376,10 +399,37 @@ function DeckBuilderTab({ showToast }) {
     if (!selectedDeck) return;
     try {
       const updated = await API.updateDeck(selectedDeck._id, patch || {});
-      setDecks((prev) => prev.map((deck) => String(deck._id || '') === String(updated._id || '') ? updated : deck));
+      setDecks((prev) => sortDecksByRecentOpen(prev.map((deck) => String(deck._id || '') === String(updated._id || '') ? updated : deck)));
     } catch (err) {
       showToast && showToast(err?.message || 'Could not update deck.', true);
     }
+  }
+
+  async function markDeckOpened(deckId) {
+    const id = String(deckId || '');
+    if (!id) return;
+
+    const openedAt = new Date().toISOString();
+    setDecks((prev) => sortDecksByRecentOpen(prev.map((deck) => (
+      String(deck?._id || '') === id ? { ...deck, lastOpenedAt: openedAt } : deck
+    ))));
+
+    try {
+      const updated = await API.updateDeck(id, { lastOpenedAt: openedAt });
+      setDecks((prev) => sortDecksByRecentOpen(prev.map((deck) => (
+        String(deck?._id || '') === String(updated?._id || '') ? updated : deck
+      ))));
+    } catch {
+      // Non-fatal: opening still works even if recent-open marker fails to persist.
+    }
+  }
+
+  function openDeckBuilder(deckId) {
+    const id = String(deckId || '');
+    if (!id) return;
+    setSelectedDeckId(id);
+    setStage('builder');
+    markDeckOpened(id);
   }
 
   async function removeDeck(id) {
@@ -411,11 +461,13 @@ function DeckBuilderTab({ showToast }) {
         rarity: card.rarity || '',
         typeLine: card.typeLine || '',
         imageUrl: card.imageUrl || '',
+        color: card.color || '',
+        domains: Array.isArray(card.domains) ? card.domains : [],
+        cost: card.cost != null ? card.cost : null,
+        power: card.power != null ? card.power : null,
         quantity,
       });
       setDecks((prev) => prev.map((deck) => String(deck._id || '') === String(updated._id || '') ? updated : deck));
-      setSearchQuery('');
-      setSearchResults([]);
       setAddQuantity('1');
       showToast && showToast('Card added to deck.');
     } catch (err) {
@@ -872,6 +924,7 @@ function DeckBuilderTab({ showToast }) {
   function normalizeRiftboundDomains(card = {}) {
     const raw = [];
     if (Array.isArray(card?.domains)) raw.push(...card.domains);
+    if (Array.isArray(card?.gameplayAttributes?.domains)) raw.push(...card.gameplayAttributes.domains);
     if (Array.isArray(card?.colors)) raw.push(...card.colors);
     if (Array.isArray(card?.color)) raw.push(...card.color);
     if (typeof card?.domains === 'string') raw.push(...card.domains.split(/[\/,&]/));
@@ -995,7 +1048,7 @@ function DeckBuilderTab({ showToast }) {
     if (normalizedGame === 'Riftbound') {
       return {
         resourceLabel: 'Energy',
-        combatLabel: 'Power',
+        combatLabel: 'Might',
         affinityLabel: 'Domains',
       };
     }
@@ -1065,12 +1118,27 @@ function DeckBuilderTab({ showToast }) {
         `set:${String(card?.setCode || card?.set || '').trim().toLowerCase()}|${String(card?.number || '').trim().toLowerCase()}`,
         `name:${String(card?.name || '').trim().toLowerCase()}`,
       ];
-      return keys.map((key) => availableCardLookup.get(key)).find(Boolean) || card;
+      const catalogCard = keys.map((key) => availableCardLookup.get(key)).find(Boolean);
+      if (!catalogCard) {
+        console.log('[resolveCatalogCard] NO MATCH for', card?.name, '| keys tried:', keys, '| raw card:', card);
+        return card;
+      }
+      const resolved = {
+        ...catalogCard,
+        cost: catalogCard.cost != null ? catalogCard.cost : card.cost,
+        power: catalogCard.power != null ? catalogCard.power : card.power,
+        color: catalogCard.color || card.color || '',
+        domains: (catalogCard.domains?.length ? catalogCard.domains : null) ?? (card.domains?.length ? card.domains : []),
+      };
+      console.log('[resolveCatalogCard]', card?.name, '| catalogCard.domains:', catalogCard.domains, '| catalogCard.cost:', catalogCard.cost, '| catalogCard.power:', catalogCard.power, '| resolved:', { cost: resolved.cost, power: resolved.power, color: resolved.color, domains: resolved.domains });
+      return resolved;
     };
 
     statsCards.forEach((card) => {
       const quantity = Math.max(1, Number(card?.quantity) || 1);
       const enriched = resolveCatalogCard(card);
+      const affinitiesResolved = normalizeDeckAffinities(enriched, game);
+      console.log('[deckStats forEach]', enriched?.name, '| game:', game, '| enriched.domains:', enriched?.domains, '| enriched.color:', enriched?.color, '| affinities:', affinitiesResolved, '| enriched.cost:', enriched?.cost, '| enriched.power:', enriched?.power);
       const energyRaw = parseStatNumber(
         enriched?.energy,
         enriched?.cost,
@@ -1091,7 +1159,7 @@ function DeckBuilderTab({ showToast }) {
       );
       const energy = Math.max(0, Math.round(energyRaw));
       const power = Math.max(0, Math.round(game === 'Pokémon' ? powerRaw / 10 : powerRaw));
-      const primaryAffinity = normalizeDeckAffinities(enriched, game)[0] || 'Unknown';
+      const primaryAffinity = affinitiesResolved[0] || 'Unknown';
       const cardType = normalizeDeckCardTypeByGame(enriched?.typeLine || card?.typeLine || '', game);
 
       totalCards += quantity;
@@ -1220,15 +1288,98 @@ function DeckBuilderTab({ showToast }) {
 
   function renderBreakdownDonut(title, counts = {}) {
     const palette = ['#4d8dff', '#8854d0', '#ff8c42', '#22c38e', '#f4c542', '#7b8190'];
+    const knownLabelColors = {
+      // Common TCG color identities
+      White: '#f5f1df',
+      Blue: '#4d8dff',
+      Black: '#2b2b30',
+      Red: '#ff5c4d',
+      Green: '#33b26d',
+      Yellow: '#f4c542',
+      Purple: '#8854d0',
+
+      // Lorcana inks
+      Amber: '#f3b33d',
+      Amethyst: '#8c55d8',
+      Emerald: '#2ca86f',
+      Ruby: '#d14a4a',
+      Sapphire: '#3f72d8',
+      Steel: '#8a98a8',
+
+      // Riftbound domains
+      Calm: '#22c38e',
+      Chaos: '#8854d0',
+      Fury: '#ff8c42',
+      Order: '#4d8dff',
+
+      // Pokemon types
+      Grass: '#4caf50',
+      Fire: '#ff7043',
+      Water: '#42a5f5',
+      Lightning: '#f6d54a',
+      Psychic: '#ab47bc',
+      Fighting: '#8d6e63',
+      Darkness: '#2f2f36',
+      Metal: '#90a4ae',
+      Dragon: '#5c6bc0',
+      Fairy: '#ec80c2',
+      Colorless: '#b0bec5',
+
+      // Card type accents
+      Leader: '#dcb352',
+      Commander: '#dcb352',
+      Legend: '#dcb352',
+      Character: '#4d8dff',
+      Unit: '#4d8dff',
+      Spell: '#8854d0',
+      Event: '#ff8c42',
+      Action: '#ff8c42',
+      Song: '#9c6ade',
+      Trainer: '#22c38e',
+      Supporter: '#2ec4b6',
+      Item: '#7b8190',
+      Stadium: '#33b26d',
+      Energy: '#f4c542',
+      Creature: '#33b26d',
+      Instant: '#4d8dff',
+      Sorcery: '#ff8c42',
+      Artifact: '#8a98a8',
+      Enchantment: '#8854d0',
+      Planeswalker: '#dcb352',
+      Battle: '#ff5c4d',
+      Land: '#8d6e63',
+      Rune: '#22c38e',
+      Battlefield: '#4d8dff',
+      Location: '#7b8190',
+      Other: '#7b8190',
+      Unknown: '#7b8190',
+    };
+
+    const resolveLabelColor = (label, index) => {
+      const raw = String(label || '').trim();
+      if (!raw) return palette[index % palette.length];
+
+      const normalized = raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase();
+      if (knownLabelColors[raw]) return knownLabelColors[raw];
+      if (knownLabelColors[normalized]) return knownLabelColors[normalized];
+
+      return palette[index % palette.length];
+    };
+
     const entries = Object.entries(counts).filter(([, value]) => Number(value) > 0);
     const total = entries.reduce((sum, [, value]) => sum + Number(value || 0), 0);
     const segments = [];
     let cursor = 0;
+    const colorByLabel = {};
+
+    entries.forEach(([label], index) => {
+      colorByLabel[label] = resolveLabelColor(label, index);
+    });
 
     entries.forEach(([label, value], index) => {
       const portion = total ? (Number(value) / total) * 100 : 0;
       const next = cursor + portion;
-      segments.push(`${palette[index % palette.length]} ${cursor}% ${next}%`);
+      segments.push(`${colorByLabel[label] || palette[index % palette.length]} ${cursor}% ${next}%`);
       cursor = next;
     });
 
@@ -1243,7 +1394,7 @@ function DeckBuilderTab({ showToast }) {
             {entries.length === 0 && <div style={{ fontSize: 12, color: 'var(--text3)' }}>No data available.</div>}
             {entries.map(([label, value], index) => (
               <div key={`${title}-${label}`} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-                <span style={{ width: 10, height: 10, borderRadius: '999px', background: palette[index % palette.length] }} />
+                <span style={{ width: 10, height: 10, borderRadius: '999px', background: colorByLabel[label] || palette[index % palette.length] }} />
                 <span style={{ color: 'var(--text2)' }}>{label}</span>
                 <span style={{ color: 'var(--text)', fontWeight: 600 }}>{value}</span>
               </div>
@@ -1715,7 +1866,7 @@ function DeckBuilderTab({ showToast }) {
             {canAddToDeck && selectedDeck && (
               <button
                 className="add-btn"
-                onClick={() => { addCardToDeck(detailCard, 1); setDetailCard(null); }}
+                onClick={() => { addCardToDeck(detailEnriched || detailCard, 1); setDetailCard(null); }}
               >Add to deck</button>
             )}
           </div>
@@ -1935,7 +2086,7 @@ function DeckBuilderTab({ showToast }) {
                       <div className="socials-actions">
                         <button
                           className="add-btn"
-                          onClick={() => { setSelectedDeckId(String(deck._id || '')); setStage('builder'); }}
+                          onClick={() => openDeckBuilder(deck._id)}
                         >Edit Deck</button>
                         <button className="btn-cancel" onClick={() => removeDeck(deck._id)}>Delete</button>
                       </div>
@@ -1955,21 +2106,33 @@ function DeckBuilderTab({ showToast }) {
               <h2>Create Deck</h2>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <input className="search-input" placeholder="Deck name" value={newDeckName} onChange={(event) => setNewDeckName(event.target.value)} />
-                <select
-                  className="search-input"
-                  value={newDeckGame}
-                  onChange={(event) => {
-                    const nextGame = event.target.value;
-                    setNewDeckGame(nextGame);
-                    setNewDeckFormat(getKnownFormatsForGame(nextGame)[0] || 'Standard');
-                  }}
-                >
-                  <option>One Piece</option>
-                  <option>Pokémon</option>
-                  <option>MTG</option>
-                  <option>Lorcana</option>
-                  <option>Riftbound</option>
-                </select>
+                <div className="deckbuilder-create-game-grid" role="radiogroup" aria-label="Choose TCG">
+                  {createDeckGameOptions.map((gameOption) => {
+                    const isSelected = newDeckGame === gameOption;
+                    return (
+                      <button
+                        key={gameOption}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        className={`deckbuilder-create-game-card${isSelected ? ' is-active' : ''}`}
+                        style={{
+                          backgroundImage: `url("${TCG_PICKER_LOGOS[gameOption]}")`,
+                          backgroundSize: 'contain',
+                          backgroundPosition: 'center',
+                          backgroundRepeat: 'no-repeat',
+                        }}
+                        onClick={() => {
+                          setNewDeckGame(gameOption);
+                          setNewDeckFormat(getKnownFormatsForGame(gameOption)[0] || 'Standard');
+                        }}
+                      >
+                        <span className="deckbuilder-create-game-overlay" />
+                        <span className="deckbuilder-create-game-name">{gameOption}</span>
+                      </button>
+                    );
+                  })}
+                </div>
                 <select className="search-input" value={createDeckFormatOptions.includes(newDeckFormat) ? newDeckFormat : 'CUSTOM'} onChange={(event) => setNewDeckFormat(event.target.value)}>
                   {createDeckFormatOptions.map((formatOption) => (
                     <option key={formatOption} value={formatOption}>{formatOption}</option>
