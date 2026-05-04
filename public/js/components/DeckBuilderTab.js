@@ -45,10 +45,22 @@ function DeckBuilderTab({ showToast }) {
     return selectedDeckFormatOptions.includes(currentFormat) ? currentFormat : 'CUSTOM';
   }, [selectedDeck?.format, selectedDeckFormatOptions]);
 
-  const selectedDeck = useMemo(
-    () => decks.find((deck) => String(deck._id || '') === String(selectedDeckId || '')) || null,
-    [decks, selectedDeckId]
-  );
+  const classifyCardType = (card) => {
+    const typeText = String(card.typeLine || '').toLowerCase();
+    const rarityText = String(card.rarity || '').toLowerCase();
+    if (typeText.includes("leader")) return "leader";
+    if (typeText.includes("don") || rarityText.includes("don")) return "don";
+    return "main";
+  };
+
+  const groupedDeckCards = useMemo(() => {
+    const groups = { main: [], leader: [], don: [] };
+    (selectedDeck?.cards || []).forEach((card) => {
+      const type = classifyCardType(card);
+      if (groups[type]) groups[type].push(card);
+    });
+    return groups;
+  }, [selectedDeck?.cards]);
 
   async function loadDecks() {
     setLoading(true);
@@ -747,33 +759,114 @@ function DeckBuilderTab({ showToast }) {
             </div>
             <div className="socials-list" style={{ marginTop: 8 }}>
               {(selectedDeck?.cards || []).length === 0 && <div className="deckbuilder-empty">No cards in deck yet.</div>}
-              {(selectedDeck?.cards || []).map((card) => (
-                <div key={card._id} className="socials-row deckbuilder-deck-row">
-                  <button
-                    type="button"
-                    className="socials-user deckbuilder-deck-row-btn"
-                    onClick={() => openCardDetail(card)}
-                    title="View card details"
-                  >
-                    <div className="deckbuilder-row-thumb">
-                      {card.imageUrl ? <img src={card.imageUrl} alt={card.name || 'Deck card'} loading="lazy" /> : <span>🃏</span>}
-                    </div>
-                    <div style={{ textAlign: 'left' }}>
-                      <div className="socials-name">{card.name || card.apiId || 'Unnamed card'}</div>
-                      <div className="socials-sub">{[card.setCode, card.number, card.rarity, card.typeLine].filter(Boolean).join(' • ') || 'No metadata yet'}</div>
-                    </div>
-                  </button>
-                  <div className="socials-actions" style={{ gap: 8 }}>
-                    <input
-                      className="search-input"
-                      style={{ width: 72 }}
-                      value={String(card.quantity || 1)}
-                      onChange={(event) => changeQuantity(card._id, Math.max(1, Number(event.target.value) || 1))}
-                    />
-                    <button className="btn-cancel" onClick={() => removeCard(card._id)}>Remove</button>
+
+              {/* Leader Section */}
+              {groupedDeckCards.leader.length > 0 && (
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ paddingLeft: 10, marginBottom: 8, borderLeft: "3px solid var(--gold2)", fontSize: 12, fontWeight: 600, color: "var(--gold2)", textTransform: "uppercase" }}>
+                    Leader ({groupedDeckCards.leader.length})
                   </div>
+                  {groupedDeckCards.leader.map((card) => (
+                    <div key={card._id} className="socials-row deckbuilder-deck-row">
+                      <button
+                        type="button"
+                        className="socials-user deckbuilder-deck-row-btn"
+                        onClick={() => openCardDetail(card)}
+                        title="View card details"
+                      >
+                        <div className="deckbuilder-row-thumb">
+                          {card.imageUrl ? <img src={card.imageUrl} alt={card.name || 'Deck card'} loading="lazy" /> : <span>🃏</span>}
+                        </div>
+                        <div style={{ textAlign: 'left' }}>
+                          <div className="socials-name">{card.name || card.apiId || 'Unnamed card'}</div>
+                          <div className="socials-sub">{[card.setCode, card.number, card.rarity, card.typeLine].filter(Boolean).join(' • ') || 'No metadata yet'}</div>
+                        </div>
+                      </button>
+                      <div className="socials-actions" style={{ gap: 8 }}>
+                        <input
+                          className="search-input"
+                          style={{ width: 72 }}
+                          value={String(card.quantity || 1)}
+                          onChange={(event) => changeQuantity(card._id, Math.max(1, Number(event.target.value) || 1))}
+                        />
+                        <button className="btn-cancel" onClick={() => removeCard(card._id)}>Remove</button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              )}
+
+              {/* DON Section (One Piece only) */}
+              {groupedDeckCards.don.length > 0 && (
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ paddingLeft: 10, marginBottom: 8, borderLeft: "3px solid var(--gold2)", fontSize: 12, fontWeight: 600, color: "var(--gold2)", textTransform: "uppercase" }}>
+                    DON ({groupedDeckCards.don.length})
+                  </div>
+                  {groupedDeckCards.don.map((card) => (
+                    <div key={card._id} className="socials-row deckbuilder-deck-row">
+                      <button
+                        type="button"
+                        className="socials-user deckbuilder-deck-row-btn"
+                        onClick={() => openCardDetail(card)}
+                        title="View card details"
+                      >
+                        <div className="deckbuilder-row-thumb">
+                          {card.imageUrl ? <img src={card.imageUrl} alt={card.name || 'Deck card'} loading="lazy" /> : <span>🃏</span>}
+                        </div>
+                        <div style={{ textAlign: 'left' }}>
+                          <div className="socials-name">{card.name || card.apiId || 'Unnamed card'}</div>
+                          <div className="socials-sub">{[card.setCode, card.number, card.rarity, card.typeLine].filter(Boolean).join(' • ') || 'No metadata yet'}</div>
+                        </div>
+                      </button>
+                      <div className="socials-actions" style={{ gap: 8 }}>
+                        <input
+                          className="search-input"
+                          style={{ width: 72 }}
+                          value={String(card.quantity || 1)}
+                          onChange={(event) => changeQuantity(card._id, Math.max(1, Number(event.target.value) || 1))}
+                        />
+                        <button className="btn-cancel" onClick={() => removeCard(card._id)}>Remove</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Main Deck Section */}
+              {groupedDeckCards.main.length > 0 && (
+                <div>
+                  <div style={{ paddingLeft: 10, marginBottom: 8, borderLeft: "3px solid var(--text2)", fontSize: 12, fontWeight: 600, color: "var(--text2)", textTransform: "uppercase" }}>
+                    Main ({groupedDeckCards.main.length})
+                  </div>
+                  {groupedDeckCards.main.map((card) => (
+                    <div key={card._id} className="socials-row deckbuilder-deck-row">
+                      <button
+                        type="button"
+                        className="socials-user deckbuilder-deck-row-btn"
+                        onClick={() => openCardDetail(card)}
+                        title="View card details"
+                      >
+                        <div className="deckbuilder-row-thumb">
+                          {card.imageUrl ? <img src={card.imageUrl} alt={card.name || 'Deck card'} loading="lazy" /> : <span>🃏</span>}
+                        </div>
+                        <div style={{ textAlign: 'left' }}>
+                          <div className="socials-name">{card.name || card.apiId || 'Unnamed card'}</div>
+                          <div className="socials-sub">{[card.setCode, card.number, card.rarity, card.typeLine].filter(Boolean).join(' • ') || 'No metadata yet'}</div>
+                        </div>
+                      </button>
+                      <div className="socials-actions" style={{ gap: 8 }}>
+                        <input
+                          className="search-input"
+                          style={{ width: 72 }}
+                          value={String(card.quantity || 1)}
+                          onChange={(event) => changeQuantity(card._id, Math.max(1, Number(event.target.value) || 1))}
+                        />
+                        <button className="btn-cancel" onClick={() => removeCard(card._id)}>Remove</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </section>
