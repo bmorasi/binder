@@ -136,6 +136,7 @@ function DeckBuilderTab({ showToast }) {
       return [
         { key: 'legend', label: 'Legend', color: 'var(--gold2)' },
         { key: 'rune', label: 'Runes', color: 'var(--success-green, #4caf50)' },
+        { key: 'battlefield', label: 'Battlefields', color: '#8a98a8' },
         { key: 'main', label: 'Main', color: 'var(--text2)' },
         { key: 'sideboard', label: 'Sideboard', color: 'var(--blue)' },
       ];
@@ -179,6 +180,7 @@ function DeckBuilderTab({ showToast }) {
       if (String(card.section || '').trim().toLowerCase() === 'sideboard') return 'sideboard';
       if (typeText.includes('legend')) return 'legend';
       if (String(card.section || '').trim().toLowerCase() === 'rune' || typeText.includes('rune')) return 'rune';
+      if (String(card.section || '').trim().toLowerCase() === 'battlefield' || typeText.includes('battlefield')) return 'battlefield';
       return 'main';
     }
 
@@ -460,6 +462,19 @@ function DeckBuilderTab({ showToast }) {
         number: card.number || '',
         rarity: card.rarity || '',
         typeLine: card.typeLine || '',
+        description: extractDescriptionText(
+          card.description
+          || card.effect
+          || card.text
+          || card.rulesText
+          || card.oracleText
+          || card.abilityText
+          || card.abilities
+          || card.gameplayAttributes?.description
+          || card.gameplayAttributes?.effect
+          || card.gameplayAttributes?.text
+          || ''
+        ),
         imageUrl: card.imageUrl || '',
         color: card.color || '',
         domains: Array.isArray(card.domains) ? card.domains : [],
@@ -514,6 +529,7 @@ function DeckBuilderTab({ showToast }) {
     const typeText = String(card?.typeLine || '').toLowerCase();
     if (typeText.includes('legend')) return 'legend';
     if (typeText.includes('rune')) return 'rune';
+    if (typeText.includes('battlefield')) return 'battlefield';
     return 'main';
   }
 
@@ -555,11 +571,12 @@ function DeckBuilderTab({ showToast }) {
   function canMoveCardToSection(card, targetSectionKey) {
     if (String(selectedDeck?.game || '').trim() !== 'Riftbound') return false;
     const target = String(targetSectionKey || '').trim().toLowerCase();
-    if (!['legend', 'rune', 'main', 'sideboard'].includes(target)) return false;
+    if (!['legend', 'rune', 'battlefield', 'main', 'sideboard'].includes(target)) return false;
 
     const intrinsic = getRiftboundIntrinsicSection(card);
     if (intrinsic === 'legend') return target === 'legend';
     if (intrinsic === 'rune') return target === 'rune';
+    if (intrinsic === 'battlefield') return target === 'battlefield' || target === 'sideboard';
     return target === 'main' || target === 'sideboard';
   }
 
@@ -955,6 +972,55 @@ function DeckBuilderTab({ showToast }) {
       .filter(Boolean);
   }
 
+  function stripHtmlToText(value = '') {
+    return String(value || '')
+      .replace(/<\s*br\s*\/?>/gi, '\n')
+      .replace(/<\s*\/p\s*>/gi, '\n')
+      .replace(/<\s*p[^>]*>/gi, '')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'")
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  function extractDescriptionText(value, depth = 0) {
+    if (depth > 6 || value == null) return '';
+    if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+    if (Array.isArray(value)) {
+      return value.map((item) => extractDescriptionText(item, depth + 1)).filter(Boolean).join('\n').trim();
+    }
+    if (typeof value === 'object') {
+      const preferred = ['plain', 'text', 'description', 'effect', 'rulesText', 'oracleText', 'flavour', 'flavor', 'en', 'EN', 'value'];
+      for (const key of preferred) {
+        if (!(key in value)) continue;
+        const extracted = extractDescriptionText(value[key], depth + 1);
+        if (extracted) return extracted;
+      }
+      for (const nested of Object.values(value)) {
+        const extracted = extractDescriptionText(nested, depth + 1);
+        if (extracted) return extracted;
+      }
+      return '';
+    }
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    if ((raw.startsWith('{') && raw.endsWith('}')) || (raw.startsWith('[') && raw.endsWith(']'))) {
+      try {
+        const parsed = JSON.parse(raw);
+        const extracted = extractDescriptionText(parsed, depth + 1);
+        if (extracted) return extracted;
+      } catch {
+        // Fall through to plain text handling.
+      }
+    }
+    return stripHtmlToText(raw);
+  }
+
   function normalizeDeckAffinities(card = {}, game = '') {
     const normalizedGame = String(game || '').trim();
     if (normalizedGame === 'Riftbound') return normalizeRiftboundDomains(card);
@@ -1119,10 +1185,7 @@ function DeckBuilderTab({ showToast }) {
         `name:${String(card?.name || '').trim().toLowerCase()}`,
       ];
       const catalogCard = keys.map((key) => availableCardLookup.get(key)).find(Boolean);
-      if (!catalogCard) {
-        console.log('[resolveCatalogCard] NO MATCH for', card?.name, '| keys tried:', keys, '| raw card:', card);
-        return card;
-      }
+      if (!catalogCard) return card;
       const resolved = {
         ...catalogCard,
         cost: catalogCard.cost != null ? catalogCard.cost : card.cost,
@@ -1130,7 +1193,6 @@ function DeckBuilderTab({ showToast }) {
         color: catalogCard.color || card.color || '',
         domains: (catalogCard.domains?.length ? catalogCard.domains : null) ?? (card.domains?.length ? card.domains : []),
       };
-      console.log('[resolveCatalogCard]', card?.name, '| catalogCard.domains:', catalogCard.domains, '| catalogCard.cost:', catalogCard.cost, '| catalogCard.power:', catalogCard.power, '| resolved:', { cost: resolved.cost, power: resolved.power, color: resolved.color, domains: resolved.domains });
       return resolved;
     };
 
@@ -1138,7 +1200,6 @@ function DeckBuilderTab({ showToast }) {
       const quantity = Math.max(1, Number(card?.quantity) || 1);
       const enriched = resolveCatalogCard(card);
       const affinitiesResolved = normalizeDeckAffinities(enriched, game);
-      console.log('[deckStats forEach]', enriched?.name, '| game:', game, '| enriched.domains:', enriched?.domains, '| enriched.color:', enriched?.color, '| affinities:', affinitiesResolved, '| enriched.cost:', enriched?.cost, '| enriched.power:', enriched?.power);
       const energyRaw = parseStatNumber(
         enriched?.energy,
         enriched?.cost,
@@ -1190,10 +1251,12 @@ function DeckBuilderTab({ showToast }) {
 
   function renderDeckCurveChart(title, curveMap = {}, legendCounts = {}) {
     const knownColors = {
-      Calm: '#22c38e',
-      Chaos: '#8854d0',
-      Fury: '#ff8c42',
-      Order: '#4d8dff',
+      Calm: '#3aa65b',
+      Chaos: '#8b5ad6',
+      Fury: '#e84b3c',
+      Mind: '#3c78d8',
+      Body: '#e28a2f',
+      Order: '#e4c34a',
       Unknown: '#7b8190',
       White: '#f5f1df',
       Blue: '#4d8dff',
@@ -1307,10 +1370,12 @@ function DeckBuilderTab({ showToast }) {
       Steel: '#8a98a8',
 
       // Riftbound domains
-      Calm: '#22c38e',
-      Chaos: '#8854d0',
-      Fury: '#ff8c42',
-      Order: '#4d8dff',
+      Calm: '#3aa65b',
+      Chaos: '#8b5ad6',
+      Fury: '#e84b3c',
+      Mind: '#3c78d8',
+      Body: '#e28a2f',
+      Order: '#e4c34a',
 
       // Pokemon types
       Grass: '#4caf50',
@@ -1349,7 +1414,7 @@ function DeckBuilderTab({ showToast }) {
       Battle: '#ff5c4d',
       Land: '#8d6e63',
       Rune: '#22c38e',
-      Battlefield: '#4d8dff',
+      Battlefield: '#8a98a8',
       Location: '#7b8190',
       Other: '#7b8190',
       Unknown: '#7b8190',
@@ -1785,7 +1850,36 @@ function DeckBuilderTab({ showToast }) {
     const rarity = String(d.rarity || detailCard.rarity || '').trim();
     const setCode = String(d.setCode || d.set || detailCard.setCode || detailCard.set || '').trim();
     const number = String(d.number || detailCard.number || '').trim();
-    const description = String(d.description || d.effect || d.text || '').trim();
+    const detailLookupKeys = [
+      `api:${String(d?.apiId || detailCard?.apiId || '').trim().toLowerCase()}`,
+      `card:${String(d?.cardId || detailCard?.cardId || '').trim().toLowerCase()}`,
+      `set:${String(setCode || '').trim().toLowerCase()}|${String(number || '').trim().toLowerCase()}`,
+      `name:${String(d?.name || detailCard?.name || '').trim().toLowerCase()}`,
+    ];
+    const catalogDetail = detailLookupKeys.map((key) => availableCardLookup.get(key)).find(Boolean) || null;
+    const description = extractDescriptionText(
+      d.description
+      || d.effect
+      || d.text
+      || d.rulesText
+      || d.oracleText
+      || d.abilityText
+      || d.abilities
+      || catalogDetail?.description
+      || catalogDetail?.effect
+      || catalogDetail?.text
+      || catalogDetail?.rulesText
+      || catalogDetail?.oracleText
+      || catalogDetail?.abilityText
+      || catalogDetail?.abilities
+      || catalogDetail?.gameplayAttributes?.description
+      || catalogDetail?.gameplayAttributes?.effect
+      || catalogDetail?.gameplayAttributes?.text
+      || d.gameplayAttributes?.description
+      || d.gameplayAttributes?.effect
+      || d.gameplayAttributes?.text
+      || ''
+    );
     const power = String(d.power || d.hp || '').trim();
     const color = String(d.color || d.colors?.join(', ') || '').trim();
     const artist = String(d.artist || '').trim();

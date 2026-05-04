@@ -17,6 +17,7 @@ function sanitizeDeckCard(input = {}) {
     number: String(input.number || "").trim(),
     rarity: String(input.rarity || "").trim(),
     typeLine: String(input.typeLine || "").trim(),
+    description: String(input.description || "").trim(),
     imageUrl: String(input.imageUrl || "").trim(),
     color: String(input.color || "").trim(),
     cost: input.cost != null && Number.isFinite(Number(input.cost)) ? Number(input.cost) : null,
@@ -249,6 +250,9 @@ function getDeckRules(game = "", format = "") {
         allowRunes: true,
         runeMin: 12,
         runeMax: 12,
+        allowBattlefields: true,
+        battlefieldMin: 3,
+        battlefieldMax: 3,
         allowSideboard: true,
         sideboardMin: 0,
         sideboardMax: 8,
@@ -276,6 +280,9 @@ function getDeckRules(game = "", format = "") {
       allowRunes: true,
       runeMin: 12,
       runeMax: 12,
+      allowBattlefields: true,
+      battlefieldMin: 3,
+      battlefieldMax: 3,
       allowSideboard: true,
       sideboardMin: 0,
       sideboardMax: 8,
@@ -317,6 +324,7 @@ function classifyDeckCard(card = {}, game = "", format = "") {
     if (section === "sideboard") return "sideboard";
     if (typeText.includes("legend")) return "leader";
     if (section === "rune" || typeText.includes("rune")) return "rune";
+    if (section === "battlefield" || typeText.includes("battlefield")) return "battlefield";
     return "main";
   }
 
@@ -350,6 +358,7 @@ function validateDeck(deck = {}) {
   let leaderCount = 0;
   let donCount = 0;
   let runeCount = 0;
+  let battlefieldCount = 0;
   let sideboardCount = 0;
   const copyViolations = [];
   const cardIds = {}; // Track card identity for singleton check
@@ -360,6 +369,7 @@ function validateDeck(deck = {}) {
     if (classification === "leader") leaderCount += qty;
     else if (classification === "don") donCount += qty;
     else if (classification === "rune") runeCount += qty;
+    else if (classification === "battlefield") battlefieldCount += qty;
     else if (classification === "sideboard") sideboardCount += qty;
     else mainDeckCount += qty;
 
@@ -413,6 +423,14 @@ function validateDeck(deck = {}) {
     issues.push(`Rune deck has ${runeCount} cards; maximum is ${rules.runeMax}.`);
   }
 
+  // Validate battlefields
+  if (rules.allowBattlefields && battlefieldCount < Number(rules.battlefieldMin || 0)) {
+    issues.push(`Battlefield deck has ${battlefieldCount} cards; minimum is ${rules.battlefieldMin}.`);
+  }
+  if (rules.allowBattlefields && battlefieldCount > Number(rules.battlefieldMax || 0)) {
+    issues.push(`Battlefield deck has ${battlefieldCount} cards; maximum is ${rules.battlefieldMax}.`);
+  }
+
   // Validate sideboard
   if (rules.allowSideboard) {
     if (sideboardCount < Number(rules.sideboardMin || 0)) {
@@ -448,9 +466,10 @@ function validateDeck(deck = {}) {
       leaderCount,
       donCount,
       runeCount,
+      battlefieldCount,
       sideboardCount,
       uniqueCards: cards.length,
-      totalCopies: mainDeckCount + leaderCount + donCount + runeCount + sideboardCount,
+      totalCopies: mainDeckCount + leaderCount + donCount + runeCount + battlefieldCount + sideboardCount,
     },
     copyViolations,
     issues,
@@ -1057,7 +1076,7 @@ router.patch("/api/decks/:id/cards/:cardEntryId", async (req, res) => {
     const intrinsicType = classifyDeckCard({ ...cardEntry.toObject(), section: "" }, deck.game, deck.format);
 
     if (normalizedGame === "Riftbound") {
-      const allowed = ["main", "legend", "rune", "sideboard"];
+      const allowed = ["main", "legend", "rune", "battlefield", "sideboard"];
       if (!allowed.includes(targetSection)) {
         return res.status(400).json({ error: "Invalid section for Riftbound deck." });
       }
@@ -1070,11 +1089,17 @@ router.patch("/api/decks/:id/cards/:cardEntryId", async (req, res) => {
       if (targetSection === "rune" && intrinsicType !== "rune") {
         return res.status(400).json({ error: "Only Rune cards can be moved to the Rune section." });
       }
+      if (targetSection === "battlefield" && intrinsicType !== "battlefield") {
+        return res.status(400).json({ error: "Only Battlefield cards can be moved to the Battlefield section." });
+      }
       if (targetSection === "main" && intrinsicType === "leader") {
         return res.status(400).json({ error: "Legend cards must stay in the Legend section." });
       }
       if (targetSection === "main" && intrinsicType === "rune") {
         return res.status(400).json({ error: "Rune cards must stay in the Rune section." });
+      }
+      if (targetSection === "main" && intrinsicType === "battlefield") {
+        return res.status(400).json({ error: "Battlefield cards must stay in the Battlefield section." });
       }
       cardEntry.section = targetSection;
     } else {
