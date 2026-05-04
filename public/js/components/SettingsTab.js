@@ -1,6 +1,6 @@
 function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePicture, theme, setTheme, themeOptions, customTheme, setCustomTheme, themePresets, onOpenProfileShare, onRedoTutorial, currency, setCurrency, exchangeRates }) {
   const brand = window.APP_BRAND || {};
-  const appName = brand.appName || 'YourAppName';
+  const appName = brand.appName;
   const [draft, setDraft] = useState(nickname);
   const [saved, setSaved] = useState(false);
   const [currentProfilePicture, setCurrentProfilePicture] = useState(() => getProfilePicture());

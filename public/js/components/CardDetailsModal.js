@@ -1,4 +1,4 @@
-function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists = [], defaultListId = '', onAddCard, onRemoveCard, onCreateList, currency = 'usd', exchangeRates = null }) {
+function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists = [], defaultListId = '', onAddCard, onRemoveCard, onCreateList, onRequestCreateList, currency = 'usd', exchangeRates = null }) {
   if (!card) return null;
 
   const CREATE_LIST_OPTION = '__create_new_list__';
@@ -18,6 +18,82 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
     return variantTag ? `${base}|${variantTag}` : base;
   };
   const normalizeName = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const stripHtmlToText = (value) => String(value || '')
+    .replace(/<\s*br\s*\/?>/gi, '\n')
+    .replace(/<\s*\/p\s*>/gi, '\n')
+    .replace(/<\s*p[^>]*>/gi, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  // Riftbound symbol mappings for rendering
+  const RIFTBOUND_SYMBOLS = {
+    ':rb_energy_0:': '⓪',
+    ':rb_energy_1:': '①',
+    ':rb_energy_2:': '②',
+    ':rb_energy_3:': '③',
+    ':rb_energy_4:': '④',
+    ':rb_energy_5:': '⑤',
+    ':rb_rune_rainbow:': '◇',
+    ':rb_rune_fury:': '⚡',
+    ':rb_rune_mind:': '🧠',
+    ':rb_rune_order:': '⚖',
+    ':rb_rune_chaos:': '⚛',
+    ':rb_rune_calm:': '☮',
+    ':rb_rune_body:': '❤',
+    ':rb_might:': '⚔',
+    ':rb_exhaust:': '💫',
+  };
+
+  const renderRiftboundSymbols = (text) => {
+    if (!text || typeof text !== 'string') return text;
+    let result = text;
+    for (const [symbol, unicode] of Object.entries(RIFTBOUND_SYMBOLS)) {
+      result = result.split(symbol).join(unicode);
+    }
+    return result;
+  };
+  const extractDescriptionText = (value, depth = 0) => {
+    if (depth > 5 || value == null) return '';
+    if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+    if (Array.isArray(value)) {
+      return value.map((item) => extractDescriptionText(item, depth + 1)).filter(Boolean).join('\n').trim();
+    }
+    if (typeof value === 'object') {
+      const preferred = ['plain', 'text', 'description', 'effect', 'flavour', 'flavor', 'en', 'EN', 'rich', 'value'];
+      for (const key of preferred) {
+        if (!(key in value)) continue;
+        const extracted = extractDescriptionText(value[key], depth + 1);
+        if (extracted) return extracted;
+      }
+      for (const nested of Object.values(value)) {
+        const extracted = extractDescriptionText(nested, depth + 1);
+        if (extracted) return extracted;
+      }
+      return '';
+    }
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    
+    // Handle JSON strings (including escaped JSON)
+    if ((raw.startsWith('{') && raw.endsWith('}')) || (raw.startsWith('[') && raw.endsWith(']'))) {
+      try {
+        const parsed = JSON.parse(raw);
+        const extracted = extractDescriptionText(parsed, depth + 1);
+        if (extracted) return extracted;
+      } catch {
+        // Fall through to HTML/text handling.
+      }
+    }
+    
+    return stripHtmlToText(raw);
+  };
   const resolveImageUrl = (candidate) => {
     if (!candidate) return '';
     const lang = String(candidate.language || 'EN').toLowerCase();
@@ -267,7 +343,7 @@ function chooseBestEnrichedCard(target, results) {
       || !hasText(activeCard?.rarity)
       || !hasText(activeCard?.number)
       || !hasText(activeCard?.setCode)
-      || !hasText(activeCard?.description)
+      || !hasText(extractDescriptionText(activeCard?.description))
       || !hasText(resolveImageUrl(activeCard));
     if (!needsEnrichment || typeof API?.searchCards !== 'function') return;
 
@@ -314,7 +390,9 @@ function chooseBestEnrichedCard(target, results) {
     number: hasText(enrichedCard?.number) ? enrichedCard.number : (activeCard?.number || ''),
     rarity: hasText(enrichedCard?.rarity) ? enrichedCard.rarity : (activeCard?.rarity || ''),
     typeLine: hasText(enrichedCard?.typeLine) ? enrichedCard.typeLine : (activeCard?.typeLine || ''),
-    description: hasText(enrichedCard?.description) ? enrichedCard.description : (activeCard?.description || ''),
+    description: hasText(extractDescriptionText(enrichedCard?.description))
+      ? extractDescriptionText(enrichedCard?.description)
+      : extractDescriptionText(activeCard?.description || ''),
     imageUrl: (enrichedCard && String(enrichedCard.apiId || "") === String(activeCard.apiId || "") ? resolveImageUrl(enrichedCard) : resolveImageUrl(activeCard)),
     printKey: hasText(enrichedCard?.printKey) ? enrichedCard.printKey : (activeCard?.printKey || ''),
     englishName: hasText(enrichedCard?.englishName) ? enrichedCard.englishName : (activeCard?.englishName || ''),
@@ -442,13 +520,15 @@ function chooseBestEnrichedCard(target, results) {
     let newListId = String(nextListId || '');
 
     if (newListId === CREATE_LIST_OPTION) {
-      if (typeof onCreateList !== 'function') return;
-      const promptedName = window.prompt('New list name');
-      const listName = String(promptedName || '').trim();
-      if (!listName) return;
-      const created = onCreateList(listName, { makeActive: false, isPrivate: false });
-      if (!created?.id) return;
-      newListId = String(created.id);
+      if (typeof onRequestCreateList === 'function') {
+        const created = await onRequestCreateList({ makeActive: false, isPrivate: false });
+        if (!created?.id) return;
+        newListId = String(created.id);
+      } else if (typeof onCreateList === 'function') {
+        return;
+      } else {
+        return;
+      }
     }
 
     if (newListId === selectedListId) return;
@@ -547,8 +627,15 @@ function chooseBestEnrichedCard(target, results) {
     { label: 'Max Price', value: displayCard.maxPrice ? String(displayCard.maxPrice) : '' },
   ].filter(item => String(item.value || '').trim());
 
-  const description = String(displayCard.description || '').trim();
+  const description = displayCard.description || '';
   const notes = String(displayCard.notes || '').trim();
+  
+  // DEBUG: Log what's in description for Riftbound cards
+  if (displayCard.game === 'Riftbound' && displayCard.description) {
+    console.log('DEBUG: Raw displayCard.description:', displayCard.description);
+    console.log('DEBUG: Type:', typeof displayCard.description);
+    console.log('DEBUG: Extracted description:', description);
+  }
 
   return (
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
@@ -704,7 +791,7 @@ function chooseBestEnrichedCard(target, results) {
         {description ? (
           <div className="card-details-notes">
             <div className="card-details-label">Description</div>
-            <div className="card-details-value">{description}</div>
+            <div className="card-details-value">{card.game === 'Riftbound' ? renderRiftboundSymbols(description) : description}</div>
           </div>
         ) : null}
 

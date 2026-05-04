@@ -1,0 +1,68 @@
+name: Sync Catalog
+
+on:
+  workflow_dispatch:
+    inputs:
+      prod:
+        description: Use production catalog database
+        required: true
+        default: true
+        type: boolean
+      games:
+        description: Comma-separated games list
+        required: true
+        default: MTG
+        type: string
+  schedule:
+    - cron: "0 3 1 * *"
+    - cron: "40 3 1 * *"
+    - cron: "0 4 1 * *"
+    - cron: "20 4 1 * *"
+    - cron: "40 4 1 * *"
+
+jobs:
+  sync-catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      MONGODB_URI_DEV_CATALOG: ${{ secrets.MONGODB_URI_DEV_CATALOG }}
+      MONGODB_URI_CATALOG: ${{ secrets.MONGODB_URI_CATALOG }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run scheduled catalog sync
+        if: github.event_name == 'schedule'
+        run: |
+          case "${{ github.event.schedule }}" in
+            "0 3 1 * *") GAME="MTG" ;;
+            "40 3 1 * *") GAME="Pokémon" ;;
+            "0 4 1 * *") GAME="Lorcana" ;;
+            "20 4 1 * *") GAME="One Piece" ;;
+            "40 4 1 * *") GAME="Riftbound" ;;
+            *)
+              echo "Unknown schedule: ${{ github.event.schedule }}"
+              exit 1
+              ;;
+          esac
+
+          node scripts/sync-catalog.js --prod --games="$GAME" --max-sets-per-game=0 --max-cards-per-set=0
+
+      - name: Run manual catalog sync
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          GAMES="${{ github.event.inputs.games }}"
+          if [ "${{ github.event.inputs.prod }}" = "true" ]; then
+            node scripts/sync-catalog.js --prod --games="$GAMES" --max-sets-per-game=0 --max-cards-per-set=0
+          else
+            node scripts/sync-catalog.js --games="$GAMES" --max-sets-per-game=0 --max-cards-per-set=0
+          fi
