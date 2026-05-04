@@ -8,6 +8,83 @@ import { getSessionState } from '@/lib/session';
 
 const CONDITIONS = ['NM', 'LP', 'MP', 'HP', 'DMG'];
 
+function stripHtmlToText(value: unknown): string {
+  return String(value || '')
+    .replace(/<\s*br\s*\/?>/gi, '\n')
+    .replace(/<\s*\/p\s*>/gi, '\n')
+    .replace(/<\s*p[^>]*>/gi, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+const RIFTBOUND_SYMBOLS: Record<string, string> = {
+  ':rb_energy_0:': '⓪',
+  ':rb_energy_1:': '①',
+  ':rb_energy_2:': '②',
+  ':rb_energy_3:': '③',
+  ':rb_energy_4:': '④',
+  ':rb_energy_5:': '⑤',
+  ':rb_rune_rainbow:': '◇',
+  ':rb_rune_fury:': '⚡',
+  ':rb_rune_mind:': '🧠',
+  ':rb_rune_order:': '⚖',
+  ':rb_rune_chaos:': '⚛',
+  ':rb_rune_calm:': '☮',
+  ':rb_rune_body:': '❤',
+  ':rb_might:': '⚔',
+  ':rb_exhaust:': '💫',
+};
+
+function renderRiftboundSymbols(text: string): string {
+  if (!text || typeof text !== 'string') return text;
+  let result = text;
+  for (const [symbol, unicode] of Object.entries(RIFTBOUND_SYMBOLS)) {
+    result = result.split(symbol).join(unicode);
+  }
+  return result;
+}
+
+function extractDescriptionText(value: unknown, depth = 0): string {
+  if (depth > 5 || value === undefined || value === null) return '';
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (Array.isArray(value)) {
+    return value.map((item) => extractDescriptionText(item, depth + 1)).filter(Boolean).join('\n').trim();
+  }
+  if (typeof value === 'object') {
+    const source = value as Record<string, unknown>;
+    const preferred = ['plain', 'text', 'description', 'effect', 'flavour', 'flavor', 'en', 'EN', 'rich', 'value'];
+    for (const key of preferred) {
+      if (!(key in source)) continue;
+      const extracted = extractDescriptionText(source[key], depth + 1);
+      if (extracted) return extracted;
+    }
+    for (const nested of Object.values(source)) {
+      const extracted = extractDescriptionText(nested, depth + 1);
+      if (extracted) return extracted;
+    }
+    return '';
+  }
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  if ((raw.startsWith('{') && raw.endsWith('}')) || (raw.startsWith('[') && raw.endsWith(']'))) {
+    try {
+      const parsed = JSON.parse(raw);
+      const extracted = extractDescriptionText(parsed, depth + 1);
+      if (extracted) return extracted;
+    } catch {
+      // Fall through to HTML/text cleanup.
+    }
+  }
+  return stripHtmlToText(raw);
+}
+
 export default function CardDetailsScreen() {
   const params = useLocalSearchParams<{
     name?: string;
@@ -33,7 +110,7 @@ export default function CardDetailsScreen() {
     listId?: string;
   }>();
 
-  const description = String(params.description || '').trim();
+  const description = extractDescriptionText(params.description);
   const initialQuantity = Math.max(1, parseInt(String(params.quantity || '1'), 10) || 1);
   const initialCondition = String(params.condition || 'NM');
   const initialFoil = String(params.foil || '0') === '1';
@@ -253,7 +330,7 @@ export default function CardDetailsScreen() {
         {description ? (
           <View style={styles.descriptionWrap}>
             <Text style={styles.label}>Description</Text>
-            <Text style={styles.value}>{description}</Text>
+            <Text style={styles.value}>{String(params.game || '') === 'Riftbound' ? renderRiftboundSymbols(description) : description}</Text>
           </View>
         ) : null}
       </ScrollView>

@@ -4,7 +4,7 @@ const path = require("path");const { randomUUID } = require("crypto");const { Ro
 const { Post, User, Friend, NotifPrefs, Impression, Card } = require("../lib/db");
 const { uploadToR2, deleteFromR2, postImageUpload } = require("../lib/r2");
 const { pushNotification, listFriendIds, attachAuthors } = require("../lib/social");
-const { getIo } = require("../lib/socketIo");
+const { publishRealtime } = require("../lib/realtimeBridge");
 const {
   logFeedEvent,
   getUserWeights,
@@ -39,9 +39,10 @@ router.post("/api/posts", async (req, res) => {
     const text     = String(req.body?.text     || "").trim();
     const imageUrl = String(req.body?.imageUrl || "").trim();
     const cardRefRaw = req.body?.cardRef || null;
+    const deckRefRaw = req.body?.deckRef || null;
 
     if (!userId) return res.status(400).json({ error: "Missing userId" });
-    if (!text && !imageUrl && !cardRefRaw) return res.status(400).json({ error: "Post is empty" });
+    if (!text && !imageUrl && !cardRefRaw && !deckRefRaw) return res.status(400).json({ error: "Post is empty" });
     if (text.length > 4000) return res.status(400).json({ error: "Post text too long" });
 
     const cardRef = cardRefRaw && typeof cardRefRaw === "object" ? {
@@ -52,7 +53,18 @@ router.post("/api/posts", async (req, res) => {
       game:     String(cardRefRaw.game     || ""),
     } : undefined;
 
-    const doc = await Post.create({ userId, text, imageUrl, cardRef });
+    const deckRef = deckRefRaw && typeof deckRefRaw === "object" ? {
+      deckId:    String(deckRefRaw.deckId || "").trim(),
+      shareCode: String(deckRefRaw.shareCode || "").trim().toUpperCase(),
+      shareUrl:  String(deckRefRaw.shareUrl || "").trim(),
+      name:      String(deckRefRaw.name || "").trim(),
+      game:      String(deckRefRaw.game || "").trim(),
+      format:    String(deckRefRaw.format || "").trim(),
+      imageUrl:  String(deckRefRaw.imageUrl || "").trim(),
+      cardCount: Math.max(0, Math.floor(Number(deckRefRaw.cardCount) || 0)),
+    } : undefined;
+
+    const doc = await Post.create({ userId, text, imageUrl, cardRef, deckRef });
 
     setImmediate(async () => {
       try {
@@ -62,10 +74,7 @@ router.post("/api/posts", async (req, res) => {
         const explicitFollowers = await NotifPrefs.find({ followedUsers: userId }).lean();
         const extraIds   = explicitFollowers.map(p => p.userId);
         const recipients = Array.from(new Set([...friendIds, ...extraIds])).filter(id => id !== userId);
-        const io = getIo();
-        if (io) {
-          for (const rid of recipients) io.to(rid).emit("notif:refresh");
-        }
+        await Promise.all(recipients.map((rid) => publishRealtime({ event: "notif:refresh", room: rid, payload: {} })));
         for (const rid of recipients) {
           pushNotification(rid, "new_post", {
             byUserId:        userId,
