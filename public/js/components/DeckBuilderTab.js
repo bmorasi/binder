@@ -721,7 +721,11 @@ function DeckBuilderTab({ showToast }) {
             )}
             {stats && (
               <div style={{ marginTop: 8, color: 'var(--text2)', fontSize: 13 }}>
-                Main: {stats.mainDeckCount} • Leader: {stats.leaderCount} • DON: {stats.donCount} • Total: {stats.totalCopies}
+                Main: {stats.mainDeckCount}
+                {rules.allowLeader && ` • Leader: ${stats.leaderCount}`}
+                {rules.allowDon && ` • DON: ${stats.donCount}`}
+                {' • Total: '}
+                {stats.totalCopies}
               </div>
             )}
             {validation?.issues?.length > 0 && (
