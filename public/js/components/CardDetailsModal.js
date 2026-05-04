@@ -31,6 +31,34 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
     .replace(/&#39;/gi, "'")
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+
+  // Riftbound symbol mappings for rendering
+  const RIFTBOUND_SYMBOLS = {
+    ':rb_energy_0:': '⓪',
+    ':rb_energy_1:': '①',
+    ':rb_energy_2:': '②',
+    ':rb_energy_3:': '③',
+    ':rb_energy_4:': '④',
+    ':rb_energy_5:': '⑤',
+    ':rb_rune_rainbow:': '◇',
+    ':rb_rune_fury:': '⚡',
+    ':rb_rune_mind:': '🧠',
+    ':rb_rune_order:': '⚖',
+    ':rb_rune_chaos:': '⚛',
+    ':rb_rune_calm:': '☮',
+    ':rb_rune_body:': '❤',
+    ':rb_might:': '⚔',
+    ':rb_exhaust:': '💫',
+  };
+
+  const renderRiftboundSymbols = (text) => {
+    if (!text || typeof text !== 'string') return text;
+    let result = text;
+    for (const [symbol, unicode] of Object.entries(RIFTBOUND_SYMBOLS)) {
+      result = result.split(symbol).join(unicode);
+    }
+    return result;
+  };
   const extractDescriptionText = (value, depth = 0) => {
     if (depth > 5 || value == null) return '';
     if (typeof value === 'number' || typeof value === 'boolean') return String(value);
@@ -763,7 +791,7 @@ function chooseBestEnrichedCard(target, results) {
         {description ? (
           <div className="card-details-notes">
             <div className="card-details-label">Description</div>
-            <div className="card-details-value">{description}</div>
+            <div className="card-details-value">{card.game === 'Riftbound' ? renderRiftboundSymbols(description) : description}</div>
           </div>
         ) : null}
 

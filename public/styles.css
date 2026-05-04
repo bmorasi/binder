@@ -1171,3 +1171,14 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
     font-size: 16px;
   }
 }
+
+/* Riftbound Symbol Rendering */
+.card-details-value {
+  line-height: 1.6;
+  font-variant-numeric: proportional-nums;
+}
+
+/* Render symbols with better spacing */
+.card-details-value {
+  word-spacing: 0.1em;
+}
