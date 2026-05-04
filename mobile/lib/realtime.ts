@@ -2,6 +2,8 @@ import { io } from 'socket.io-client';
 
 import { API_BASE_URL, BinderCard } from '@/lib/api';
 
+const REALTIME_BASE_URL = (globalThis as any)?.process?.env?.EXPO_PUBLIC_REALTIME_BASE_URL || API_BASE_URL;
+
 type RealtimeHandlers = {
   onConnectedChange?: (connected: boolean) => void;
   onCardCreated?: (card: BinderCard) => void;
@@ -10,7 +12,7 @@ type RealtimeHandlers = {
 };
 
 export function subscribeToBinderRealtime(userId: string, handlers: RealtimeHandlers) {
-  const socket = io(API_BASE_URL, {
+  const socket = io(REALTIME_BASE_URL, {
     transports: ['websocket'],
     autoConnect: true,
   });

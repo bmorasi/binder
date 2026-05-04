@@ -1,6 +1,6 @@
 function App() {
   const { useState, useEffect } = React;
-  const STORAGE_KEY = `loot-state-${CLIENT_ID}`;
+  const STORAGE_KEY = `mimix-state-${CLIENT_ID}`;
   const settingsHydratedRef = React.useRef(false);
   const settingsSaveTimerRef = React.useRef(null);
   const [tab, setTab] = useState(() => {
@@ -51,7 +51,7 @@ function App() {
   });
   const [exchangeRates, setExchangeRates] = useState(() => {
     try {
-      const cached = JSON.parse(localStorage.getItem('loot.exchangeRates') || 'null');
+      const cached = JSON.parse(localStorage.getItem('mimix.exchangeRates') || 'null');
       if (cached && Date.now() - cached.fetchedAt < 6 * 60 * 60 * 1000) return cached.rates;
     } catch {}
     return null;
@@ -86,7 +86,7 @@ function App() {
   const [previewCard, setPreviewCard] = useState(null);
   const [previewVariants, setPreviewVariants] = useState([]);
   const openPreview = (card, variants) => { setPreviewCard(card); setPreviewVariants(Array.isArray(variants) ? variants : []); };
-  const [tutorialOpen, setTutorialOpen] = useState(() => !localStorage.getItem('loot.tutorialDone'));
+  const [tutorialOpen, setTutorialOpen] = useState(() => !localStorage.getItem('mimix.tutorialDone'));
   const [scannerTask, setScannerTask] = useState(() => ({
     id: 0,
     status: 'idle',
@@ -127,13 +127,49 @@ function App() {
       return [];
     }
   });
-  const [connected, setConnected] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState('connecting');
   const [newIds, setNewIds] = useState(new Set());
   const [toast, setToast] = useState({ msg:'', err:false, action:null });
   const toastRef = useRef();
   const [pendingAddCard, setPendingAddCard] = useState(null); // { card, defaultListId }
   const [logoModalList, setLogoModalList] = useState(null);
   const scannerTaskIdRef = useRef(0);
+  const pendingCreateListResolverRef = React.useRef(null);
+
+  function resolvePendingCreateList(result) {
+    const resolver = pendingCreateListResolverRef.current;
+    if (typeof resolver === 'function') {
+      pendingCreateListResolverRef.current = null;
+      resolver(result || null);
+    }
+  }
+
+  function openCreateListModal(options = {}) {
+    const nextName = String(options?.name || '').trim();
+    setNewListName(nextName);
+    setNewListPrivate(!!options?.isPrivate);
+    setCreateListOpen(true);
+  }
+
+  function closeCreateListModal() {
+    setCreateListOpen(false);
+    setNewListName('');
+    setNewListPrivate(false);
+    resolvePendingCreateList(null);
+  }
+
+  function requestCreateListFromCardDetails(options = {}) {
+    if (pendingCreateListResolverRef.current) {
+      resolvePendingCreateList(null);
+    }
+    openCreateListModal({
+      name: options?.name || '',
+      isPrivate: !!options?.isPrivate,
+    });
+    return new Promise((resolve) => {
+      pendingCreateListResolverRef.current = resolve;
+    });
+  }
 
   async function startScannerTask(file, options = {}) {
     if (!file) return;
@@ -382,8 +418,8 @@ function App() {
         if (settings.customTheme && typeof settings.customTheme === 'object') setCustomTheme(normalizeCustomTheme(settings.customTheme));
         if (typeof settings.currency === 'string' && ['usd','eur','gbp','jpy','cad','aud'].includes(settings.currency)) setCurrency(settings.currency);
         if (typeof settings.tutorialDone === 'boolean') {
-          if (settings.tutorialDone) localStorage.setItem('loot.tutorialDone', '1');
-          else localStorage.removeItem('loot.tutorialDone');
+          if (settings.tutorialDone) localStorage.setItem('mimix.tutorialDone', '1');
+          else localStorage.removeItem('mimix.tutorialDone');
           setTutorialOpen(!settings.tutorialDone);
         }
       })
@@ -438,7 +474,7 @@ function App() {
 
   // Fetch exchange rates from Frankfurter (free, no key). Rates are relative to 1 EUR.
   useEffect(() => {
-    const RATES_KEY = 'loot.exchangeRates';
+    const RATES_KEY = 'mimix.exchangeRates';
     const TTL = 6 * 60 * 60 * 1000; // 6 hours
     const cached = (() => { try { return JSON.parse(localStorage.getItem(RATES_KEY) || 'null'); } catch { return null; } })();
     if (cached && Date.now() - cached.fetchedAt < TTL) { setExchangeRates(cached.rates); return; }
@@ -486,7 +522,7 @@ function App() {
   // Keep plan in a global so lightweight UI features (like ad placeholders)
   // can gate without additional prop-drilling.
   useEffect(() => {
-    window.LOOT_PLAN = 'free';
+    window.MIMIX_PLAN = 'free';
     if (!CLIENT_ID) return;
     API.getUser(CLIENT_ID)
       .then((data) => {
@@ -499,7 +535,7 @@ function App() {
           saveProfilePicture(data.profilePicture);
           setProfilePicture(data.profilePicture);
         }
-        window.LOOT_PLAN = (data.plan || 'free').toLowerCase();
+        window.MIMIX_PLAN = (data.plan || 'free').toLowerCase();
       })
       .catch(() => {});
   }, []);
@@ -512,7 +548,7 @@ function App() {
       API.upsertUser(trimmed, profilePicture || '')
         .then((data) => {
           if (!data || data.error) return;
-          window.LOOT_PLAN = (data.plan || 'free').toLowerCase();
+          window.MIMIX_PLAN = (data.plan || 'free').toLowerCase();
         })
         .catch(() => {});
     }, 400);
@@ -665,10 +701,28 @@ function App() {
 
   useEffect(() => {
     loadAll();
-    const socket = window.io ? window.io() : null;
-    if (!socket) return;
-    socket.on('connect', () => setConnected(true));
-    socket.on('disconnect', () => setConnected(false));
+    const realtimeUrl = String(window.APP_BRAND?.realtimeUrl || '').trim();
+    if (!window.io || !realtimeUrl) {
+      setConnectionStatus('offline');
+      return;
+    }
+
+    setConnectionStatus('connecting');
+    const socket = window.io(realtimeUrl, {
+      timeout: 8000,
+      transports: ['websocket', 'polling'],
+    });
+
+    const connectTimeout = setTimeout(() => {
+      setConnectionStatus((prev) => (prev === 'connecting' ? 'offline' : prev));
+    }, 10000);
+
+    socket.on('connect', () => {
+      clearTimeout(connectTimeout);
+      setConnectionStatus('live');
+    });
+    socket.on('disconnect', () => setConnectionStatus('offline'));
+    socket.on('connect_error', () => setConnectionStatus('offline'));
     socket.on('card:created', (card) => {
       setCards(p => p.some(c => c._id === card._id) ? p : [card, ...p]);
       flashNew(card._id);
@@ -680,7 +734,10 @@ function App() {
       setCards(p => p.filter(c => c._id !== _id));
       loadAll();
     });
-    return () => socket.disconnect();
+    return () => {
+      clearTimeout(connectTimeout);
+      socket.disconnect();
+    };
   }, []);
 
   function isInList(card, listId) {
@@ -731,15 +788,17 @@ function App() {
 
   function createList() {
     const created = createListByName(newListName, { isPrivate: newListPrivate, makeActive: true });
-    if (!created) return false;
+    if (!created) return null;
     setNewListName('');
     setNewListPrivate(false);
-    return true;
+    return created;
   }
 
   function handleCreateList() {
-    if (createList()) {
+    const created = createList();
+    if (created) {
       setCreateListOpen(false);
+      resolvePendingCreateList(created);
     }
   }
 
@@ -841,7 +900,7 @@ function App() {
   return (
     <div className="app">
       <AppHeader
-        connected={connected}
+        connectionStatus={connectionStatus}
         nickname={nickname}
         profilePicture={profilePicture}
         onOpenSettings={() => setTab('settings')}
@@ -919,10 +978,13 @@ function App() {
           onBackToSets={backToSetsFromCards}
           onPreviewCard={openPreview}
           onVariantsReady={setPreviewVariants}
-          onOpenCreateList={() => setCreateListOpen(true)}
+          onOpenCreateList={() => openCreateListModal()}
           initialQuery={pendingSearchQuery}
           onInitialQueryConsumed={() => setPendingSearchQuery(null)}
         />
+      )}
+      {tab === 'decks' && (
+        <DeckBuilderTab showToast={showToast} />
       )}
 
       {tab === 'scanner' && (
@@ -970,7 +1032,7 @@ function App() {
           newIds={newIds}
           removeCardFromList={removeCardFromList}
           onPreviewCard={openPreview}
-          onOpenCreateList={() => setCreateListOpen(true)}
+          onOpenCreateList={() => openCreateListModal()}
           onEditListLogo={(list) => setLogoModalList(list)}
           onOpenShare={() => setShareOpen(true)}
           currency={currency}
@@ -983,20 +1045,36 @@ function App() {
           nickname={nickname}
           showToast={showToast}
           onPreviewCard={openPreview}
+          initialSubTab="your-feed"
           newPostsCount={newPostsCount}
           onFeedViewed={() => {
-            localStorage.setItem('loot.lastSeenPosts', new Date().toISOString());
-            sessionStorage.setItem('loot.lastNewPosts', '0');
+            localStorage.setItem('mimix.lastSeenPosts', new Date().toISOString());
+            sessionStorage.setItem('mimix.lastNewPosts', '0');
             setNewPostsCount(0);
           }}
           onFriendsViewed={() => {
-            localStorage.setItem('loot.lastSeenFriends', new Date().toISOString());
+            localStorage.setItem('mimix.lastSeenFriends', new Date().toISOString());
           }}
         />
       )}
 
-      {/* Persist shared profile code across tab switches using sessionStorage */}
-      {tab === 'shared' && <ViewShared />}
+      {tab === 'shared' && (
+        <SocialsTab
+          nickname={nickname}
+          showToast={showToast}
+          onPreviewCard={openPreview}
+          initialSubTab="shared"
+          newPostsCount={newPostsCount}
+          onFeedViewed={() => {
+            localStorage.setItem('mimix.lastSeenPosts', new Date().toISOString());
+            sessionStorage.setItem('mimix.lastNewPosts', '0');
+            setNewPostsCount(0);
+          }}
+          onFriendsViewed={() => {
+            localStorage.setItem('mimix.lastSeenFriends', new Date().toISOString());
+          }}
+        />
+      )}
 
       {tab === 'settings' && (
         <SettingsTab
@@ -1014,7 +1092,7 @@ function App() {
           setCustomTheme={setCustomTheme}
           themePresets={THEME_PRESETS}
           onOpenProfileShare={() => setProfileShareOpen(true)}
-          onRedoTutorial={() => { localStorage.removeItem('loot.tutorialDone'); setTutorialOpen(true); }}
+          onRedoTutorial={() => { localStorage.removeItem('mimix.tutorialDone'); setTutorialOpen(true); }}
         />
       )}
 
@@ -1032,11 +1110,11 @@ function App() {
           onPreviewCard={(card) => { if (activeList) setTargetList(activeList); setPreviewCard(card); }}
         />
       )}
-      {previewCard && <CardDetailsModal card={previewCard} variants={previewVariants} onClose={() => { setPreviewCard(null); setPreviewVariants([]); }} lists={lists} allCards={cards} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} onRemoveCard={removeCardFromList} onCreateList={createListByName} currency={currency} exchangeRates={exchangeRates} />}
+      {previewCard && <CardDetailsModal card={previewCard} variants={previewVariants} onClose={() => { setPreviewCard(null); setPreviewVariants([]); }} lists={lists} allCards={cards} defaultListId={targetList || getCardListId(previewCard) || lists[0]?.id || ''} onAddCard={addCardToList} onRemoveCard={removeCardFromList} onCreateList={createListByName} onRequestCreateList={requestCreateListFromCardDetails} currency={currency} exchangeRates={exchangeRates} />}
       {shareOpen && <ShareModal listName={lists.find(l => l.id === activeList)?.name || ''} listId={activeList} itemCount={activeCards.length} onClose={() => setShareOpen(false)} manualLists={manualLists} />}
       {profileShareOpen && <ShareModal profile onClose={() => setProfileShareOpen(false)} manualLists={manualLists} nickname={nickname} />}
       {createListOpen && (
-        <div className="overlay" onClick={e => e.target === e.currentTarget && setCreateListOpen(false)}>
+        <div className="overlay" onClick={e => e.target === e.currentTarget && closeCreateListModal()}>
           <div className="modal">
             <h2>Create a list</h2>
             <div className="field" style={{ marginBottom: 14 }}>
@@ -1051,7 +1129,7 @@ function App() {
               </label>
             </div>
             <div className="modal-actions">
-              <button className="btn-cancel" onClick={() => { setCreateListOpen(false); setNewListName(''); setNewListPrivate(false); }}>Cancel</button>
+              <button className="btn-cancel" onClick={closeCreateListModal}>Cancel</button>
               <button className="btn-save" disabled={!newListName.trim()} onClick={handleCreateList}>
                 Create list
               </button>

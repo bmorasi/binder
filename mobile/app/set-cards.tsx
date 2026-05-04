@@ -18,6 +18,61 @@ const SORT_LABELS: Record<SortOption, string> = {
   rarity: 'Rarity',
 };
 
+function normalizeRarityText(value: string = ''): string {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function rarityBucket(_game: string = '', rarity: string = ''): 'common' | 'uncommon' | 'rare' | 'mythic' | 'default' {
+  const s = normalizeRarityText(rarity);
+  if (!s) return 'default';
+
+  if (
+    s.includes('mythic') || s.includes('legendary') || s.includes('enchanted') ||
+    s.includes('ghost') || s.includes('ultimate') || s.includes('starlight') ||
+    s.includes('quartercentury') || s.includes('collectors') || s.includes('serialized') ||
+    s === 'sec' || s.includes('secretrare') || s === 'sp'
+  ) return 'mythic';
+
+  if (
+    s.includes('ultra') || s.includes('super') || s.includes('hyper') ||
+    s.includes('double') || s.includes('illustration') || s.includes('alt') ||
+    s === 'sr' || s === 'ur' || s === 'ar' || s === 'sir'
+  ) return 'rare';
+
+  if (s.includes('uncommon') || s === 'uc') return 'uncommon';
+  if (s.includes('common') || s === 'c') return 'common';
+  if (s.includes('rare') || s === 'r') return 'rare';
+  return 'default';
+}
+
+function rarityRank(game: string = '', rarity: string = ''): number {
+  const s = normalizeRarityText(rarity);
+  const baseRanks: Record<string, number> = { common: 1, uncommon: 2, rare: 3, mythic: 4, default: 5 };
+
+  if (String(game || '').trim().toLowerCase() === 'one piece'.toLowerCase()) {
+    const onePieceRanks: Record<string, number> = {
+      c: 1,
+      uc: 2,
+      r: 3,
+      l: 4,
+      sr: 5,
+      sec: 6,
+      sp: 7,
+      manga: 8,
+      tr: 9,
+      pr: 10,
+      event: 11,
+      don: 12,
+    };
+    if (s.includes('manga')) return onePieceRanks.manga;
+    if (s.includes('event')) return onePieceRanks.event;
+    if (s.startsWith('don')) return onePieceRanks.don;
+    if (onePieceRanks[s] !== undefined) return onePieceRanks[s];
+  }
+
+  return baseRanks[rarityBucket(game, rarity)] || 99;
+}
+
 export default function SetCardsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ game?: string; lang?: string; setCode?: string; setName?: string }>();
@@ -125,7 +180,11 @@ export default function SetCardsScreen() {
 
     const dir = sortDir === 'desc' ? -1 : 1;
     return next.sort((a, b) => {
-      if (sortBy === 'rarity') return String(a.rarity || '').localeCompare(String(b.rarity || '')) * dir;
+      if (sortBy === 'rarity') {
+        const rarityDiff = rarityRank(game, String(a.rarity || '')) - rarityRank(game, String(b.rarity || ''));
+        if (rarityDiff !== 0) return rarityDiff * dir;
+        return String(a.rarity || '').localeCompare(String(b.rarity || '')) * dir;
+      }
       if (sortBy === 'name') return String(a.name || '').localeCompare(String(b.name || '')) * dir;
       const aNum = parseInt(String(a.number || '').replace(/[^0-9]/g, ''), 10);
       const bNum = parseInt(String(b.number || '').replace(/[^0-9]/g, ''), 10);

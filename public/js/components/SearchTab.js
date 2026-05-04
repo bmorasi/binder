@@ -2,7 +2,7 @@
 // SearchTab.js – Full updated version with Pokédex grid mode for Pokémon
 // ────────────────────────────────────────────────────────────────────────────
 
-const POKEMON_LIST_CACHE_KEY = 'loot.pokedex.list';
+const POKEMON_LIST_CACHE_KEY = 'mimix.pokedex.list';
 const POKEMON_LIST_TTL = 86400000; // 24 hours
 
 async function fetchPokedexList() {
