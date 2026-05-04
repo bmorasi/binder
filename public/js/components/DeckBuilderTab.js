@@ -39,6 +39,10 @@ function DeckBuilderTab({ showToast }) {
   }
 
   const createDeckFormatOptions = useMemo(() => getKnownFormatsForGame(newDeckGame), [newDeckGame]);
+  const selectedDeck = useMemo(
+    () => decks.find((deck) => String(deck._id || '') === String(selectedDeckId || '')) || null,
+    [decks, selectedDeckId]
+  );
   const selectedDeckFormatOptions = useMemo(() => getKnownFormatsForGame(selectedDeck?.game), [selectedDeck?.game]);
   const selectedDeckFormatValue = useMemo(() => {
     const currentFormat = String(selectedDeck?.format || 'Standard').trim() || 'Standard';
