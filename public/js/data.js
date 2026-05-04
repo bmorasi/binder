@@ -96,6 +96,56 @@ const API = {
   addCard:      (data) => requestJson('/api/cards', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ ...data, userId: CLIENT_ID }) }),
   updateCard:   (id,data) => requestJson(`/api/cards/${id}`, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ ...data, userId: CLIENT_ID }) }),
   deleteCard:   (id) => requestJson(`/api/cards/${id}`, { method:'DELETE' }),
+  getDecks:     () => requestJson('/api/decks'),
+  getBrowseDecks: ({ game = '', format = '', q = '', limit = 24 } = {}) => requestJson(appendQuery('/api/decks/browse', {
+    game,
+    format,
+    q,
+    limit,
+    userId: CLIENT_ID,
+  })),
+  createDeck:   (payload = {}) => requestJson('/api/decks', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ ...payload, userId: CLIENT_ID }),
+  }),
+  updateDeck:   (id, payload = {}) => requestJson(`/api/decks/${encodeURIComponent(id)}`, {
+    method:'PATCH', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ ...payload, userId: CLIENT_ID }),
+  }),
+  deleteDeck:   (id) => requestJson(`/api/decks/${encodeURIComponent(id)}`, { method:'DELETE' }),
+  getDeckRules: (game = 'One Piece', format = 'Standard') => requestJson(appendQuery('/api/decks/rules', {
+    game,
+    format,
+  })),
+  getGlobalDeckMeta: ({ game = '', format = '', sinceDays = '', topCards = 20, topTypes = 20 } = {}) => requestJson(appendQuery('/api/decks/meta/global', {
+    game,
+    format,
+    sinceDays,
+    topCards,
+    topTypes,
+  })),
+  validateDeck: (id) => requestJson(`/api/decks/${encodeURIComponent(id)}/validate`),
+  exportDeck:   (id, format = 'json') => requestJson(appendQuery(`/api/decks/${encodeURIComponent(id)}/export`, { format })),
+  importDeck:   (payload = {}) => requestJson('/api/decks/import', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ ...payload, userId: CLIENT_ID }),
+  }),
+  createDeckShare: (id) => requestJson(`/api/decks/${encodeURIComponent(id)}/share`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ userId: CLIENT_ID }),
+  }),
+  getDeckShare: (code) => requestJson(`/api/deck-share/${encodeURIComponent(code)}`),
+  addDeckCard:  (id, card = {}) => requestJson(`/api/decks/${encodeURIComponent(id)}/cards`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ ...card, userId: CLIENT_ID }),
+  }),
+  updateDeckCard: (id, cardEntryId, payload = {}) => requestJson(`/api/decks/${encodeURIComponent(id)}/cards/${encodeURIComponent(cardEntryId)}`, {
+    method:'PATCH', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ ...payload, userId: CLIENT_ID }),
+  }),
+  removeDeckCard: (id, cardEntryId) => requestJson(`/api/decks/${encodeURIComponent(id)}/cards/${encodeURIComponent(cardEntryId)}`, {
+    method:'DELETE',
+  }),
   getStats:     () => requestJson('/api/stats'),
   createShare:  (list, listId, type='snapshot', privateLists=[], nickname='') => requestJson('/api/share', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ list, listId, type, userId: CLIENT_ID, privateLists, nickname }) }),
   getShare:     (code) => requestJson(`/api/share/${code}`),
@@ -256,9 +306,9 @@ const API = {
   getFriendLists: (friendId) => requestJson(
     appendQuery(`/api/friends/${encodeURIComponent(friendId)}/lists`, { viewerId: CLIENT_ID })
   ),
-  createPost: ({ text, imageUrl, cardRef } = {}) => requestJson('/api/posts', {
+  createPost: ({ text, imageUrl, cardRef, deckRef } = {}) => requestJson('/api/posts', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ userId: CLIENT_ID, text, imageUrl, cardRef }),
+    body: JSON.stringify({ userId: CLIENT_ID, text, imageUrl, cardRef, deckRef }),
   }),
   uploadPostImage: (file) => {
     const form = new FormData();

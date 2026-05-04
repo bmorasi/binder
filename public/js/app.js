@@ -983,6 +983,9 @@ function App() {
           onInitialQueryConsumed={() => setPendingSearchQuery(null)}
         />
       )}
+      {tab === 'decks' && (
+        <DeckBuilderTab showToast={showToast} />
+      )}
 
       {tab === 'scanner' && (
         <ScannerTab

@@ -319,8 +319,13 @@ function buildCardDoc(card, keys) {
   const langKey = String(keys.language || "en").toLowerCase();
   const color = normalizeCatalogCardColor(card.color || "");
   const isOnePieceLeader = keys.game === "onepiece" && /\bleader\b/i.test(String(card.typeLine || ""));
+  const isRiftbound = keys.game === "riftbound";
   const gameplayAttributes = compactObject({
     ...(isOnePieceLeader && color ? { colors: splitOnePieceCardColors(color) } : {}),
+    ...(isRiftbound && Array.isArray(card.domains) && card.domains.length ? { domains: card.domains } : {}),
+    ...(isRiftbound && card.energy != null && Number.isFinite(card.energy) ? { energy: card.energy } : {}),
+    ...(isRiftbound && card.might != null && Number.isFinite(card.might) ? { might: card.might } : {}),
+    ...(isRiftbound && card.power != null && Number.isFinite(card.power) ? { power: card.power } : {}),
   });
   return compactObject({
     game: keys.game,
