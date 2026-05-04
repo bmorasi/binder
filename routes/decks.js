@@ -486,10 +486,22 @@ function parseDeckText(text = "") {
 
 function decorateDeck(deckDoc = {}) {
   const raw = typeof deckDoc.toObject === "function" ? deckDoc.toObject() : deckDoc;
+  const thumbnailPosition = sanitizeThumbnailPosition(raw.thumbnailPosition);
   return {
     ...raw,
+    thumbnailPosition,
     validation: validateDeck(raw),
   };
+}
+
+function sanitizeThumbnailPosition(value = "") {
+  const raw = String(value || "").trim();
+  const match = raw.match(/^(-?\d+(?:\.\d+)?)%\s+(-?\d+(?:\.\d+)?)%$/);
+  if (!match) return "50% 50%";
+
+  const x = Math.max(0, Math.min(100, Math.round(Number(match[1]) || 50)));
+  const y = Math.max(0, Math.min(100, Math.round(Number(match[2]) || 50)));
+  return `${x}% ${y}%`;
 }
 
 function getDeckPreviewCard(cards = [], game = "", format = "") {
@@ -564,6 +576,7 @@ async function createDeckShare(deck = {}) {
         game: String(deck.game || ""),
         format: String(deck.format || ""),
         description: String(deck.description || ""),
+        thumbnailPosition: sanitizeThumbnailPosition(deck.thumbnailPosition),
         cards: Array.isArray(deck.cards) ? deck.cards : [],
       });
     } catch (err) {
@@ -849,6 +862,7 @@ router.get("/api/decks/browse", async (req, res) => {
         game: String(share.game || ""),
         format: String(share.format || ""),
         description: String(share.description || ""),
+        thumbnailPosition: sanitizeThumbnailPosition(share.thumbnailPosition),
         createdAt: share.createdAt,
         cardCount: cards.reduce((sum, card) => sum + Math.max(1, Number(card?.quantity) || 1), 0),
         previewImageUrl: String(previewCard?.imageUrl || ""),
@@ -917,6 +931,7 @@ router.post("/api/decks", async (req, res) => {
     game: String(req.body?.game || "One Piece").trim() || "One Piece",
     format: String(req.body?.format || "").trim(),
     description: String(req.body?.description || "").trim(),
+    thumbnailPosition: sanitizeThumbnailPosition(req.body?.thumbnailPosition),
     faceCardEntryId: String(req.body?.faceCardEntryId || "").trim(),
     cards: [],
   });
@@ -943,6 +958,7 @@ router.patch("/api/decks/:id", async (req, res) => {
   if (req.body?.game != null) patch.game = String(req.body.game || "").trim();
   if (req.body?.format != null) patch.format = String(req.body.format || "").trim();
   if (req.body?.description != null) patch.description = String(req.body.description || "").trim();
+  if (req.body?.thumbnailPosition != null) patch.thumbnailPosition = sanitizeThumbnailPosition(req.body.thumbnailPosition);
   if (req.body?.faceCardEntryId != null) patch.faceCardEntryId = String(req.body.faceCardEntryId || "").trim();
 
   if (patch.name != null && !patch.name) {
@@ -1121,6 +1137,7 @@ router.post("/api/decks/import", async (req, res) => {
 
   let cards = [];
   let description = String(req.body?.description || "").trim();
+  let thumbnailPosition = String(req.body?.thumbnailPosition || "").trim();
   let faceCardEntryId = String(req.body?.faceCardEntryId || "").trim();
 
   if (importFormat === "text" || importFormat === "txt") {
@@ -1130,8 +1147,11 @@ router.post("/api/decks/import", async (req, res) => {
     const parsed = typeof raw === "string" ? JSON.parse(raw) : (raw || {});
     cards = Array.isArray(parsed.cards) ? parsed.cards.map(sanitizeDeckCard) : [];
     if (!description) description = String(parsed.description || "").trim();
+    if (!thumbnailPosition) thumbnailPosition = String(parsed.thumbnailPosition || "").trim();
     if (!faceCardEntryId) faceCardEntryId = String(parsed.faceCardEntryId || "").trim();
   }
+
+  thumbnailPosition = sanitizeThumbnailPosition(thumbnailPosition);
 
   const deck = await Deck.create({
     userId,
@@ -1139,6 +1159,7 @@ router.post("/api/decks/import", async (req, res) => {
     game,
     format,
     description,
+    thumbnailPosition,
     faceCardEntryId,
     cards,
   });
@@ -1174,6 +1195,7 @@ router.get("/api/deck-share/:code", async (req, res) => {
     game: share.game,
     format: share.format,
     description: share.description,
+    thumbnailPosition: sanitizeThumbnailPosition(share.thumbnailPosition),
     cards: Array.isArray(share.cards) ? share.cards : [],
   };
 
