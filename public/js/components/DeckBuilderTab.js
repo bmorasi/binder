@@ -25,6 +25,26 @@ function DeckBuilderTab({ showToast }) {
   const [detailLoading, setDetailLoading] = useState(false);
   const [stage, setStage] = useState('selector'); // 'selector' | 'builder'
 
+  const KNOWN_FORMATS_BY_GAME = {
+    'One Piece': ['Standard', 'CUSTOM'],
+    'Pokémon': ['Standard', 'CUSTOM'],
+    MTG: ['Standard', 'Commander', 'CUSTOM'],
+    Lorcana: ['Standard', 'CUSTOM'],
+    Riftbound: ['Standard', 'CUSTOM'],
+  };
+
+  function getKnownFormatsForGame(game) {
+    const normalizedGame = String(game || '').trim();
+    return KNOWN_FORMATS_BY_GAME[normalizedGame] || ['Standard', 'CUSTOM'];
+  }
+
+  const createDeckFormatOptions = useMemo(() => getKnownFormatsForGame(newDeckGame), [newDeckGame]);
+  const selectedDeckFormatOptions = useMemo(() => getKnownFormatsForGame(selectedDeck?.game), [selectedDeck?.game]);
+  const selectedDeckFormatValue = useMemo(() => {
+    const currentFormat = String(selectedDeck?.format || 'Standard').trim() || 'Standard';
+    return selectedDeckFormatOptions.includes(currentFormat) ? currentFormat : 'CUSTOM';
+  }, [selectedDeck?.format, selectedDeckFormatOptions]);
+
   const selectedDeck = useMemo(
     () => decks.find((deck) => String(deck._id || '') === String(selectedDeckId || '')) || null,
     [decks, selectedDeckId]
@@ -553,14 +573,26 @@ function DeckBuilderTab({ showToast }) {
               <div className="deckbuilder-section-header"><h4>Create Deck</h4></div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <input className="search-input" placeholder="Deck name" value={newDeckName} onChange={(event) => setNewDeckName(event.target.value)} />
-                <select className="search-input" value={newDeckGame} onChange={(event) => setNewDeckGame(event.target.value)}>
+                <select
+                  className="search-input"
+                  value={newDeckGame}
+                  onChange={(event) => {
+                    const nextGame = event.target.value;
+                    setNewDeckGame(nextGame);
+                    setNewDeckFormat(getKnownFormatsForGame(nextGame)[0] || 'Standard');
+                  }}
+                >
                   <option>One Piece</option>
                   <option>Pokémon</option>
                   <option>MTG</option>
                   <option>Lorcana</option>
                   <option>Riftbound</option>
                 </select>
-                <input className="search-input" placeholder="Format (Standard, etc.)" value={newDeckFormat} onChange={(event) => setNewDeckFormat(event.target.value)} />
+                <select className="search-input" value={createDeckFormatOptions.includes(newDeckFormat) ? newDeckFormat : 'CUSTOM'} onChange={(event) => setNewDeckFormat(event.target.value)}>
+                  {createDeckFormatOptions.map((formatOption) => (
+                    <option key={formatOption} value={formatOption}>{formatOption}</option>
+                  ))}
+                </select>
                 <button className="add-btn" onClick={createDeck} disabled={creating || !String(newDeckName || '').trim()}>
                   {creating ? 'Creating…' : 'Create Deck'}
                 </button>
@@ -630,21 +662,25 @@ function DeckBuilderTab({ showToast }) {
           </div>
           <div className="deckbuilder-header-fields">
             <input className="search-input" value={selectedDeck?.name || ''} onChange={(event) => patchDeck({ name: event.target.value })} />
-            <select className="search-input" value={selectedDeck?.game || ''} onChange={(event) => patchDeck({ game: event.target.value, format: 'Standard' })}>
+            <select
+              className="search-input"
+              value={selectedDeck?.game || ''}
+              onChange={(event) => {
+                const nextGame = event.target.value;
+                patchDeck({ game: nextGame, format: getKnownFormatsForGame(nextGame)[0] || 'Standard' });
+              }}
+            >
               <option>One Piece</option>
               <option>Pokémon</option>
               <option>MTG</option>
               <option>Lorcana</option>
               <option>Riftbound</option>
             </select>
-            {selectedDeck?.game === 'MTG' ? (
-              <select className="search-input" value={selectedDeck?.format || 'Standard'} onChange={(event) => patchDeck({ format: event.target.value })}>
-                <option>Standard</option>
-                <option>Commander</option>
-              </select>
-            ) : (
-              <input className="search-input" placeholder="Standard" value={selectedDeck?.format || 'Standard'} onChange={(event) => patchDeck({ format: event.target.value })} />
-            )}
+            <select className="search-input" value={selectedDeckFormatValue} onChange={(event) => patchDeck({ format: event.target.value })}>
+              {selectedDeckFormatOptions.map((formatOption) => (
+                <option key={formatOption} value={formatOption}>{formatOption}</option>
+              ))}
+            </select>
           </div>
         </div>
         <div className="deckbuilder-header-actions">
