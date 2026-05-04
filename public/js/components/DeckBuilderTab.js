@@ -797,14 +797,162 @@ function DeckBuilderTab({ showToast }) {
     return 'Other';
   }
 
-  function buildRiftboundDeckStats(deck = {}) {
+  function splitStatTokens(value = '') {
+    return String(value || '')
+      .split(/[\/,&|+]/)
+      .map((token) => token.trim())
+      .filter(Boolean);
+  }
+
+  function normalizeDeckAffinities(card = {}, game = '') {
+    const normalizedGame = String(game || '').trim();
+    if (normalizedGame === 'Riftbound') return normalizeRiftboundDomains(card);
+
+    const raw = [];
+    if (Array.isArray(card?.domains)) raw.push(...card.domains);
+    if (Array.isArray(card?.colors)) raw.push(...card.colors);
+    if (Array.isArray(card?.color)) raw.push(...card.color);
+    if (Array.isArray(card?.ink)) raw.push(...card.ink);
+    if (Array.isArray(card?.inks)) raw.push(...card.inks);
+    if (typeof card?.domains === 'string') raw.push(...splitStatTokens(card.domains));
+    if (typeof card?.colors === 'string') raw.push(...splitStatTokens(card.colors));
+    if (typeof card?.color === 'string') raw.push(...splitStatTokens(card.color));
+    if (typeof card?.ink === 'string') raw.push(...splitStatTokens(card.ink));
+    if (typeof card?.inks === 'string') raw.push(...splitStatTokens(card.inks));
+
+    if (normalizedGame === 'MTG') {
+      const mtgMap = {
+        w: 'White',
+        u: 'Blue',
+        b: 'Black',
+        r: 'Red',
+        g: 'Green',
+      };
+      return Array.from(new Set(raw
+        .map((value) => String(value || '').trim())
+        .filter(Boolean)
+        .map((value) => {
+          const lower = value.toLowerCase();
+          return mtgMap[lower] || value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
+        })));
+    }
+
+    return Array.from(new Set(raw
+      .map((value) => String(value || '').trim())
+      .filter(Boolean)
+      .map((value) => value.charAt(0).toUpperCase() + value.slice(1).toLowerCase())));
+  }
+
+  function normalizeDeckCardTypeByGame(typeLine = '', game = '') {
+    const raw = String(typeLine || '').toLowerCase();
+    const normalizedGame = String(game || '').trim();
+
+    if (normalizedGame === 'Riftbound') return normalizeRiftboundCardType(typeLine);
+
+    if (normalizedGame === 'One Piece') {
+      if (raw.includes('leader')) return 'Leader';
+      if (raw.includes('character')) return 'Character';
+      if (raw.includes('event')) return 'Event';
+      if (raw.includes('stage')) return 'Stage';
+      if (raw.includes('don')) return 'DON!!';
+      return 'Other';
+    }
+
+    if (normalizedGame === 'Pokémon') {
+      if (raw.includes('pokemon') || raw.includes('pokémon')) return 'Pokemon';
+      if (raw.includes('trainer')) return 'Trainer';
+      if (raw.includes('supporter')) return 'Supporter';
+      if (raw.includes('item')) return 'Item';
+      if (raw.includes('stadium')) return 'Stadium';
+      if (raw.includes('energy')) return 'Energy';
+      return 'Other';
+    }
+
+    if (normalizedGame === 'MTG') {
+      if (raw.includes('creature')) return 'Creature';
+      if (raw.includes('instant')) return 'Instant';
+      if (raw.includes('sorcery')) return 'Sorcery';
+      if (raw.includes('artifact')) return 'Artifact';
+      if (raw.includes('enchantment')) return 'Enchantment';
+      if (raw.includes('planeswalker')) return 'Planeswalker';
+      if (raw.includes('battle')) return 'Battle';
+      if (raw.includes('land')) return 'Land';
+      return 'Other';
+    }
+
+    if (normalizedGame === 'Lorcana') {
+      if (raw.includes('character')) return 'Character';
+      if (raw.includes('song')) return 'Song';
+      if (raw.includes('action')) return 'Action';
+      if (raw.includes('item')) return 'Item';
+      if (raw.includes('location')) return 'Location';
+      return 'Other';
+    }
+
+    return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'Other';
+  }
+
+  function getDeckStatsConfig(game = '') {
+    const normalizedGame = String(game || '').trim();
+    if (normalizedGame === 'Riftbound') {
+      return {
+        resourceLabel: 'Energy',
+        combatLabel: 'Power',
+        affinityLabel: 'Domains',
+      };
+    }
+    if (normalizedGame === 'One Piece') {
+      return {
+        resourceLabel: 'Cost',
+        combatLabel: 'Power',
+        affinityLabel: 'Colors',
+      };
+    }
+    if (normalizedGame === 'Pokémon') {
+      return {
+        resourceLabel: 'Energy Cost',
+        combatLabel: 'HP',
+        affinityLabel: 'Types',
+      };
+    }
+    if (normalizedGame === 'MTG') {
+      return {
+        resourceLabel: 'Mana Value',
+        combatLabel: 'Power',
+        affinityLabel: 'Colors',
+      };
+    }
+    if (normalizedGame === 'Lorcana') {
+      return {
+        resourceLabel: 'Ink Cost',
+        combatLabel: 'Strength',
+        affinityLabel: 'Inks',
+      };
+    }
+    return {
+      resourceLabel: 'Cost',
+      combatLabel: 'Power',
+      affinityLabel: 'Attributes',
+    };
+  }
+
+  function buildDeckStatsData(deck = {}) {
     const cards = Array.isArray(deck?.cards) ? deck.cards : [];
     const game = String(deck?.game || '').trim();
     const format = String(deck?.format || 'Standard').trim() || 'Standard';
-    if (game !== 'Riftbound') return null;
+    if (!game) return null;
 
-    const mainDeckCards = cards.filter((card) => classifyCardType(card, game, format) === 'main');
-    const domains = {};
+    const config = getDeckStatsConfig(game);
+
+    const statsCards = cards.filter((card) => {
+      const section = classifyCardType(card, game, format);
+      if (game === 'Riftbound') return section === 'main';
+      if (game === 'One Piece') return section === 'main';
+      if (game === 'MTG' && format === 'Commander') return section === 'main';
+      return section !== 'sideboard';
+    });
+
+    const affinities = {};
     const cardTypes = {};
     const energyCurve = {};
     const powerCurve = {};
@@ -822,61 +970,108 @@ function DeckBuilderTab({ showToast }) {
       return keys.map((key) => availableCardLookup.get(key)).find(Boolean) || card;
     };
 
-    mainDeckCards.forEach((card) => {
+    statsCards.forEach((card) => {
       const quantity = Math.max(1, Number(card?.quantity) || 1);
       const enriched = resolveCatalogCard(card);
-      const energy = Math.max(0, Math.round(parseStatNumber(
+      const energyRaw = parseStatNumber(
         enriched?.energy,
         enriched?.cost,
         enriched?.energyCost,
         enriched?.resourceCost,
-        enriched?.manaCost
-      )));
-      const power = Math.max(0, Math.round(parseStatNumber(
+        enriched?.manaCost,
+        enriched?.inkCost,
+        enriched?.ink,
+        enriched?.mv,
+        enriched?.cmc
+      );
+      const powerRaw = parseStatNumber(
         enriched?.power,
         enriched?.attack,
-        enriched?.hp
-      )));
-      const primaryDomain = normalizeRiftboundDomains(enriched)[0] || 'Unknown';
-      const cardType = normalizeRiftboundCardType(enriched?.typeLine || card?.typeLine || '');
+        enriched?.strength,
+        enriched?.hp,
+        enriched?.might
+      );
+      const energy = Math.max(0, Math.round(energyRaw));
+      const power = Math.max(0, Math.round(game === 'Pokémon' ? powerRaw / 10 : powerRaw));
+      const primaryAffinity = normalizeDeckAffinities(enriched, game)[0] || 'Unknown';
+      const cardType = normalizeDeckCardTypeByGame(enriched?.typeLine || card?.typeLine || '', game);
 
       totalCards += quantity;
       totalEnergy += energy * quantity;
       totalPower += power * quantity;
-      domains[primaryDomain] = (domains[primaryDomain] || 0) + quantity;
+      affinities[primaryAffinity] = (affinities[primaryAffinity] || 0) + quantity;
       cardTypes[cardType] = (cardTypes[cardType] || 0) + quantity;
 
       if (!energyCurve[energy]) energyCurve[energy] = {};
-      energyCurve[energy][primaryDomain] = (energyCurve[energy][primaryDomain] || 0) + quantity;
+      energyCurve[energy][primaryAffinity] = (energyCurve[energy][primaryAffinity] || 0) + quantity;
 
       if (!powerCurve[power]) powerCurve[power] = {};
-      powerCurve[power][primaryDomain] = (powerCurve[power][primaryDomain] || 0) + quantity;
+      powerCurve[power][primaryAffinity] = (powerCurve[power][primaryAffinity] || 0) + quantity;
     });
 
     return {
+      game,
+      config,
       totalCards,
       avgEnergy: totalCards ? (totalEnergy / totalCards).toFixed(1) : '0.0',
       avgPower: totalCards ? (totalPower / totalCards).toFixed(1) : '0.0',
-      domains,
+      affinities,
       cardTypes,
       energyCurve,
       powerCurve,
     };
   }
 
-  function renderRiftboundCurveChart(title, curveMap = {}, legendCounts = {}) {
-    const domainColors = {
+  function renderDeckCurveChart(title, curveMap = {}, legendCounts = {}) {
+    const knownColors = {
       Calm: '#22c38e',
       Chaos: '#8854d0',
       Fury: '#ff8c42',
       Order: '#4d8dff',
       Unknown: '#7b8190',
+      White: '#f5f1df',
+      Blue: '#4d8dff',
+      Black: '#2b2b30',
+      Red: '#ff5c4d',
+      Green: '#33b26d',
     };
+    const palette = ['#22c38e', '#8854d0', '#ff8c42', '#4d8dff', '#f4c542', '#ff5c4d', '#2ec4b6', '#7b8190'];
     const domainNames = Object.keys(legendCounts);
+    const dynamicColors = {};
+    domainNames.forEach((name, index) => {
+      dynamicColors[name] = knownColors[name] || palette[index % palette.length];
+    });
     const buckets = Object.keys(curveMap).map(Number).filter(Number.isFinite).sort((left, right) => left - right);
     const maxBucket = buckets.length ? buckets[buckets.length - 1] : 0;
-    const chartBuckets = Array.from({ length: Math.max(title === 'Energy Curve' ? 9 : 5, maxBucket + 1) }, (_, index) => index);
-    const maxCount = Math.max(1, ...chartBuckets.map((bucket) => Object.values(curveMap[bucket] || {}).reduce((sum, value) => sum + value, 0)));
+    const maxColumns = 12;
+    const baseColumns = title.toLowerCase().includes('cost') || title.toLowerCase().includes('mana') || title.toLowerCase().includes('ink') || title.toLowerCase().includes('energy')
+      ? 9
+      : 5;
+    const step = maxBucket + 1 > maxColumns ? Math.ceil((maxBucket + 1) / maxColumns) : 1;
+    const chartBuckets = [];
+    for (let bucket = 0; bucket <= maxBucket; bucket += step) {
+      chartBuckets.push(bucket);
+    }
+    if (!chartBuckets.length) {
+      for (let index = 0; index < baseColumns; index += 1) chartBuckets.push(index);
+    }
+
+    const resolveBucketSegments = (bucketStart) => {
+      if (step === 1) return curveMap[bucketStart] || {};
+      const merged = {};
+      for (let bucket = bucketStart; bucket < bucketStart + step; bucket += 1) {
+        const segment = curveMap[bucket] || {};
+        Object.entries(segment).forEach(([label, value]) => {
+          merged[label] = (merged[label] || 0) + Number(value || 0);
+        });
+      }
+      return merged;
+    };
+
+    const maxCount = Math.max(1, ...chartBuckets.map((bucket) => {
+      const segment = resolveBucketSegments(bucket);
+      return Object.values(segment).reduce((sum, value) => sum + value, 0);
+    }));
 
     return (
       <div className="deckbuilder-section">
@@ -885,7 +1080,7 @@ function DeckBuilderTab({ showToast }) {
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             {domainNames.map((domain) => (
               <span key={domain} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--text3)' }}>
-                <span style={{ width: 9, height: 9, borderRadius: '999px', background: domainColors[domain] || domainColors.Unknown }} />
+                <span style={{ width: 9, height: 9, borderRadius: '999px', background: dynamicColors[domain] || knownColors.Unknown }} />
                 {domain}
               </span>
             ))}
@@ -893,7 +1088,7 @@ function DeckBuilderTab({ showToast }) {
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: `repeat(${chartBuckets.length}, minmax(0, 1fr))`, gap: 10, alignItems: 'end', height: 180, marginTop: 12 }}>
           {chartBuckets.map((bucket) => {
-            const segments = curveMap[bucket] || {};
+            const segments = resolveBucketSegments(bucket);
             const total = Object.values(segments).reduce((sum, value) => sum + value, 0);
             return (
               <div key={`${title}-${bucket}`} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -907,14 +1102,16 @@ function DeckBuilderTab({ showToast }) {
                         key={`${bucket}-${domain}`}
                         style={{
                           height: `${(value / maxCount) * 100}%`,
-                          background: domainColors[domain] || domainColors.Unknown,
+                          background: dynamicColors[domain] || knownColors.Unknown,
                           minHeight: 4,
                         }}
                       />
                     );
                   })}
                 </div>
-                <div style={{ fontSize: 11, color: 'var(--text2)' }}>{bucket}</div>
+                <div style={{ fontSize: 11, color: 'var(--text2)' }}>
+                  {step === 1 ? bucket : `${bucket}-${Math.min(maxBucket, bucket + step - 1)}`}
+                </div>
               </div>
             );
           })}
@@ -960,14 +1157,8 @@ function DeckBuilderTab({ showToast }) {
   }
 
   function renderDeckStatsPanel(deck = {}, statsData = null) {
-    if (String(deck?.game || '').trim() !== 'Riftbound') {
-      return (
-        <div className="deckbuilder-section">
-          <div className="deckbuilder-section-header"><h4>Deck Stats</h4></div>
-          <div className="deckbuilder-empty" style={{ paddingTop: 18 }}>Detailed stats are currently available for Riftbound decks.</div>
-        </div>
-      );
-    }
+    const game = String(deck?.game || '').trim();
+    const config = getDeckStatsConfig(game);
 
     if (loadingAvailableCards && !availableCards.length) {
       return <div className="loading-ring" style={{ margin: '32px auto' }} />;
@@ -977,7 +1168,7 @@ function DeckBuilderTab({ showToast }) {
       return (
         <div className="deckbuilder-section">
           <div className="deckbuilder-section-header"><h4>Deck Stats</h4></div>
-          <div className="deckbuilder-empty" style={{ paddingTop: 18 }}>No Riftbound main-deck stats available yet.</div>
+          <div className="deckbuilder-empty" style={{ paddingTop: 18 }}>No {game || 'deck'} stats available yet.</div>
         </div>
       );
     }
@@ -990,8 +1181,8 @@ function DeckBuilderTab({ showToast }) {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
           {[
             { label: 'Total Cards', value: statsData.totalCards },
-            { label: 'Avg Energy', value: statsData.avgEnergy },
-            { label: 'Avg Power', value: statsData.avgPower },
+            { label: `Avg ${config.resourceLabel}`, value: statsData.avgEnergy },
+            { label: `Avg ${config.combatLabel}`, value: statsData.avgPower },
           ].map((item) => (
             <div key={item.label} className="deckbuilder-section" style={{ marginTop: 0 }}>
               <div style={{ fontSize: 28, fontWeight: 700, textAlign: 'center', marginTop: 6 }}>{item.value}</div>
@@ -999,18 +1190,18 @@ function DeckBuilderTab({ showToast }) {
             </div>
           ))}
         </div>
-        {renderRiftboundCurveChart('Energy Curve', statsData.energyCurve, statsData.domains)}
-        {renderRiftboundCurveChart('Power Curve', statsData.powerCurve, statsData.domains)}
+        {renderDeckCurveChart(`${config.resourceLabel} Curve`, statsData.energyCurve, statsData.affinities)}
+        {renderDeckCurveChart(`${config.combatLabel} Curve`, statsData.powerCurve, statsData.affinities)}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16 }}>
-          {renderBreakdownDonut('Domains', statsData.domains)}
+          {renderBreakdownDonut(config.affinityLabel, statsData.affinities)}
           {renderBreakdownDonut('Card Types', statsData.cardTypes)}
         </div>
       </div>
     );
   }
 
-  const selectedDeckStatsData = useMemo(() => buildRiftboundDeckStats(selectedDeck), [selectedDeck, availableCardLookup]);
-  const sharedDeckStatsData = useMemo(() => buildRiftboundDeckStats(sharedDeck?.deck), [sharedDeck?.deck, availableCardLookup]);
+  const selectedDeckStatsData = useMemo(() => buildDeckStatsData(selectedDeck), [selectedDeck, availableCardLookup]);
+  const sharedDeckStatsData = useMemo(() => buildDeckStatsData(sharedDeck?.deck), [sharedDeck?.deck, availableCardLookup]);
 
   async function setPokemonFaceCard(cardEntryId) {
     if (!selectedDeck || String(selectedDeck?.game || '').trim() !== 'Pokémon') return;
