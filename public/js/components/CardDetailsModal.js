@@ -18,6 +18,51 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
     return variantTag ? `${base}|${variantTag}` : base;
   };
   const normalizeName = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const stripHtmlToText = (value) => String(value || '')
+    .replace(/<\s*br\s*\/?>/gi, '\n')
+    .replace(/<\s*\/p\s*>/gi, '\n')
+    .replace(/<\s*p[^>]*>/gi, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const extractDescriptionText = (value, depth = 0) => {
+    if (depth > 5 || value == null) return '';
+    if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+    if (Array.isArray(value)) {
+      return value.map((item) => extractDescriptionText(item, depth + 1)).filter(Boolean).join('\n').trim();
+    }
+    if (typeof value === 'object') {
+      const preferred = ['plain', 'text', 'description', 'effect', 'flavour', 'flavor', 'en', 'EN', 'rich', 'value'];
+      for (const key of preferred) {
+        if (!(key in value)) continue;
+        const extracted = extractDescriptionText(value[key], depth + 1);
+        if (extracted) return extracted;
+      }
+      for (const nested of Object.values(value)) {
+        const extracted = extractDescriptionText(nested, depth + 1);
+        if (extracted) return extracted;
+      }
+      return '';
+    }
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    if ((raw.startsWith('{') && raw.endsWith('}')) || (raw.startsWith('[') && raw.endsWith(']'))) {
+      try {
+        const parsed = JSON.parse(raw);
+        const extracted = extractDescriptionText(parsed, depth + 1);
+        if (extracted) return extracted;
+      } catch {
+        // Fall through to HTML/text handling.
+      }
+    }
+    return stripHtmlToText(raw);
+  };
   const resolveImageUrl = (candidate) => {
     if (!candidate) return '';
     const lang = String(candidate.language || 'EN').toLowerCase();
@@ -267,7 +312,7 @@ function chooseBestEnrichedCard(target, results) {
       || !hasText(activeCard?.rarity)
       || !hasText(activeCard?.number)
       || !hasText(activeCard?.setCode)
-      || !hasText(activeCard?.description)
+      || !hasText(extractDescriptionText(activeCard?.description))
       || !hasText(resolveImageUrl(activeCard));
     if (!needsEnrichment || typeof API?.searchCards !== 'function') return;
 
@@ -314,7 +359,9 @@ function chooseBestEnrichedCard(target, results) {
     number: hasText(enrichedCard?.number) ? enrichedCard.number : (activeCard?.number || ''),
     rarity: hasText(enrichedCard?.rarity) ? enrichedCard.rarity : (activeCard?.rarity || ''),
     typeLine: hasText(enrichedCard?.typeLine) ? enrichedCard.typeLine : (activeCard?.typeLine || ''),
-    description: hasText(enrichedCard?.description) ? enrichedCard.description : (activeCard?.description || ''),
+    description: hasText(extractDescriptionText(enrichedCard?.description))
+      ? extractDescriptionText(enrichedCard?.description)
+      : extractDescriptionText(activeCard?.description || ''),
     imageUrl: (enrichedCard && String(enrichedCard.apiId || "") === String(activeCard.apiId || "") ? resolveImageUrl(enrichedCard) : resolveImageUrl(activeCard)),
     printKey: hasText(enrichedCard?.printKey) ? enrichedCard.printKey : (activeCard?.printKey || ''),
     englishName: hasText(enrichedCard?.englishName) ? enrichedCard.englishName : (activeCard?.englishName || ''),
@@ -549,7 +596,7 @@ function chooseBestEnrichedCard(target, results) {
     { label: 'Max Price', value: displayCard.maxPrice ? String(displayCard.maxPrice) : '' },
   ].filter(item => String(item.value || '').trim());
 
-  const description = String(displayCard.description || '').trim();
+  const description = extractDescriptionText(displayCard.description);
   const notes = String(displayCard.notes || '').trim();
 
   return (
