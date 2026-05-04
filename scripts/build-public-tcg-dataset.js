@@ -1286,7 +1286,7 @@ async function collectRiftbound(maxSets, maxCards, config = {}) {
           typeLine: c.classification?.type,
           rarity: c.classification?.rarity,
           collector_number: c.collector_number,
-          description: c.text || c.rules_text || c.description,
+          description: (typeof c.text === 'string' ? c.text : (typeof c.text === 'object' && c.text ? (c.text.content || c.text.text || JSON.stringify(c.text)) : c.rules_text || c.description || '')),
           releaseDate: c.published_on,
         }, 'Riftbound', 'riftcodex', 'EN', { setCode: set.code, setName: set.name }));
         added += 1;
