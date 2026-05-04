@@ -51,7 +51,28 @@ function getDeckRules(game = "", format = "") {
   const normalizedGame = normalizeGame(game);
   const normalizedFormat = String(format || "").trim() || "Standard";
 
+  // One Piece Standard: exactly 50 main + 1 leader + 5 DON, 4-copy limit
   if (normalizedGame === "One Piece") {
+    if (normalizedFormat === "Standard" || normalizedFormat === "") {
+      return {
+        game: normalizedGame,
+        format: "Standard",
+        mainDeckMin: 50,
+        mainDeckMax: 50,
+        perCardMax: 4,
+        allowLeader: true,
+        leaderMin: 1,
+        leaderMax: 1,
+        allowDon: true,
+        donMin: 5,
+        donMax: 5,
+        perTypeCopyOverrides: [
+          { match: "leader", maxCopies: 1 },
+          { match: "don", maxCopies: 5 },
+        ],
+        description: "One Piece Standard: 50 main + 1 leader + 5 DON cards (exactly), 4-copy limit per card",
+      };
+    }
     return {
       game: normalizedGame,
       format: normalizedFormat,
@@ -62,16 +83,35 @@ function getDeckRules(game = "", format = "") {
       leaderMin: 1,
       leaderMax: 1,
       allowDon: true,
-      donMin: 0,
-      donMax: 10,
+      donMin: 5,
+      donMax: 5,
       perTypeCopyOverrides: [
         { match: "leader", maxCopies: 1 },
-        { match: "don", maxCopies: 10 },
+        { match: "don", maxCopies: 5 },
       ],
     };
   }
 
+  // Pokémon Standard: exactly 60 main, 4-copy limit (basic energy has no limit, but not yet classified)
   if (normalizedGame === "Pokémon") {
+    if (normalizedFormat === "Standard" || normalizedFormat === "") {
+      return {
+        game: normalizedGame,
+        format: "Standard",
+        mainDeckMin: 60,
+        mainDeckMax: 60,
+        perCardMax: 4,
+        allowLeader: false,
+        leaderMin: 0,
+        leaderMax: 0,
+        allowDon: false,
+        donMin: 0,
+        donMax: 0,
+        perTypeCopyOverrides: [],
+        description: "Pokémon Standard: 60 main deck cards (exactly), 4-copy limit per card",
+        basicEnergyUnlimited: true,
+      };
+    }
     return {
       game: normalizedGame,
       format: normalizedFormat,
@@ -85,27 +125,51 @@ function getDeckRules(game = "", format = "") {
       donMin: 0,
       donMax: 0,
       perTypeCopyOverrides: [],
+      basicEnergyUnlimited: true,
     };
   }
 
-  if (normalizedGame === "Lorcana") {
-    return {
-      game: normalizedGame,
-      format: normalizedFormat,
-      mainDeckMin: 60,
-      mainDeckMax: 60,
-      perCardMax: 4,
-      allowLeader: false,
-      leaderMin: 0,
-      leaderMax: 0,
-      allowDon: false,
-      donMin: 0,
-      donMax: 0,
-      perTypeCopyOverrides: [],
-    };
-  }
-
+  // MTG Commander: 99 main + 1 commander = 100 total, singleton (except basic lands), color identity constraint
   if (normalizedGame === "MTG") {
+    if (normalizedFormat === "Commander" || normalizedFormat === "") {
+      return {
+        game: normalizedGame,
+        format: "Commander",
+        mainDeckMin: 99,
+        mainDeckMax: 99,
+        perCardMax: 1,
+        allowLeader: true,
+        leaderMin: 1,
+        leaderMax: 1,
+        allowDon: false,
+        donMin: 0,
+        donMax: 0,
+        perTypeCopyOverrides: [
+          { match: "leader", maxCopies: 1 },
+          { match: "basic land", maxCopies: Infinity },
+        ],
+        isSingleton: true,
+        requiresColorIdentity: true,
+        description: "MTG Commander: 99 main + 1 commander = 100 total, singleton (except basics), color identity constraint",
+      };
+    }
+    if (normalizedFormat === "Standard") {
+      return {
+        game: normalizedGame,
+        format: "Standard",
+        mainDeckMin: 60,
+        mainDeckMax: 60,
+        perCardMax: 4,
+        allowLeader: false,
+        leaderMin: 0,
+        leaderMax: 0,
+        allowDon: false,
+        donMin: 0,
+        donMax: 0,
+        perTypeCopyOverrides: [],
+        description: "MTG Standard: 60 main deck cards (exactly), 4-copy limit per card",
+      };
+    }
     return {
       game: normalizedGame,
       format: normalizedFormat,
@@ -122,6 +186,61 @@ function getDeckRules(game = "", format = "") {
     };
   }
 
+  // Lorcana Standard: 60 main, 4-copy limit
+  if (normalizedGame === "Lorcana") {
+    if (normalizedFormat === "Standard" || normalizedFormat === "") {
+      return {
+        game: normalizedGame,
+        format: "Standard",
+        mainDeckMin: 60,
+        mainDeckMax: 60,
+        perCardMax: 4,
+        allowLeader: false,
+        leaderMin: 0,
+        leaderMax: 0,
+        allowDon: false,
+        donMin: 0,
+        donMax: 0,
+        perTypeCopyOverrides: [],
+        description: "Lorcana Standard: 60 main deck cards (exactly), 4-copy limit per card",
+      };
+    }
+    return {
+      game: normalizedGame,
+      format: normalizedFormat,
+      mainDeckMin: 60,
+      mainDeckMax: 60,
+      perCardMax: 4,
+      allowLeader: false,
+      leaderMin: 0,
+      leaderMax: 0,
+      allowDon: false,
+      donMin: 0,
+      donMax: 0,
+      perTypeCopyOverrides: [],
+    };
+  }
+
+  // Riftbound Standard: placeholder, TBD
+  if (normalizedGame === "Riftbound") {
+    return {
+      game: normalizedGame,
+      format: normalizedFormat,
+      mainDeckMin: 40,
+      mainDeckMax: 250,
+      perCardMax: 4,
+      allowLeader: false,
+      leaderMin: 0,
+      leaderMax: 0,
+      allowDon: false,
+      donMin: 0,
+      donMax: 0,
+      perTypeCopyOverrides: [],
+      description: "Riftbound format rules TBD",
+    };
+  }
+
+  // Default fallback
   return {
     game: normalizedGame,
     format: normalizedFormat,
@@ -166,6 +285,7 @@ function validateDeck(deck = {}) {
   let leaderCount = 0;
   let donCount = 0;
   const copyViolations = [];
+  const cardIds = {}; // Track card identity for singleton check
 
   for (const card of cards) {
     const qty = Math.max(1, Math.floor(Number(card?.quantity) || 1));
@@ -174,8 +294,13 @@ function validateDeck(deck = {}) {
     else if (classification === "don") donCount += qty;
     else mainDeckCount += qty;
 
+    // Track card identity for singleton enforcement
+    const identity = deckCardIdentity(card);
+    if (!cardIds[identity]) cardIds[identity] = 0;
+    cardIds[identity] += qty;
+
     const maxCopies = getPerCardLimit(rules, card);
-    if (qty > maxCopies) {
+    if (qty > maxCopies && maxCopies !== Infinity) {
       copyViolations.push({
         cardEntryId: String(card?._id || ""),
         name: String(card?.name || card?.apiId || "Unnamed card"),
@@ -186,26 +311,44 @@ function validateDeck(deck = {}) {
   }
 
   const issues = [];
+
+  // Validate main deck size
   if (mainDeckCount < rules.mainDeckMin) {
     issues.push(`Main deck has ${mainDeckCount} cards; minimum is ${rules.mainDeckMin}.`);
   }
   if (mainDeckCount > rules.mainDeckMax) {
     issues.push(`Main deck has ${mainDeckCount} cards; maximum is ${rules.mainDeckMax}.`);
   }
+
+  // Validate leader
   if (rules.allowLeader && leaderCount < rules.leaderMin) {
-    issues.push(`Leader count is ${leaderCount}; minimum is ${rules.leaderMin}.`);
+    issues.push(`Commander/Leader count is ${leaderCount}; required is ${rules.leaderMin}.`);
   }
   if (rules.allowLeader && leaderCount > rules.leaderMax) {
-    issues.push(`Leader count is ${leaderCount}; maximum is ${rules.leaderMax}.`);
+    issues.push(`Commander/Leader count is ${leaderCount}; maximum is ${rules.leaderMax}.`);
   }
+
+  // Validate DON
   if (rules.allowDon && donCount < rules.donMin) {
-    issues.push(`DON count is ${donCount}; minimum is ${rules.donMin}.`);
+    issues.push(`DON deck has ${donCount} cards; required is ${rules.donMin}.`);
   }
   if (rules.allowDon && donCount > rules.donMax) {
-    issues.push(`DON count is ${donCount}; maximum is ${rules.donMax}.`);
+    issues.push(`DON deck has ${donCount} cards; maximum is ${rules.donMax}.`);
   }
+
+  // Validate copy limits
   if (copyViolations.length) {
     issues.push(`${copyViolations.length} card entries exceed copy limits.`);
+  }
+
+  // Validate singleton for MTG Commander
+  if (rules.isSingleton) {
+    const singletonViolations = Object.entries(cardIds)
+      .filter(([identity, count]) => count > 1 && !identity.includes("basic land"))
+      .length;
+    if (singletonViolations > 0) {
+      issues.push(`${singletonViolations} cards exceed singleton limit (except basic lands).`);
+    }
   }
 
   return {

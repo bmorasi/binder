@@ -8,13 +8,22 @@ function DeckBuilderTab({ showToast }) {
   const [newDeckFormat, setNewDeckFormat] = useState('Standard');
   const [selectedDeckId, setSelectedDeckId] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchingCards, setSearchingCards] = useState(false);
   const [searchResults, setSearchResults] = useState([]);
+  const [availableCards, setAvailableCards] = useState([]);
+  const [loadingAvailableCards, setLoadingAvailableCards] = useState(false);
+  const [availableSetLabel, setAvailableSetLabel] = useState('');
   const [addQuantity, setAddQuantity] = useState('1');
   const [importText, setImportText] = useState('');
   const [importJson, setImportJson] = useState('');
   const [shareCodeInput, setShareCodeInput] = useState('');
   const [sharedDeck, setSharedDeck] = useState(null);
+  const [sharedCopying, setSharedCopying] = useState(false);
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [detailCard, setDetailCard] = useState(null);
+  const [detailEnriched, setDetailEnriched] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [stage, setStage] = useState('selector'); // 'selector' | 'builder'
 
   const selectedDeck = useMemo(
     () => decks.find((deck) => String(deck._id || '') === String(selectedDeckId || '')) || null,
@@ -28,7 +37,7 @@ function DeckBuilderTab({ showToast }) {
       const list = Array.isArray(rows) ? rows : [];
       setDecks(list);
       if (!selectedDeckId && list.length) setSelectedDeckId(String(list[0]._id || ''));
-      if (selectedDeckId && !list.some((d) => String(d._id || '') === String(selectedDeckId))) {
+      if (selectedDeckId && !list.some((deck) => String(deck._id || '') === String(selectedDeckId))) {
         setSelectedDeckId(list[0]?._id || '');
       }
     } catch (err) {
@@ -44,29 +53,92 @@ function DeckBuilderTab({ showToast }) {
   }, []);
 
   useEffect(() => {
-    const q = String(searchQuery || '').trim();
-    if (!selectedDeck || q.length < 2) {
-      setSearchResults([]);
+    if (stage === 'builder' && !loading && !selectedDeck) {
+      setStage('selector');
+    }
+  }, [stage, loading, selectedDeck]);
+
+  useEffect(() => {
+    const game = String(selectedDeck?.game || '').trim();
+    if (!selectedDeck || !game) {
+      setAvailableCards([]);
+      setAvailableSetLabel('');
       return;
     }
 
     let cancelled = false;
     (async () => {
-      setSearchingCards(true);
+      setLoadingAvailableCards(true);
       try {
-        const rows = await API.searchCards(q, selectedDeck.game || 'One Piece', false, {}, 20, 0, 'EN');
-        if (!cancelled) setSearchResults(Array.isArray(rows) ? rows.slice(0, 15) : []);
+        const sets = await API.getSets(game, 'EN', 'newest', '');
+        const list = Array.isArray(sets) ? sets : [];
+        if (!list.length) {
+          if (!cancelled) { setAvailableCards([]); setAvailableSetLabel(''); }
+          return;
+        }
+
+        const allCards = [];
+        const settled = await Promise.allSettled(
+          list
+            .filter((set) => String(set?.setCode || set?.code || set?.id || '').trim())
+            .map(async (set) => {
+              const setCode = String(set?.setCode || set?.code || set?.id || '').trim();
+              const setName = String(set?.name || set?.setName || '').trim();
+              const cards = await API.getSetCards(game, setCode, 'EN', setName);
+              return Array.isArray(cards) ? cards : [];
+            })
+        );
+        for (const result of settled) {
+          if (result.status === 'fulfilled') allCards.push(...result.value);
+        }
+
+        if (!cancelled) {
+          setAvailableCards(allCards);
+          setAvailableSetLabel(`All ${game} cards`);
+        }
       } catch {
-        if (!cancelled) setSearchResults([]);
+        if (!cancelled) { setAvailableCards([]); setAvailableSetLabel(''); }
       } finally {
-        if (!cancelled) setSearchingCards(false);
+        if (!cancelled) setLoadingAvailableCards(false);
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [searchQuery, selectedDeckId]);
+  }, [selectedDeckId, selectedDeck?.game]);
+
+  async function openCardDetail(card) {
+    setDetailCard(card);
+    setDetailEnriched(null);
+
+    const game = String(selectedDeck?.game || card.game || 'One Piece').trim();
+    const query = [card.setCode || card.set, card.number].filter(Boolean).join(' ').trim()
+      || [card.name, card.setCode || card.set].filter(Boolean).join(' ').trim();
+    if (!query) return;
+
+    setDetailLoading(true);
+    try {
+      const results = await API.searchCards(query, game, false, {}, 8, 0, 'EN');
+      const rows = Array.isArray(results) ? results : [];
+      const apiId = String(card.apiId || card.cardId || '').toLowerCase();
+      const cardName = String(card.name || '').toLowerCase();
+      const cardNumber = String(card.number || '').toLowerCase();
+      const match = rows.find((r) => {
+        const rApiId = String(r.apiId || '').toLowerCase();
+        const rName = String(r.name || '').toLowerCase();
+        const rNumber = String(r.number || '').toLowerCase();
+        if (apiId && rApiId && (apiId === rApiId || apiId === rApiId.split('@')[0])) return true;
+        if (cardNumber && rNumber && cardNumber === rNumber) return true;
+        return cardName && rName && cardName === rName;
+      });
+      setDetailEnriched(match || rows[0] || null);
+    } catch {
+      setDetailEnriched(null);
+    } finally {
+      setDetailLoading(false);
+    }
+  }
 
   async function createDeck() {
     const name = String(newDeckName || '').trim();
@@ -77,6 +149,7 @@ function DeckBuilderTab({ showToast }) {
       setNewDeckName('');
       setDecks((prev) => [created, ...prev]);
       setSelectedDeckId(String(created?._id || ''));
+      setStage('builder');
       showToast && showToast('Deck created.');
     } catch (err) {
       showToast && showToast(err?.message || 'Could not create deck.', true);
@@ -110,9 +183,10 @@ function DeckBuilderTab({ showToast }) {
     }
   }
 
-  async function addSearchResultToDeck(card) {
+  async function addCardToDeck(card, quantityOverride = null) {
     if (!selectedDeck) return;
     try {
+      const quantity = quantityOverride == null ? Math.max(1, Number(addQuantity) || 1) : Math.max(1, Number(quantityOverride) || 1);
       const updated = await API.addDeckCard(selectedDeck._id, {
         apiId: card.apiId || card.cardId || '',
         cardId: card.cardId || card.apiId || '',
@@ -123,7 +197,7 @@ function DeckBuilderTab({ showToast }) {
         rarity: card.rarity || '',
         typeLine: card.typeLine || '',
         imageUrl: card.imageUrl || '',
-        quantity: Math.max(1, Number(addQuantity) || 1),
+        quantity,
       });
       setDecks((prev) => prev.map((deck) => String(deck._id || '') === String(updated._id || '') ? updated : deck));
       setSearchQuery('');
@@ -199,7 +273,16 @@ function DeckBuilderTab({ showToast }) {
     try {
       const shared = await API.createDeckShare(selectedDeck._id);
       const fullLink = `${window.location.origin}/api/deck-share/${shared.code}`;
-      await navigator.clipboard.writeText(fullLink);
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(fullLink);
+      } else {
+        const input = document.createElement('input');
+        input.value = fullLink;
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand('copy');
+        input.remove();
+      }
       showToast && showToast(`Deck share link copied (${shared.code}).`);
     } catch (err) {
       showToast && showToast(err?.message || 'Could not create share link.', true);
@@ -212,150 +295,434 @@ function DeckBuilderTab({ showToast }) {
     try {
       const payload = await API.getDeckShare(code);
       setSharedDeck(payload);
+      setStage('shared-preview');
     } catch (err) {
       setSharedDeck(null);
       showToast && showToast(err?.message || 'Could not load shared deck.', true);
     }
   }
 
+  async function copySharedDeck() {
+    if (!sharedDeck?.deck) return;
+    const src = sharedDeck.deck;
+    setSharedCopying(true);
+    try {
+      const created = await API.createDeck({
+        name: `${src.name || 'Shared Deck'} (copy)`,
+        game: src.game || 'One Piece',
+        format: src.format || 'Standard',
+      });
+      const deckId = String(created._id);
+      for (const card of (src.cards || [])) {
+        await API.addDeckCard(deckId, {
+          apiId: card.apiId || '',
+          cardId: card.cardId || '',
+          name: card.name || '',
+          set: card.set || '',
+          setCode: card.setCode || '',
+          number: card.number || '',
+          rarity: card.rarity || '',
+          typeLine: card.typeLine || '',
+          imageUrl: card.imageUrl || '',
+          quantity: card.quantity || 1,
+        });
+      }
+      await loadDecks();
+      setSelectedDeckId(deckId);
+      setSharedDeck(null);
+      setShareCodeInput('');
+      setStage('builder');
+      showToast && showToast('Deck copied!');
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not copy deck.', true);
+    } finally {
+      setSharedCopying(false);
+    }
+  }
+
+  function renderCardTile(card, index, quantityOverride = 1) {
+    const key = `${card.apiId || card.cardId || card.name || 'card'}-${index}`;
+    const meta = [card.setCode || card.set, card.number, card.rarity, card.typeLine].filter(Boolean).join(' • ');
+    return (
+      <div key={key} className="card-item deckbuilder-card-item card-clickable" onClick={() => openCardDetail(card)}>
+        <div className="card-img-wrap">
+          {card.imageUrl ? (
+            <img src={card.imageUrl} alt={card.name || 'Card image'} loading="lazy" />
+          ) : (
+            <div className="card-img-placeholder">
+              <div className="ph-icon">🃏</div>
+              <div className="ph-no-image">No image</div>
+            </div>
+          )}
+          {card.rarity && <span className="rarity-ribbon rarity-default">{card.rarity}</span>}
+        </div>
+        <div className="card-body">
+          <div className="card-name">{card.name || 'Unnamed card'}</div>
+          <div className="card-set">{meta || 'No metadata available'}</div>
+          <div className="search-action-row">
+            <button
+              className="add-btn deckbuilder-add-btn"
+              onClick={(event) => { event.stopPropagation(); addCardToDeck(card, quantityOverride); }}
+            >Add to deck</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const q = String(searchQuery || '').trim().toLowerCase();
+  const filteredCards = q.length >= 1
+    ? availableCards.filter((card) => {
+        return (
+          String(card.name || '').toLowerCase().includes(q) ||
+          String(card.setCode || card.set || '').toLowerCase().includes(q) ||
+          String(card.number || '').toLowerCase().includes(q) ||
+          String(card.typeLine || '').toLowerCase().includes(q) ||
+          String(card.rarity || '').toLowerCase().includes(q)
+        );
+      })
+    : availableCards;
+
   const validation = selectedDeck?.validation || null;
   const rules = validation?.rules || null;
   const stats = validation?.stats || null;
+  const builderIsLegal = !validation?.issues?.length;
 
-  return (
-    <div style={{ display: 'grid', gridTemplateColumns: '320px 1fr', gap: 16 }}>
-      <section className="panel">
-        <h3 style={{ marginTop: 0 }}>Deck Builder</h3>
-        <p style={{ color: 'var(--text3)', marginTop: 0 }}>Search and add cards from catalog data, then validate against TCG deck rules.</p>
+  function renderDetailModal(canAddToDeck = false) {
+    if (!detailCard) return null;
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 8, marginBottom: 10 }}>
-          <input className="search-input" placeholder="New deck name" value={newDeckName} onChange={(event) => setNewDeckName(event.target.value)} />
-          <select className="search-input" value={newDeckGame} onChange={(event) => setNewDeckGame(event.target.value)}>
-            <option>One Piece</option>
-            <option>Pokémon</option>
-            <option>MTG</option>
-            <option>Lorcana</option>
-            <option>Riftbound</option>
-          </select>
-          <input className="search-input" placeholder="Format (Standard, etc.)" value={newDeckFormat} onChange={(event) => setNewDeckFormat(event.target.value)} />
-          <button className="add-btn" onClick={createDeck} disabled={creating || !String(newDeckName || '').trim()}>
-            {creating ? 'Adding…' : 'Create deck'}
+    const d = detailEnriched || detailCard;
+    const imageUrl = String(d.imageUrl || detailCard.imageUrl || '').trim();
+    const name = String(d.name || detailCard.name || 'Unknown card').trim();
+    const typeLine = String(d.typeLine || detailCard.typeLine || '').trim();
+    const rarity = String(d.rarity || detailCard.rarity || '').trim();
+    const setCode = String(d.setCode || d.set || detailCard.setCode || detailCard.set || '').trim();
+    const number = String(d.number || detailCard.number || '').trim();
+    const description = String(d.description || d.effect || d.text || '').trim();
+    const power = String(d.power || d.hp || '').trim();
+    const color = String(d.color || d.colors?.join(', ') || '').trim();
+    const artist = String(d.artist || '').trim();
+
+    return (
+      <div className="overlay" onClick={(event) => event.target === event.currentTarget && setDetailCard(null)}>
+        <div className="modal deckbuilder-detail-modal">
+          <div className="deckbuilder-detail-header">
+            <h2 style={{ margin: 0 }}>{name}</h2>
+            <button className="btn-close-sticky" onClick={() => setDetailCard(null)}>×</button>
+          </div>
+
+          <div className="deckbuilder-detail-body">
+            <div className="deckbuilder-detail-image-col">
+              {imageUrl ? (
+                <img src={imageUrl} alt={name} className="deckbuilder-detail-img" />
+              ) : (
+                <div className="deckbuilder-detail-img-placeholder">
+                  {detailLoading ? <div className="loading-ring" style={{ margin: 0 }} /> : '🃏'}
+                </div>
+              )}
+              {detailLoading && !imageUrl && (
+                <div style={{ textAlign: 'center', marginTop: 8, fontSize: 11, color: 'var(--text3)' }}>Loading details…</div>
+              )}
+            </div>
+
+            <div className="deckbuilder-detail-info-col">
+              {typeLine && (
+                <div className="card-details-row">
+                  <div className="card-details-label">Type</div>
+                  <div className="card-details-value">{typeLine}</div>
+                </div>
+              )}
+              {rarity && (
+                <div className="card-details-row">
+                  <div className="card-details-label">Rarity</div>
+                  <div className="card-details-value">{rarity}</div>
+                </div>
+              )}
+              {(setCode || number) && (
+                <div className="card-details-row">
+                  <div className="card-details-label">Set / Number</div>
+                  <div className="card-details-value">{[setCode, number].filter(Boolean).join(' · ')}</div>
+                </div>
+              )}
+              {power && (
+                <div className="card-details-row">
+                  <div className="card-details-label">{d.hp ? 'HP' : 'Power'}</div>
+                  <div className="card-details-value">{power}</div>
+                </div>
+              )}
+              {color && (
+                <div className="card-details-row">
+                  <div className="card-details-label">Color</div>
+                  <div className="card-details-value">{color}</div>
+                </div>
+              )}
+              {description && (
+                <div className="card-details-row" style={{ gridColumn: 'span 2' }}>
+                  <div className="card-details-label">Effect / Text</div>
+                  <div className="card-details-value" style={{ fontSize: 12, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{description}</div>
+                </div>
+              )}
+              {artist && (
+                <div className="card-details-row">
+                  <div className="card-details-label">Artist</div>
+                  <div className="card-details-value">{artist}</div>
+                </div>
+              )}
+              {detailLoading && !detailEnriched && (
+                <div style={{ fontSize: 12, color: 'var(--text3)', fontStyle: 'italic' }}>Fetching card details…</div>
+              )}
+            </div>
+          </div>
+
+          <div className="modal-actions">
+            <button className="btn-cancel" onClick={() => setDetailCard(null)}>Close</button>
+            {canAddToDeck && selectedDeck && (
+              <button
+                className="add-btn"
+                onClick={() => { addCardToDeck(detailCard, 1); setDetailCard(null); }}
+              >Add to deck</button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── SHARED DECK PREVIEW STAGE ────────────────────────────────────────
+  if (stage === 'shared-preview' && sharedDeck?.deck) {
+    const sd = sharedDeck.deck;
+    return (
+      <div>
+        <div className="panel deckbuilder-builder-header">
+          <button className="btn-cancel" onClick={() => { setStage('selector'); setSharedDeck(null); setShareCodeInput(''); }} style={{ whiteSpace: 'nowrap' }}>← Back</button>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 700, fontSize: 18 }}>{sd.name || 'Shared Deck'}</div>
+            <div style={{ color: 'var(--text3)', fontSize: 13, marginTop: 2 }}>{sd.game} • {sd.format || 'Standard'} • {(sd.cards || []).length} cards • Not saved yet</div>
+          </div>
+          <button className="add-btn" onClick={copySharedDeck} disabled={sharedCopying}>
+            {sharedCopying ? 'Saving…' : 'Save a copy'}
           </button>
         </div>
 
-        <div style={{ borderTop: '1px solid var(--border)', margin: '12px 0' }} />
-
-        {loading ? <div className="loading-ring" /> : (
-          <div className="socials-list">
-            {decks.length === 0 && <div style={{ color: 'var(--text3)', fontSize: 13 }}>No decks yet.</div>}
-            {decks.map((deck) => {
-              const active = String(deck._id || '') === String(selectedDeckId || '');
-              return (
-                <div key={deck._id} className="socials-row" style={{ borderColor: active ? 'var(--gold2)' : undefined }}>
-                  <button
-                    type="button"
-                    className="socials-user"
-                    style={{ background: 'transparent', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }}
-                    onClick={() => setSelectedDeckId(String(deck._id || ''))}
-                  >
-                    <div>
-                      <div className="socials-name">{deck.name || 'Untitled deck'}</div>
-                      <div className="socials-sub">{deck.game || 'Unknown'} • {(deck.validation?.stats?.totalCopies || 0)} cards</div>
-                    </div>
-                  </button>
-                  <div className="socials-actions">
-                    <button className="btn-cancel" onClick={() => removeDeck(deck._id)}>Delete</button>
-                  </div>
-                </div>
-              );
-            })}
+        <div className="panel" style={{ marginTop: 12 }}>
+          <div className="deckbuilder-section-header" style={{ marginBottom: 12 }}>
+            <h4 style={{ margin: 0 }}>Cards</h4>
+            <span>{(sd.cards || []).length} unique cards</span>
           </div>
-        )}
-      </section>
-
-      <section className="panel">
-        {!selectedDeck ? (
-          <div style={{ color: 'var(--text3)' }}>Pick a deck to begin.</div>
-        ) : (
-          <>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <input
-                className="search-input"
-                style={{ maxWidth: 340 }}
-                value={selectedDeck.name || ''}
-                onChange={(event) => patchDeck({ name: event.target.value })}
-              />
-              <select className="search-input" style={{ maxWidth: 150 }} value={selectedDeck.game || ''} onChange={(event) => patchDeck({ game: event.target.value })}>
-                <option>One Piece</option>
-                <option>Pokémon</option>
-                <option>MTG</option>
-                <option>Lorcana</option>
-                <option>Riftbound</option>
-              </select>
-              <input className="search-input" style={{ maxWidth: 180 }} value={selectedDeck.format || ''} onChange={(event) => patchDeck({ format: event.target.value })} />
-            </div>
-
-            <div style={{ marginTop: 12, padding: 10, border: '1px solid var(--border)', borderRadius: 10 }}>
-              <div style={{ fontWeight: 700, marginBottom: 6 }}>Deck Rules</div>
-              {rules && (
-                <div style={{ color: 'var(--text2)', fontSize: 13 }}>
-                  {rules.game} {rules.format} • Main {rules.mainDeckMin}-{rules.mainDeckMax} • Per-card max {rules.perCardMax}
-                  {rules.allowLeader ? ` • Leader ${rules.leaderMin}-${rules.leaderMax}` : ''}
-                  {rules.allowDon ? ` • DON ${rules.donMin}-${rules.donMax}` : ''}
-                </div>
-              )}
-              {stats && (
-                <div style={{ marginTop: 6, color: 'var(--text2)', fontSize: 13 }}>
-                  Main: {stats.mainDeckCount} • Leader: {stats.leaderCount} • DON: {stats.donCount} • Total: {stats.totalCopies}
-                </div>
-              )}
-              {validation?.issues?.length > 0 && (
-                <ul style={{ marginTop: 8, marginBottom: 0, color: 'var(--text2)', fontSize: 13 }}>
-                  {validation.issues.map((issue, index) => <li key={`${issue}-${index}`}>{issue}</li>)}
-                </ul>
-              )}
-            </div>
-
-            <div style={{ marginTop: 14 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 100px', gap: 8 }}>
-                <input
-                  className="search-input"
-                  placeholder="Search cards to add to deck"
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                />
-                <input className="search-input" placeholder="Qty" value={addQuantity} onChange={(event) => setAddQuantity(event.target.value)} />
+          <div className="socials-list">
+            {(sd.cards || []).length === 0 && <div className="deckbuilder-empty">No cards in this deck.</div>}
+            {(sd.cards || []).map((card, idx) => (
+              <div key={card._id || idx} className="socials-row deckbuilder-deck-row">
+                <button
+                  type="button"
+                  className="socials-user deckbuilder-deck-row-btn"
+                  onClick={() => openCardDetail(card)}
+                  title="View card details"
+                >
+                  <div className="deckbuilder-row-thumb">
+                    {card.imageUrl
+                      ? <img src={card.imageUrl} alt={card.name || 'Card'} loading="lazy" />
+                      : <span>🃏</span>}
+                  </div>
+                  <div style={{ flex: 1, textAlign: 'left' }}>
+                    <div className="socials-name">{card.name || card.apiId || 'Unnamed card'}</div>
+                    <div className="socials-sub">{[card.setCode, card.number, card.rarity, card.typeLine].filter(Boolean).join(' • ') || 'No metadata'}</div>
+                  </div>
+                </button>
+                <div style={{ color: 'var(--text2)', fontWeight: 600, fontSize: 14, minWidth: 28, textAlign: 'right' }}>×{card.quantity || 1}</div>
               </div>
-              {searchingCards && <div className="loading-ring" style={{ marginTop: 8 }} />}
-              {!searchingCards && searchResults.length > 0 && (
+            ))}
+          </div>
+        </div>
+
+        {renderDetailModal(false)}
+      </div>
+    );
+  }
+
+  // ── SELECTOR STAGE ──────────────────────────────────────────────────
+  if (stage === 'selector') {
+    return (
+      <div className="panel deckbuilder-selector">
+        <h3 style={{ marginTop: 0 }}>Deck Builder</h3>
+        <p style={{ color: 'var(--text3)', marginTop: 0, marginBottom: 20 }}>Create or select a deck to start building.</p>
+
+        <div className="deckbuilder-selector-top">
+          <div className="deckbuilder-selector-col">
+            <div className="deckbuilder-section">
+              <div className="deckbuilder-section-header"><h4>Create Deck</h4></div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <input className="search-input" placeholder="Deck name" value={newDeckName} onChange={(event) => setNewDeckName(event.target.value)} />
+                <select className="search-input" value={newDeckGame} onChange={(event) => setNewDeckGame(event.target.value)}>
+                  <option>One Piece</option>
+                  <option>Pokémon</option>
+                  <option>MTG</option>
+                  <option>Lorcana</option>
+                  <option>Riftbound</option>
+                </select>
+                <input className="search-input" placeholder="Format (Standard, etc.)" value={newDeckFormat} onChange={(event) => setNewDeckFormat(event.target.value)} />
+                <button className="add-btn" onClick={createDeck} disabled={creating || !String(newDeckName || '').trim()}>
+                  {creating ? 'Creating…' : 'Create Deck'}
+                </button>
+              </div>
+            </div>
+
+            <div className="deckbuilder-section" style={{ marginTop: 12 }}>
+              <div className="deckbuilder-section-header"><h4>View Shared Deck</h4></div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input className="search-input" value={shareCodeInput} onChange={(event) => setShareCodeInput(event.target.value)} placeholder="Share code" />
+                <button className="add-btn" onClick={loadSharedDeck}>Load</button>
+              </div>
+            </div>
+          </div>
+
+          <div className="deckbuilder-selector-col">
+            <div className="deckbuilder-section">
+              <div className="deckbuilder-section-header">
+                <h4>My Decks</h4>
+                <span>{decks.length} deck{decks.length !== 1 ? 's' : ''}</span>
+              </div>
+              {loading ? <div className="loading-ring" style={{ marginTop: 8 }} /> : (
                 <div className="socials-list" style={{ marginTop: 8 }}>
-                  {searchResults.map((card, index) => (
-                    <div key={`${card.apiId || card.cardId || card.name || 'card'}-${index}`} className="socials-row">
-                      <div className="socials-user">
-                        <div>
-                          <div className="socials-name">{card.name || 'Unnamed card'}</div>
-                          <div className="socials-sub">{[card.setCode, card.number, card.rarity, card.typeLine].filter(Boolean).join(' • ')}</div>
+                  {decks.length === 0 && (
+                    <div style={{ color: 'var(--text3)', fontSize: 13 }}>No decks yet. Create one to get started.</div>
+                  )}
+                  {decks.map((deck) => (
+                    <div key={deck._id} className="socials-row">
+                      <div style={{ flex: 1 }}>
+                        <div className="socials-name" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span>{deck.name || 'Untitled deck'}</span>
+                          <span className={`deckbuilder-status-pill ${deck.validation?.issues?.length ? 'deckbuilder-status-warn' : 'deckbuilder-status-ok'}`}>
+                            {deck.validation?.issues?.length ? 'Needs fixes' : 'Legal'}
+                          </span>
                         </div>
+                        <div className="socials-sub">{deck.game || 'Unknown'} • {deck.format || 'Standard'} • {deck.validation?.stats?.totalCopies || 0} cards</div>
                       </div>
                       <div className="socials-actions">
-                        <button className="add-btn" onClick={() => addSearchResultToDeck(card)}>Add</button>
+                        <button
+                          className="add-btn"
+                          onClick={() => { setSelectedDeckId(String(deck._id || '')); setStage('builder'); }}
+                        >Edit Deck</button>
+                        <button className="btn-cancel" onClick={() => removeDeck(deck._id)}>Delete</button>
                       </div>
                     </div>
                   ))}
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
-            <div className="socials-list" style={{ marginTop: 12 }}>
-              {(selectedDeck.cards || []).length === 0 && <div style={{ color: 'var(--text3)', fontSize: 13 }}>No cards in deck yet.</div>}
-              {(selectedDeck.cards || []).map((card) => (
-                <div key={card._id} className="socials-row">
-                  <div className="socials-user">
-                    <div>
+  // ── BUILDER STAGE ───────────────────────────────────────────────────
+  return (
+    <div>
+      <div className="panel deckbuilder-builder-header">
+        <button className="btn-cancel" onClick={() => setStage('selector')} style={{ whiteSpace: 'nowrap' }}>← Decks</button>
+        <div style={{ flex: 1, display: 'grid', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <strong>{selectedDeck?.name || 'Untitled deck'}</strong>
+            <span className={`deckbuilder-status-pill ${builderIsLegal ? 'deckbuilder-status-ok' : 'deckbuilder-status-warn'}`}>
+              {builderIsLegal ? 'Legal' : 'Needs fixes'}
+            </span>
+          </div>
+          <div className="deckbuilder-header-fields">
+            <input className="search-input" value={selectedDeck?.name || ''} onChange={(event) => patchDeck({ name: event.target.value })} />
+            <select className="search-input" value={selectedDeck?.game || ''} onChange={(event) => patchDeck({ game: event.target.value, format: 'Standard' })}>
+              <option>One Piece</option>
+              <option>Pokémon</option>
+              <option>MTG</option>
+              <option>Lorcana</option>
+              <option>Riftbound</option>
+            </select>
+            {selectedDeck?.game === 'MTG' ? (
+              <select className="search-input" value={selectedDeck?.format || 'Standard'} onChange={(event) => patchDeck({ format: event.target.value })}>
+                <option>Standard</option>
+                <option>Commander</option>
+              </select>
+            ) : (
+              <input className="search-input" placeholder="Standard" value={selectedDeck?.format || 'Standard'} onChange={(event) => patchDeck({ format: event.target.value })} />
+            )}
+          </div>
+        </div>
+        <div className="deckbuilder-header-actions">
+          <button className="share-btn" onClick={() => setTransferModalOpen(true)}>Import / Export</button>
+          <button className="share-btn" onClick={() => setShareModalOpen(true)}>Share Deck</button>
+        </div>
+      </div>
+
+      <div className="deckbuilder-layout" style={{ marginTop: 12 }}>
+        <section className="panel deckbuilder-sidebar">
+          <div className="deckbuilder-rules-card">
+            <div style={{ fontWeight: 700, marginBottom: 6 }}>Deck Rules</div>
+            {rules && (
+              <>
+                {rules.description && (
+                  <div style={{ color: 'var(--text2)', fontSize: 12, marginBottom: 8, fontStyle: 'italic', lineHeight: 1.4 }}>
+                    {rules.description}
+                  </div>
+                )}
+                <div style={{ color: 'var(--text2)', fontSize: 13 }}>
+                  {rules.game} {rules.format} • Main {rules.mainDeckMin}{rules.mainDeckMin !== rules.mainDeckMax ? `–${rules.mainDeckMax}` : ''} • Per-card {rules.perCardMax === Infinity ? '∞' : rules.perCardMax}
+                  {rules.allowLeader && (
+                    <>
+                      {' • Leader '}
+                      {rules.leaderMin}
+                      {rules.leaderMin !== rules.leaderMax && `–${rules.leaderMax}`}
+                    </>
+                  )}
+                  {rules.allowDon && (
+                    <>
+                      {' • DON '}
+                      {rules.donMin}
+                      {rules.donMin !== rules.donMax && `–${rules.donMax}`}
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+            {stats && (
+              <div style={{ marginTop: 8, color: 'var(--text2)', fontSize: 13 }}>
+                Main: {stats.mainDeckCount} • Leader: {stats.leaderCount} • DON: {stats.donCount} • Total: {stats.totalCopies}
+              </div>
+            )}
+            {validation?.issues?.length > 0 && (
+              <ul style={{ marginTop: 8, marginBottom: 0, color: 'var(--issue-red, #ff5252)', fontSize: 13 }}>
+                {validation.issues.map((issue, index) => <li key={`${issue}-${index}`}>{issue}</li>)}
+              </ul>
+            )}
+            {validation?.isValid && stats && (
+              <div style={{ marginTop: 8, color: 'var(--success-green, #4caf50)', fontSize: 13, fontWeight: 600 }}>
+                ✓ Deck is legal
+              </div>
+            )}
+          </div>
+
+          <div className="deckbuilder-section" style={{ marginTop: 12 }}>
+            <div className="deckbuilder-section-header">
+              <h4>Deck List</h4>
+              <span>{(selectedDeck?.cards || []).length} unique cards</span>
+            </div>
+            <div className="socials-list" style={{ marginTop: 8 }}>
+              {(selectedDeck?.cards || []).length === 0 && <div className="deckbuilder-empty">No cards in deck yet.</div>}
+              {(selectedDeck?.cards || []).map((card) => (
+                <div key={card._id} className="socials-row deckbuilder-deck-row">
+                  <button
+                    type="button"
+                    className="socials-user deckbuilder-deck-row-btn"
+                    onClick={() => openCardDetail(card)}
+                    title="View card details"
+                  >
+                    <div className="deckbuilder-row-thumb">
+                      {card.imageUrl ? <img src={card.imageUrl} alt={card.name || 'Deck card'} loading="lazy" /> : <span>🃏</span>}
+                    </div>
+                    <div style={{ textAlign: 'left' }}>
                       <div className="socials-name">{card.name || card.apiId || 'Unnamed card'}</div>
                       <div className="socials-sub">{[card.setCode, card.number, card.rarity, card.typeLine].filter(Boolean).join(' • ') || 'No metadata yet'}</div>
                     </div>
-                  </div>
+                  </button>
                   <div className="socials-actions" style={{ gap: 8 }}>
                     <input
                       className="search-input"
@@ -368,41 +735,99 @@ function DeckBuilderTab({ showToast }) {
                 </div>
               ))}
             </div>
+          </div>
+        </section>
 
-            <div style={{ marginTop: 16, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-              <div style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 10 }}>
-                <div style={{ fontWeight: 700, marginBottom: 8 }}>Export / Import</div>
-                <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-                  <button className="add-btn" onClick={() => exportDeck('json')}>Export JSON</button>
-                  <button className="add-btn" onClick={() => exportDeck('text')}>Export Text</button>
+        <section className="panel deckbuilder-main">
+          <div className="deckbuilder-section">
+            <div className="deckbuilder-section-header">
+              <h4>Available Cards</h4>
+              <span>
+                {loadingAvailableCards
+                  ? `Loading ${selectedDeck?.game} cards…`
+                  : `${availableSetLabel || selectedDeck?.game}${q.length >= 1 ? ` — ${filteredCards.length} result${filteredCards.length !== 1 ? 's' : ''}` : ` (${availableCards.length})`}`
+                }
+              </span>
+            </div>
+            <input
+              className="search-input"
+              placeholder={`Filter ${selectedDeck?.game} cards…`}
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              style={{ marginBottom: 10 }}
+            />
+            {loadingAvailableCards && <div className="loading-ring" style={{ marginTop: 8 }} />}
+            {!loadingAvailableCards && filteredCards.length > 0 && (
+              <div className="card-grid deckbuilder-card-grid">
+                {filteredCards.map((card, index) => renderCardTile(card, index, 1))}
+              </div>
+            )}
+            {!loadingAvailableCards && availableCards.length > 0 && filteredCards.length === 0 && (
+              <div className="deckbuilder-empty">No cards match that filter.</div>
+            )}
+            {!loadingAvailableCards && availableCards.length === 0 && (
+              <div className="deckbuilder-empty">Could not load cards for this game yet.</div>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {renderDetailModal(true)}
+
+      {transferModalOpen && (
+        <div className="overlay" onClick={(event) => event.target === event.currentTarget && setTransferModalOpen(false)}>
+          <div className="modal" style={{ maxWidth: 640 }}>
+            <h2>Import / Export Deck</h2>
+            <div className="deckbuilder-modal-grid">
+              <section className="deckbuilder-modal-card">
+                <div className="deckbuilder-modal-title">Export</div>
+                <p className="deckbuilder-modal-copy">Download your active deck as JSON or plain text.</p>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button className="add-btn" onClick={() => exportDeck('json')} disabled={!selectedDeck}>Export JSON</button>
+                  <button className="add-btn" onClick={() => exportDeck('text')} disabled={!selectedDeck}>Export Text</button>
                 </div>
+              </section>
+              <section className="deckbuilder-modal-card">
+                <div className="deckbuilder-modal-title">Import</div>
+                <p className="deckbuilder-modal-copy">Paste exported deck content and import it as a new deck.</p>
                 <textarea className="search-input" style={{ minHeight: 90, width: '100%' }} placeholder="Paste JSON deck export" value={importJson} onChange={(event) => setImportJson(event.target.value)} />
                 <button className="add-btn" style={{ marginTop: 8 }} onClick={() => importDeck('json')} disabled={!String(importJson || '').trim()}>Import JSON</button>
                 <textarea className="search-input" style={{ minHeight: 90, width: '100%', marginTop: 8 }} placeholder="Paste text list (e.g. 4 Nami [op01-016])" value={importText} onChange={(event) => setImportText(event.target.value)} />
                 <button className="add-btn" style={{ marginTop: 8 }} onClick={() => importDeck('text')} disabled={!String(importText || '').trim()}>Import Text</button>
-              </div>
+              </section>
+            </div>
+            <div className="modal-actions">
+              <button className="btn-cancel" onClick={() => setTransferModalOpen(false)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
 
-              <div style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 10 }}>
-                <div style={{ fontWeight: 700, marginBottom: 8 }}>Shareable Deck Link</div>
-                <button className="add-btn" onClick={createShareLink}>Create + Copy Share Link</button>
-                <div style={{ borderTop: '1px solid var(--border)', margin: '10px 0' }} />
-                <div style={{ color: 'var(--text3)', fontSize: 13, marginBottom: 8 }}>Load a shared deck by code:</div>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input className="search-input" value={shareCodeInput} onChange={(event) => setShareCodeInput(event.target.value)} placeholder="Share code" />
-                  <button className="add-btn" onClick={loadSharedDeck}>Load</button>
-                </div>
-                {sharedDeck?.deck && (
-                  <div style={{ marginTop: 10, color: 'var(--text2)', fontSize: 13 }}>
-                    <div style={{ fontWeight: 700 }}>{sharedDeck.deck.name}</div>
-                    <div>{sharedDeck.deck.game} • {sharedDeck.deck.format || 'Standard'}</div>
-                    <div>{(sharedDeck.deck.cards || []).length} unique cards</div>
-                  </div>
-                )}
+      {shareModalOpen && (
+        <div className="overlay" onClick={(event) => event.target === event.currentTarget && setShareModalOpen(false)}>
+          <div className="modal" style={{ maxWidth: 560 }}>
+            <h2>Share Deck</h2>
+            <div className="deckbuilder-modal-card">
+              <div className="deckbuilder-modal-title">Create Shareable Link</div>
+              <p className="deckbuilder-modal-copy">Generate a share link for the selected deck and copy it to clipboard.</p>
+              <button className="add-btn" onClick={createShareLink} disabled={!selectedDeck}>Create + Copy Link</button>
+            </div>
+
+            <div className="deckbuilder-modal-card" style={{ marginTop: 10 }}>
+              <div className="deckbuilder-modal-title">Load Shared Deck</div>
+              <p className="deckbuilder-modal-copy">Paste a share code to preview a shared deck snapshot.</p>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input className="search-input" value={shareCodeInput} onChange={(event) => setShareCodeInput(event.target.value)} placeholder="Share code" />
+                <button className="add-btn" onClick={() => { setShareModalOpen(false); loadSharedDeck(); }}>Load</button>
               </div>
             </div>
-          </>
-        )}
-      </section>
+
+            <div className="modal-actions">
+              <button className="btn-cancel" onClick={() => setShareModalOpen(false)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
