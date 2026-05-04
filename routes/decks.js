@@ -18,6 +18,10 @@ function sanitizeDeckCard(input = {}) {
     rarity: String(input.rarity || "").trim(),
     typeLine: String(input.typeLine || "").trim(),
     imageUrl: String(input.imageUrl || "").trim(),
+    color: String(input.color || "").trim(),
+    cost: input.cost != null && Number.isFinite(Number(input.cost)) ? Number(input.cost) : null,
+    power: input.power != null && Number.isFinite(Number(input.power)) ? Number(input.power) : null,
+    domains: Array.isArray(input.domains) ? input.domains.map((d) => String(d || "").trim()).filter(Boolean) : [],
     section: String(input.section || "").trim().toLowerCase(),
     quantity: Math.max(1, Math.floor(Number(input.quantity) || 1)),
   };
@@ -56,7 +60,7 @@ function getDeckRules(game = "", format = "") {
   const normalizedGame = normalizeGame(game);
   const normalizedFormat = String(format || "").trim() || "Standard";
 
-  // One Piece Standard: exactly 50 main + 1 leader + 5 DON, 4-copy limit
+  // One Piece Standard: exactly 50 main + 1 leader + 10 DON, 4-copy limit
   if (normalizedGame === "One Piece") {
     if (normalizedFormat === "Standard" || normalizedFormat === "") {
       return {
@@ -69,13 +73,13 @@ function getDeckRules(game = "", format = "") {
         leaderMin: 1,
         leaderMax: 1,
         allowDon: true,
-        donMin: 5,
-        donMax: 5,
+        donMin: 10,
+        donMax: 10,
         perTypeCopyOverrides: [
           { match: "leader", maxCopies: 1 },
-          { match: "don", maxCopies: 5 },
+          { match: "don", maxCopies: 10 },
         ],
-        description: "One Piece Standard: 50 main + 1 leader + 5 DON cards (exactly), 4-copy limit per card",
+        description: "One Piece Standard: 50 main + 1 leader + 10 DON cards (exactly), 4-copy limit per card",
       };
     }
     return {
@@ -88,21 +92,21 @@ function getDeckRules(game = "", format = "") {
       leaderMin: 1,
       leaderMax: 1,
       allowDon: true,
-      donMin: 5,
-      donMax: 5,
+      donMin: 10,
+      donMax: 10,
       perTypeCopyOverrides: [
         { match: "leader", maxCopies: 1 },
-        { match: "don", maxCopies: 5 },
+        { match: "don", maxCopies: 10 },
       ],
     };
   }
 
-  // Pokémon Standard: exactly 60 main, 4-copy limit (basic energy has no limit, but not yet classified)
+  // Pokémon Standard/Expanded/Unlimited: exactly 60 main, 4-copy limit (basic energy exempt)
   if (normalizedGame === "Pokémon") {
-    if (normalizedFormat === "Standard" || normalizedFormat === "") {
+    if (["Standard", "Expanded", "Unlimited", ""].includes(normalizedFormat)) {
       return {
         game: normalizedGame,
-        format: "Standard",
+        format: normalizedFormat || "Standard",
         mainDeckMin: 60,
         mainDeckMax: 60,
         perCardMax: 4,
@@ -113,7 +117,7 @@ function getDeckRules(game = "", format = "") {
         donMin: 0,
         donMax: 0,
         perTypeCopyOverrides: [],
-        description: "Pokémon Standard: 60 main deck cards (exactly), 4-copy limit per card",
+        description: `Pokémon ${normalizedFormat || "Standard"}: 60-card deck (exactly), 4-copy limit per card name (basic Energy exempt)`,
         basicEnergyUnlimited: true,
       };
     }
@@ -134,7 +138,7 @@ function getDeckRules(game = "", format = "") {
     };
   }
 
-  // MTG Commander: 99 main + 1 commander = 100 total, singleton (except basic lands), color identity constraint
+  // MTG common formats based on official format pages.
   if (normalizedGame === "MTG") {
     if (normalizedFormat === "Commander" || normalizedFormat === "") {
       return {
@@ -158,12 +162,13 @@ function getDeckRules(game = "", format = "") {
         description: "MTG Commander: 99 main + 1 commander = 100 total, singleton (except basics), color identity constraint",
       };
     }
-    if (normalizedFormat === "Standard") {
+
+    if (["Standard", "Pioneer", "Modern", "Pauper", "Legacy", "Vintage"].includes(normalizedFormat)) {
       return {
         game: normalizedGame,
-        format: "Standard",
+        format: normalizedFormat,
         mainDeckMin: 60,
-        mainDeckMax: 60,
+        mainDeckMax: 250,
         perCardMax: 4,
         allowLeader: false,
         leaderMin: 0,
@@ -172,7 +177,7 @@ function getDeckRules(game = "", format = "") {
         donMin: 0,
         donMax: 0,
         perTypeCopyOverrides: [],
-        description: "MTG Standard: 60 main deck cards (exactly), 4-copy limit per card",
+        description: `MTG ${normalizedFormat}: 60+ main deck cards, 4-copy limit per card (except basic lands)`,
       };
     }
     return {
@@ -191,14 +196,14 @@ function getDeckRules(game = "", format = "") {
     };
   }
 
-  // Lorcana Standard: 60 main, 4-copy limit
+  // Lorcana constructed formats: 60+ main, 4-copy limit.
   if (normalizedGame === "Lorcana") {
-    if (normalizedFormat === "Standard" || normalizedFormat === "") {
+    if (["Core Constructed", "Infinity Constructed", "Standard", ""].includes(normalizedFormat)) {
       return {
         game: normalizedGame,
-        format: "Standard",
+        format: normalizedFormat || "Core Constructed",
         mainDeckMin: 60,
-        mainDeckMax: 60,
+        mainDeckMax: 250,
         perCardMax: 4,
         allowLeader: false,
         leaderMin: 0,
@@ -207,7 +212,7 @@ function getDeckRules(game = "", format = "") {
         donMin: 0,
         donMax: 0,
         perTypeCopyOverrides: [],
-        description: "Lorcana Standard: 60 main deck cards (exactly), 4-copy limit per card",
+        description: `Lorcana ${normalizedFormat || "Core Constructed"}: 60+ card deck, 4-copy limit per card name`,
       };
     }
     return {
@@ -226,7 +231,7 @@ function getDeckRules(game = "", format = "") {
     };
   }
 
-  // Riftbound Standard: 40 main (including Chosen Champion), 12 rune deck, 3 battlefields, 3-copy limit, sideboard 8 or 0
+  // Riftbound Standard: 40 main (including Chosen Champion), 12 rune deck, 3 battlefields, 3-copy limit for non-runes, sideboard 8 or 0
   if (normalizedGame === "Riftbound") {
     if (normalizedFormat === "Standard" || normalizedFormat === "") {
       return {
@@ -250,9 +255,10 @@ function getDeckRules(game = "", format = "") {
         sideboardAllowedTotals: [0, 8],
         perTypeCopyOverrides: [
           { match: "leader", maxCopies: 1 },
+          { match: "rune", maxCopies: 12 },
         ],
         leaderLabel: "Legend",
-        description: "Riftbound Standard: 1 Legend + 40 main deck cards (39 + 1 Chosen Champion), 12 runes, 3 battlefields, optional 8-card sideboard, 3-copy limit per card",
+        description: "Riftbound Standard: 1 Legend + 40 main deck cards (39 + 1 Chosen Champion), 12 runes total, 3 battlefields, optional 8-card sideboard, 3-copy limit per non-rune card",
       };
     }
     return {
@@ -276,9 +282,10 @@ function getDeckRules(game = "", format = "") {
       sideboardAllowedTotals: [0, 8],
       perTypeCopyOverrides: [
         { match: "leader", maxCopies: 1 },
+        { match: "rune", maxCopies: 12 },
       ],
       leaderLabel: "Legend",
-      description: "Riftbound Standard: 1 Legend + 40 main deck cards (39 + 1 Chosen Champion), 12 runes, 3 battlefields, optional 8-card sideboard, 3-copy limit per card",
+      description: "Riftbound Standard: 1 Legend + 40 main deck cards (39 + 1 Chosen Champion), 12 runes total, 3 battlefields, optional 8-card sideboard, 3-copy limit per non-rune card",
     };
   }
 
@@ -329,6 +336,7 @@ function getPerCardLimit(rules = {}, card = {}) {
       if (!override?.match) continue;
       if (classification === "don" && String(override.match).toLowerCase() === "don") return Number(override.maxCopies || rules.perCardMax || 4);
       if (classification === "leader" && String(override.match).toLowerCase() === "leader") return Number(override.maxCopies || rules.perCardMax || 4);
+      if (classification === "rune" && String(override.match).toLowerCase() === "rune") return Number(override.maxCopies || rules.perCardMax || 4);
     }
   }
   return Number(rules.perCardMax || 4);
@@ -824,7 +832,7 @@ router.get("/api/decks", async (req, res) => {
   const userId = resolveUserId(req);
   if (!userId) return res.status(400).json({ error: "Missing userId" });
 
-  const decks = await Deck.find({ userId }).sort({ updatedAt: -1 }).lean();
+  const decks = await Deck.find({ userId }).sort({ lastOpenedAt: -1, updatedAt: -1 }).lean();
   res.json(decks.map(decorateDeck));
 });
 
@@ -931,6 +939,7 @@ router.post("/api/decks", async (req, res) => {
     game: String(req.body?.game || "One Piece").trim() || "One Piece",
     format: String(req.body?.format || "").trim(),
     description: String(req.body?.description || "").trim(),
+    lastOpenedAt: req.body?.lastOpenedAt ? new Date(req.body.lastOpenedAt) : new Date(),
     thumbnailPosition: sanitizeThumbnailPosition(req.body?.thumbnailPosition),
     faceCardEntryId: String(req.body?.faceCardEntryId || "").trim(),
     cards: [],
@@ -958,6 +967,10 @@ router.patch("/api/decks/:id", async (req, res) => {
   if (req.body?.game != null) patch.game = String(req.body.game || "").trim();
   if (req.body?.format != null) patch.format = String(req.body.format || "").trim();
   if (req.body?.description != null) patch.description = String(req.body.description || "").trim();
+  if (req.body?.lastOpenedAt != null) {
+    const parsed = new Date(req.body.lastOpenedAt);
+    patch.lastOpenedAt = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+  }
   if (req.body?.thumbnailPosition != null) patch.thumbnailPosition = sanitizeThumbnailPosition(req.body.thumbnailPosition);
   if (req.body?.faceCardEntryId != null) patch.faceCardEntryId = String(req.body.faceCardEntryId || "").trim();
 
