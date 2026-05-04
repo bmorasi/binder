@@ -221,14 +221,31 @@ function getDeckRules(game = "", format = "") {
     };
   }
 
-  // Riftbound Standard: placeholder, TBD
+  // Riftbound Standard: 40 main (including Chosen Champion), 12 rune deck, 3 battlefields, 3-copy limit, sideboard 8 or 0
   if (normalizedGame === "Riftbound") {
+    if (normalizedFormat === "Standard" || normalizedFormat === "") {
+      return {
+        game: normalizedGame,
+        format: "Standard",
+        mainDeckMin: 40,
+        mainDeckMax: 40,
+        perCardMax: 3,
+        allowLeader: false,
+        leaderMin: 0,
+        leaderMax: 0,
+        allowDon: false,
+        donMin: 0,
+        donMax: 0,
+        perTypeCopyOverrides: [],
+        description: "Riftbound Standard: 40 main deck (including 1 Chosen Champion), 12 rune deck, 3 battlefields, 8 or 0 sideboard, 3-copy limit per card",
+      };
+    }
     return {
       game: normalizedGame,
       format: normalizedFormat,
       mainDeckMin: 40,
-      mainDeckMax: 250,
-      perCardMax: 4,
+      mainDeckMax: 40,
+      perCardMax: 3,
       allowLeader: false,
       leaderMin: 0,
       leaderMax: 0,
@@ -236,7 +253,7 @@ function getDeckRules(game = "", format = "") {
       donMin: 0,
       donMax: 0,
       perTypeCopyOverrides: [],
-      description: "Riftbound format rules TBD",
+      description: "Riftbound Standard: 40 main deck (including 1 Chosen Champion), 12 rune deck, 3 battlefields, 8 or 0 sideboard, 3-copy limit per card",
     };
   }
 
