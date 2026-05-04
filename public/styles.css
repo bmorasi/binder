@@ -325,6 +325,10 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 .post-card-ref{display:flex;gap:10px;align-items:center;background:var(--bg3);border:1px solid var(--border);border-radius:var(--rsm);padding:8px;cursor:pointer;transition:border-color .15s}
 .post-card-ref:hover{border-color:var(--gold)}
 .post-card-ref img{width:48px;height:auto;border-radius:4px;object-fit:cover;flex-shrink:0}
+.post-deck-ref{display:flex;gap:10px;align-items:center;background:var(--bg3);border:1px solid var(--border);border-left:3px solid var(--gold2,#b8860b);border-radius:var(--rsm);padding:8px;transition:border-color .15s}
+.post-deck-ref:hover{border-color:var(--gold)}
+.post-deck-ref img{width:48px;height:auto;border-radius:4px;object-fit:cover;flex-shrink:0}
+.post-deck-ref-icon{font-size:18px;flex-shrink:0;line-height:1}
 .post-actions{display:flex;gap:6px;padding-top:4px;border-top:1px solid var(--border)}
 .post-action{background:transparent;border:none;color:var(--text3);font-family:'DM Mono';font-size:12px;padding:6px 10px;border-radius:var(--rsm);cursor:pointer;transition:color .15s,background .15s}
 .post-action:hover{color:var(--text);background:var(--bg3)}
@@ -758,6 +762,410 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
   transition: filter 0.2s ease, opacity 0.2s ease;
 }
 
+.deckbuilder-layout {
+  display: grid;
+  grid-template-columns: 320px 1fr;
+  gap: 16px;
+}
+
+.deckbuilder-sidebar {
+  position: sticky;
+  top: 12px;
+  align-self: start;
+}
+
+.deckbuilder-main {
+  min-width: 0;
+}
+
+.deckbuilder-header-row {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.deckbuilder-header-fields {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) 160px 160px;
+  gap: 8px;
+  flex: 1;
+  min-width: 280px;
+}
+
+.deckbuilder-header-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.deckbuilder-rules-card,
+.deckbuilder-section {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bg2) 88%, black), var(--bg2));
+  padding: 12px;
+}
+
+.deckbuilder-section-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.deckbuilder-section-header h4 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--gold2);
+}
+
+.deckbuilder-section-header span {
+  font-size: 11px;
+  color: var(--text3);
+  font-family: 'DM Mono', monospace;
+}
+
+.deckbuilder-card-grid {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+}
+
+.deckbuilder-card-item {
+  min-height: 100%;
+}
+
+.deckbuilder-add-btn {
+  width: 100%;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+
+.deckbuilder-empty {
+  color: var(--text3);
+  font-size: 13px;
+  padding: 10px 2px 2px;
+}
+
+.deckbuilder-deck-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  justify-content: initial;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.deckbuilder-row-thumb {
+  width: 40px;
+  height: 56px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text3);
+  flex-shrink: 0;
+}
+
+.deckbuilder-row-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.deckbuilder-deck-thumb {
+  width: 36px;
+  height: 50px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text3);
+  flex-shrink: 0;
+}
+
+.deckbuilder-deck-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.deckbuilder-modal-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.deckbuilder-modal-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  background: var(--bg3);
+}
+
+.deckbuilder-modal-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--gold2);
+}
+
+.deckbuilder-modal-copy {
+  margin: 6px 0 10px;
+  font-size: 12px;
+  color: var(--text3);
+}
+
+@media (max-width: 940px) {
+  .deckbuilder-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .deckbuilder-sidebar {
+    position: static;
+  }
+
+  .deckbuilder-header-fields {
+    grid-template-columns: 1fr;
+    min-width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .deckbuilder-modal-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Deck Builder — selector stage */
+.deckbuilder-selector {
+  max-width: 900px;
+}
+
+.deckbuilder-selector-top {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.deckbuilder-selector-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.deckbuilder-shared-preview {
+  margin-top: 12px;
+  padding: 12px 14px;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+/* Deck Builder — builder stage header */
+.deckbuilder-builder-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 0;
+}
+
+.deckbuilder-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border: 1px solid transparent;
+}
+
+.deckbuilder-status-ok {
+  background: rgba(76, 175, 80, 0.14);
+  color: #7bd889;
+  border-color: rgba(76, 175, 80, 0.28);
+}
+
+.deckbuilder-status-warn {
+  background: rgba(255, 193, 7, 0.12);
+  color: #ffd86b;
+  border-color: rgba(255, 193, 7, 0.24);
+}
+
+.deckbuilder-legality-success {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(76, 175, 80, 0.12);
+  color: var(--green);
+  border: 1px solid rgba(76, 175, 80, 0.28);
+}
+
+.deckbuilder-legality-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(224, 92, 92, 0.12);
+  color: var(--red);
+  border: 1px solid rgba(224, 92, 92, 0.28);
+}
+
+@media (max-width: 700px) {
+  .deckbuilder-selector-top {
+    grid-template-columns: 1fr;
+  }
+
+  .deckbuilder-builder-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* Deck Builder — card detail modal */
+.deckbuilder-detail-modal {
+  max-width: 680px;
+  width: 96vw;
+  max-height: 88vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.deckbuilder-detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.deckbuilder-detail-body {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  gap: 20px;
+  align-items: start;
+  flex: 1;
+}
+
+.deckbuilder-detail-image-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.deckbuilder-detail-img {
+  width: 100%;
+  max-width: 200px;
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.35);
+  object-fit: contain;
+}
+
+.deckbuilder-detail-img-placeholder {
+  width: 160px;
+  height: 224px;
+  border-radius: 10px;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 40px;
+}
+
+.deckbuilder-detail-info-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 16px;
+  align-content: start;
+}
+
+.card-clickable {
+  cursor: pointer;
+}
+.card-clickable:hover {
+  border-color: var(--gold2);
+}
+
+.deckbuilder-deck-row-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  cursor: pointer;
+  color: inherit;
+  min-width: 0;
+  width: 100%;
+  text-align: left;
+}
+.deckbuilder-deck-row-btn:hover .socials-name {
+  color: var(--gold2);
+}
+
+.deckbuilder-deck-row .socials-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+}
+
+.deckbuilder-deck-row .socials-name {
+  line-height: 1.25;
+}
+
+.deckbuilder-deck-row .socials-sub {
+  margin-top: 3px;
+  white-space: normal;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+@media (max-width: 560px) {
+  .deckbuilder-deck-row {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .deckbuilder-deck-row .socials-actions {
+    justify-content: flex-end;
+    width: 100%;
+  }
+}
+
+@media (max-width: 560px) {
+  .deckbuilder-detail-body {
+    grid-template-columns: 1fr;
+  }
+
+  .deckbuilder-detail-img {
+    max-width: 160px;
+  }
+
+  .deckbuilder-detail-info-col {
+    grid-template-columns: 1fr;
+  }
+}
+
 .pokemon-picker-number {
   font-size: 11px;
   color: var(--text2);
@@ -859,3 +1267,14 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 .auth-gate p{font-size:14px;max-width:300px;line-height:1.5}
 .auth-gate-btn{background:var(--gold);color:#000;border:none;padding:10px 24px;border-radius:var(--rsm);font-size:14px;font-family:'DM Sans',sans-serif;font-weight:600;cursor:pointer;transition:background .15s}
 .auth-gate-btn:hover{background:var(--gold2)}
+
+/* Riftbound Symbol Rendering */
+.card-details-value {
+  line-height: 1.6;
+  font-variant-numeric: proportional-nums;
+}
+
+/* Render symbols with better spacing */
+.card-details-value {
+  word-spacing: 0.1em;
+}

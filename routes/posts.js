@@ -40,9 +40,10 @@ router.post("/api/posts", async (req, res) => {
     const text     = String(req.body?.text     || "").trim();
     const imageUrl = String(req.body?.imageUrl || "").trim();
     const cardRefRaw = req.body?.cardRef || null;
+    const deckRefRaw = req.body?.deckRef || null;
 
     if (!userId) return res.status(401).json({ error: "Authentication required" });
-    if (!text && !imageUrl && !cardRefRaw) return res.status(400).json({ error: "Post is empty" });
+    if (!text && !imageUrl && !cardRefRaw && !deckRefRaw) return res.status(400).json({ error: "Post is empty" });
     if (text.length > 4000) return res.status(400).json({ error: "Post text too long" });
 
     const cardRef = cardRefRaw && typeof cardRefRaw === "object" ? {
@@ -53,7 +54,18 @@ router.post("/api/posts", async (req, res) => {
       game:     String(cardRefRaw.game     || ""),
     } : undefined;
 
-    const doc = await Post.create({ userId, text, imageUrl, cardRef });
+    const deckRef = deckRefRaw && typeof deckRefRaw === "object" ? {
+      deckId:    String(deckRefRaw.deckId || "").trim(),
+      shareCode: String(deckRefRaw.shareCode || "").trim().toUpperCase(),
+      shareUrl:  String(deckRefRaw.shareUrl || "").trim(),
+      name:      String(deckRefRaw.name || "").trim(),
+      game:      String(deckRefRaw.game || "").trim(),
+      format:    String(deckRefRaw.format || "").trim(),
+      imageUrl:  String(deckRefRaw.imageUrl || "").trim(),
+      cardCount: Math.max(0, Math.floor(Number(deckRefRaw.cardCount) || 0)),
+    } : undefined;
+
+    const doc = await Post.create({ userId, text, imageUrl, cardRef, deckRef });
 
     setImmediate(async () => {
       try {

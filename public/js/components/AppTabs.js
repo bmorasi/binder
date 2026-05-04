@@ -5,6 +5,9 @@ function AppTabs({ tab, setTab, listCount, friendRequestCount = 0, socialBadge =
       <button className={`tab${tab === 'lists' ? ' active' : ''}`} onClick={() => setTab('lists')}>
         Collection {listCount > 0 && <span className="tab-badge">{listCount}</span>}
       </button>
+      <button className={`tab${tab === 'decks' ? ' active' : ''}`} onClick={() => setTab('decks')}>
+        Decks
+      </button>      
       <button className={`tab${tab === 'search' ? ' active' : ''}`} onClick={() => setTab('search')}>
         Search
       </button>
@@ -16,9 +19,6 @@ function AppTabs({ tab, setTab, listCount, friendRequestCount = 0, socialBadge =
       </button>
       <button className={`tab${tab === 'socials' ? ' active' : ''}`} onClick={() => setTab('socials')}>
         ♦ Socials {badgeCount > 0 && <span className="tab-badge">{badgeCount}</span>}
-      </button>
-      <button className={`tab${tab === 'shared' ? ' active' : ''}`} onClick={() => setTab('shared')}>
-        View shared
       </button>
     </div>
   );

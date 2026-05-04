@@ -389,6 +389,10 @@ function normalizeCard(raw, game, source, language = 'EN', fallback = {}) {
     canonicalName: firstNonEmpty(raw.canonicalName, raw.name, raw.card_name, raw.title, raw.Name),
     enId: firstNonEmpty(raw.enId, raw.apiId, raw.id, raw.card_id),
     color: firstNonEmpty(raw.color, raw.card_color, raw.cardColor, raw.colour) || '',
+    domains: Array.isArray(raw.domains) ? raw.domains.map((d) => String(d || '').trim()).filter(Boolean) : [],
+    energy: raw.energy != null ? Number(raw.energy) : undefined,
+    might: raw.might != null ? Number(raw.might) : undefined,
+    power: raw.power != null ? Number(raw.power) : undefined,
   };
 }
 
@@ -1274,22 +1278,67 @@ async function collectRiftbound(maxSets, maxCards, config = {}) {
   await processWithConcurrency(sets.map((set, i) => ({ set, i })), setFetchConcurrency, async ({ set, i }) => {
     console.log(`[Riftbound] (${i + 1}/${sets.length}) ${set.code || set.name}`);
     try {
-      const data = await fetchJson(`https://api.riftcodex.com/cards?set_id=${encodeURIComponent(set.code)}`);
       let added = 0;
-      for (const c of data.items || []) {
-        cards.push(normalizeCard({
-          id: c.id,
-          name: c.name,
-          set: c.set?.label,
-          setCode: c.set?.set_id,
-          imageUrl: c.media?.image_url,
-          typeLine: c.classification?.type,
-          rarity: c.classification?.rarity,
-          collector_number: c.collector_number,
-          description: c.text || c.rules_text || c.description,
-          releaseDate: c.published_on,
-        }, 'Riftbound', 'riftcodex', 'EN', { setCode: set.code, setName: set.name }));
-        added += 1;
+      let page = 1;
+      let hasMore = true;
+      
+      // Paginate through all cards for this set
+      while (hasMore) {
+        const url = `https://api.riftcodex.com/cards?set_id=${encodeURIComponent(set.code)}&page=${page}`;
+        const data = await fetchJson(url);
+        
+        if (!data.items || data.items.length === 0) {
+          hasMore = false;
+          break;
+        }
+        
+        for (const c of data.items) {
+          // Extract description from Riftbound card, handling JSON string payloads
+          let description = '';
+          if (typeof c.text === 'string') {
+            // Check if it's a JSON string
+            const trimmed = c.text.trim();
+            if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+              try {
+                const parsed = JSON.parse(trimmed);
+                description = parsed.plain || parsed.text || parsed.rich || c.text;
+              } catch {
+                description = c.text;
+              }
+            } else {
+              description = c.text;
+            }
+          } else if (typeof c.text === 'object' && c.text) {
+            description = c.text.plain || c.text.text || c.text.content || JSON.stringify(c.text);
+          } else {
+            description = c.rules_text || c.description || '';
+          }
+
+          cards.push(normalizeCard({
+            id: c.id,
+            name: c.name,
+            set: c.set?.label,
+            setCode: c.set?.set_id,
+            imageUrl: c.media?.image_url,
+            typeLine: c.classification?.type,
+            rarity: c.classification?.rarity,
+            domains: c.classification?.domain || [],
+            energy: c.attributes?.energy != null ? c.attributes.energy : undefined,
+            might: c.attributes?.might != null ? c.attributes.might : undefined,
+            power: c.attributes?.power != null ? c.attributes.power : undefined,
+            collector_number: c.collector_number,
+            description,
+            releaseDate: c.published_on,
+          }, 'Riftbound', 'riftcodex', 'EN', { setCode: set.code, setName: set.name }));
+          added += 1;
+        }
+        
+        // Check if there are more pages
+        if (data.page && data.pages && data.page >= data.pages) {
+          hasMore = false;
+        } else {
+          page += 1;
+        }
       }
       console.log(`[Riftbound] Added ${added} cards from ${set.code || set.name}; running total ${cards.length}`);
     } catch (err) {

@@ -90,6 +90,12 @@ function buildEnrichedVariant({ variant, printing, catalogCard, setDoc, language
       marketPrice: variant.priceStatus?.market ?? null,
       marketPriceCurrency: variant.priceStatus?.currency ?? "",
       marketPriceSource: variant.priceStatus?.source ?? "",
+      ...(Array.isArray(catalogCard.gameplayAttributes?.domains) && catalogCard.gameplayAttributes.domains.length
+        ? { domains: catalogCard.gameplayAttributes.domains }
+        : {}),
+      ...(catalogCard.gameplayAttributes?.energy != null ? { energy: catalogCard.gameplayAttributes.energy } : {}),
+      ...(catalogCard.gameplayAttributes?.might != null ? { might: catalogCard.gameplayAttributes.might } : {}),
+      ...(catalogCard.gameplayAttributes?.power != null ? { power: catalogCard.gameplayAttributes.power } : {}),
     },
   };
 }

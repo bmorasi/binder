@@ -186,7 +186,6 @@ function sortOnePieceSets(sets = []) {
       ebAnchorByNum.set(item.parsedCode.ebNum, item.parsedCode.opNum);
     }
   }
-
   const kindRank = {
     op: 0,
     "op-eb": 1,
@@ -229,6 +228,40 @@ function sortOnePieceSets(sets = []) {
   });
 
   return parsed.map((item) => item.set);
+}
+
+function dedupeOnePieceSets(sets = []) {
+  const list = Array.isArray(sets) ? sets : [];
+  const byIdentity = new Map();
+
+  for (const set of list) {
+    const code = String(set?.code || set?.id || "");
+    const parsed = parseOnePieceSetCode(code);
+    const name = String(set?.englishName || set?.name || "").trim().toLowerCase();
+    const releaseDate = String(set?.releaseDate || "").trim();
+    const identityKey = `${name}|${releaseDate}`;
+
+    const existing = byIdentity.get(identityKey);
+    if (!existing) {
+      byIdentity.set(identityKey, set);
+      continue;
+    }
+
+    const existingCode = String(existing?.code || existing?.id || "");
+    const existingParsed = parseOnePieceSetCode(existingCode);
+    const sameFamily = Number.isFinite(parsed.opNum)
+      && Number.isFinite(existingParsed.opNum)
+      && parsed.opNum === existingParsed.opNum;
+    const shouldPreferCurrent = sameFamily
+      && parsed.kind === "op-eb"
+      && existingParsed.kind === "op";
+
+    if (shouldPreferCurrent) {
+      byIdentity.set(identityKey, set);
+    }
+  }
+
+  return Array.from(byIdentity.values());
 }
 
 // ── loadCatalogSetCards helpers ────────────────────────────────────────────────
@@ -388,6 +421,28 @@ function filterOnePieceFinalRows(rows) {
   });
 }
 
+function buildOnePieceCatalogPrintingClauses(setRef = "") {
+  const normalizedRef = normalizeOnePieceSetCode(setRef);
+  const parsed = parseOnePieceSetCode(normalizedRef);
+  const clauses = [];
+
+  if (parsed.kind === "op" && Number.isFinite(parsed.opNum)) {
+    const opCode = `OP${String(parsed.opNum).padStart(2, "0")}`;
+    clauses.push({
+      "metadata.appearanceSetCode": { $regex: `^${escapeRegex(opCode)}-?EB\\d+$`, $options: "i" },
+    });
+  }
+
+  if (parsed.kind === "op-eb" && Number.isFinite(parsed.opNum)) {
+    const opCode = `OP${String(parsed.opNum).padStart(2, "0")}`;
+    clauses.push({
+      "metadata.appearanceSetCode": { $regex: `^${escapeRegex(opCode)}-?EB\\d+$`, $options: "i" },
+    });
+  }
+
+  return clauses;
+}
+
 async function loadCatalogSetCards({ game = "", setCode = "", setName = "", lang = "EN" }) {
   const gameKey = toCatalogGameKey(game);
   const languageCandidates = getCatalogLanguageCandidates(lang);
@@ -407,10 +462,21 @@ async function loadCatalogSetCards({ game = "", setCode = "", setName = "", lang
     if (setNameNormalized) setQuery.$or.push({ setName: setNameNormalized });
   }
 
-  const setDoc = await CatalogSet.findOne(setQuery).lean();
-  if (!setDoc) return [];
+  const setDocs = await CatalogSet.find(setQuery).lean();
+  const fallbackSetDoc = setDocs[0] || null;
+  const printingClauses = [];
+  const matchedSetKeys = Array.from(new Set(setDocs.map((setDoc) => String(setDoc?.setKey || "")).filter(Boolean)));
+  if (matchedSetKeys.length) {
+    printingClauses.push({ setKey: { $in: matchedSetKeys } });
+  }
 
-  const printings = await CatalogPrinting.find({ game: gameKey, setKey: setDoc.setKey }).lean();
+  if (gameKey === "onepiece" && setCodeNormalized) {
+    printingClauses.push(...buildOnePieceCatalogPrintingClauses(setCodeNormalized));
+  }
+
+  if (!printingClauses.length) return [];
+
+  const printings = await CatalogPrinting.find({ game: gameKey, $or: printingClauses }).lean();
   if (!printings.length) return [];
 
   const printingKeys = printings.map((printing) => printing.printingKey).filter(Boolean);
@@ -428,8 +494,8 @@ async function loadCatalogSetCards({ game = "", setCode = "", setName = "", lang
   }
 
   const cardsByOracle = new Map(cards.map((card) => [card.oracleKey, card]));
-  const fallbackSetName = String(setDoc.setName || setName || "");
-  const fallbackSetCode = String(setDoc.setCode || setCode || "");
+  const fallbackSetName = String(fallbackSetDoc?.setName || setName || "");
+  const fallbackSetCode = String(fallbackSetDoc?.setCode || setCode || "");
   const printingIdentity = getIdentity(game);
 
   const output = [];
@@ -695,6 +761,7 @@ async function loadCatalogSets({ game = "", lang = "EN", sort = "code", query = 
 
   // Step 6: Apply sorting
   if (gameKey === "onepiece") {
+    mapped = dedupeOnePieceSets(mapped);
     mapped = sortOnePieceSets(mapped);
   } else if (sort === "name_asc") {
     mapped.sort((a, b) => a.englishName.localeCompare(b.englishName));
@@ -2866,8 +2933,9 @@ router.get("/api/sets", async (req, res) => {
           ),
           total_cards: set.total_cards, totalCards: set.totalCards,
         }, game, langUpper));
+        sets = dedupeOnePieceSets(sets.map(s => ({ ...s, englishName: s.name })));
         sets = sortOnePieceSets(sets);
-        sets = sets.map(s => ({ ...s, englishName: s.name }));
+        sets = sets.map(s => ({ ...s, englishName: s.englishName || s.name }));
       }
     }
 
