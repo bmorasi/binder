@@ -393,6 +393,8 @@ function normalizeCard(raw, game, source, language = 'EN', fallback = {}) {
     energy: raw.energy != null ? Number(raw.energy) : undefined,
     might: raw.might != null ? Number(raw.might) : undefined,
     power: raw.power != null ? Number(raw.power) : undefined,
+    cost: (() => { const v = raw.cost ?? raw.card_cost ?? raw.cmc ?? raw.mv ?? raw.energy ?? raw.inkCost; if (v == null) return undefined; const n = Number(String(v).match(/-?\d+(?:\.\d+)?/)?.[0] ?? ''); return Number.isFinite(n) ? n : undefined; })(),
+    statPower: (() => { const v = raw.statPower ?? raw.card_power ?? raw.hp ?? raw.might; if (v == null) return undefined; const n = Number(String(v).match(/-?\d+(?:\.\d+)?/)?.[0] ?? ''); return Number.isFinite(n) ? n : undefined; })(),
   };
 }
 
@@ -490,6 +492,8 @@ async function collectMtg(maxSets, maxCards, config = {}) {
         oracle_text: card.oracle_text,
         releaseDate: card.released_at,
         prices: card.prices,
+        cmc: card.cmc,
+        statPower: card.power,
       }, 'MTG', 'scryfall', card.lang || 'en', {
         setCode,
         setName: card.set_name,
@@ -655,6 +659,7 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
         types: fullCard.types,
         rarity: fullCard.rarity,
         localId: fullCard.localId,
+        statPower: fullCard.hp,
         flavorText: fullCard.flavorText,
         marketPrice: pricing.marketPrice,
         marketPriceCurrency: pricing.marketPriceCurrency,
@@ -709,8 +714,8 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
               types: enEntry.types,
               rarity: enEntry.rarity,
               localId: c.localId,
+              statPower: enEntry.hp,
               flavorText: c.flavorText,
-              marketPrice: enEntry.marketPrice,
               marketPriceCurrency: enEntry.marketPriceCurrency,
               marketPriceSource: enEntry.marketPriceSource,
               language: localeConfig.language,
@@ -734,6 +739,7 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
               types: c.types,
               rarity: c.rarity,
               localId: c.localId,
+              statPower: c.hp,
               flavorText: c.flavorText,
               language: localeConfig.language,
             }, 'Pokémon', 'tcgdex', localeConfig.language, {
@@ -800,6 +806,9 @@ async function collectLorcana(maxSets, maxCards, config = {}) {
         type: c.Type,
         rarity: c.Rarity,
         description: c.Text || c.text,
+        cost: c.Cost ?? c.cost ?? c.inkCost,
+        statPower: c.Strength ?? c.strength ?? c.lore ?? c.Lore,
+        color: c.Color || c.Ink || c.ink || c.color,
       }, 'Lorcana', 'lorcana-api', 'EN', { setCode: set.code, setName: set.name, setLogo: set.logo, releaseDate: set.releaseDate }));
       setCount += 1;
     }
@@ -1183,6 +1192,8 @@ async function collectOnePiece(maxSets, maxCards, config = {}) {
             ),
             description: c.effect || c.text || c.card_effect || c.card_text,
             card_color: c.card_color,
+            card_cost: c.card_cost,
+            card_power: c.card_power,
           }, 'One Piece', 'optcgapi', c.language || c.lang || 'EN', {
             setCode: set.code,
             setName: set.name,

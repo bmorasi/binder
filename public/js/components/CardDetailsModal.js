@@ -619,6 +619,15 @@ function chooseBestEnrichedCard(target, results) {
     { label: 'Number', value: displayCard.number },
     { label: 'Rarity', value: displayCard.rarity },
     { label: 'Type', value: displayCard.typeLine },
+    { label: 'Color', value: (() => {
+      if (Array.isArray(displayCard.domains) && displayCard.domains.length) return displayCard.domains.join(' / ');
+      if (Array.isArray(displayCard.colors) && displayCard.colors.length) return displayCard.colors.join(' / ');
+      return displayCard.color || '';
+    })() },
+    { label: displayCard.game === 'Riftbound' ? 'Energy' : displayCard.game === 'Lorcana' ? 'Ink Cost' : displayCard.game === 'MTG' ? 'Mana Value' : displayCard.game === 'Pokémon' ? 'Energy Cost' : 'Cost',
+      value: displayCard.cost != null ? String(displayCard.cost) : '' },
+    { label: displayCard.game === 'Riftbound' ? 'Might' : displayCard.game === 'Pokémon' ? 'HP' : displayCard.game === 'Lorcana' ? 'Strength' : 'Power',
+      value: displayCard.power != null ? String(displayCard.power) : '' },
     { label: 'Language', value: displayCard.language && displayCard.language !== 'EN' ? displayCard.language : '' },
     { label: 'Image', value: displayCard.imageFallbackUsed ? `Fallback (${displayCard.imageFallbackLabel || displayCard.imageLanguage || 'EN'})` : '' },
     { label: 'Foil', value: displayCard.foil ? 'Yes' : '' },
@@ -629,13 +638,6 @@ function chooseBestEnrichedCard(target, results) {
 
   const description = displayCard.description || '';
   const notes = String(displayCard.notes || '').trim();
-  
-  // DEBUG: Log what's in description for Riftbound cards
-  if (displayCard.game === 'Riftbound' && displayCard.description) {
-    console.log('DEBUG: Raw displayCard.description:', displayCard.description);
-    console.log('DEBUG: Type:', typeof displayCard.description);
-    console.log('DEBUG: Extracted description:', description);
-  }
 
   return (
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
