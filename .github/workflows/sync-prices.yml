@@ -1,0 +1,65 @@
+name: Sync Prices
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Run target environment
+        required: true
+        default: both
+        type: choice
+        options:
+          - dev
+          - prod
+          - both
+      games:
+        description: Comma-separated games list
+        required: true
+        default: mtg,pokemon,onepiece,lorcana,riftbound
+        type: string
+  schedule:
+    - cron: "0 5 * * *"
+    - cron: "30 5 * * *"
+
+jobs:
+  sync-prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MONGODB_URI_DEV_CATALOG: ${{ secrets.MONGODB_URI_DEV_CATALOG }}
+      MONGODB_URI_CATALOG: ${{ secrets.MONGODB_URI_CATALOG }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run scheduled sync (dev)
+        if: github.event_name == 'schedule' && github.event.schedule == '0 5 * * *'
+        run: node scripts/sync-prices.js --games="mtg,pokemon,onepiece,lorcana,riftbound"
+
+      - name: Run scheduled sync (prod)
+        if: github.event_name == 'schedule' && github.event.schedule == '30 5 * * *'
+        run: node scripts/sync-prices.js --prod --games="mtg,pokemon,onepiece,lorcana,riftbound"
+
+      - name: Run manual sync
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          TARGET="${{ github.event.inputs.target }}"
+          GAMES="${{ github.event.inputs.games }}"
+
+          if [ "$TARGET" = "dev" ]; then
+            node scripts/sync-prices.js --games="$GAMES"
+          elif [ "$TARGET" = "prod" ]; then
+            node scripts/sync-prices.js --prod --games="$GAMES"
+          else
+            node scripts/sync-prices.js --games="$GAMES"
+            node scripts/sync-prices.js --prod --games="$GAMES"
+          fi

@@ -26,7 +26,7 @@ const TUTORIAL_STEPS = [
       const free = window.APP_PLAN?.freeScanLimit ?? 3;
       const pro = window.APP_PLAN?.proLabel || 'Pro';
       const proLimit = window.APP_PLAN?.proScanLimit ?? 30;
-      return `Point your camera at a physical card and ${_brand()} will identify it automatically. Free accounts get ${free} scans per month - upgrade to ${pro} for ${proLimit}. After scanning, confirm the match and add it straight to a list.`;
+      return `Point your camera at a physical card and ${_brand()} will identify it automatically. After scanning, confirm the match and add it straight to a list.`;
     },
     tab: 'scanner',
   },
@@ -49,7 +49,7 @@ const TUTORIAL_STEPS = [
   },
 ];
 
-const TUTORIAL_KEY = 'loot.tutorialDone';
+const TUTORIAL_KEY = 'mimix.tutorialDone';
 
 function TutorialOverlay({ onClose, onNavigate }) {
   const [step, setStep] = React.useState(0);
