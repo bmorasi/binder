@@ -1170,6 +1170,7 @@ function App() {
           )}
         </div>
       )}
+      <CookieBanner />
     </div>
   );
 }
