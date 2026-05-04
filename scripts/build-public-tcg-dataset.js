@@ -1277,6 +1277,27 @@ async function collectRiftbound(maxSets, maxCards, config = {}) {
       const data = await fetchJson(`https://api.riftcodex.com/cards?set_id=${encodeURIComponent(set.code)}`);
       let added = 0;
       for (const c of data.items || []) {
+        // Extract description from Riftbound card, handling JSON string payloads
+        let description = '';
+        if (typeof c.text === 'string') {
+          // Check if it's a JSON string
+          const trimmed = c.text.trim();
+          if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+            try {
+              const parsed = JSON.parse(trimmed);
+              description = parsed.plain || parsed.text || parsed.rich || c.text;
+            } catch {
+              description = c.text;
+            }
+          } else {
+            description = c.text;
+          }
+        } else if (typeof c.text === 'object' && c.text) {
+          description = c.text.plain || c.text.text || c.text.content || JSON.stringify(c.text);
+        } else {
+          description = c.rules_text || c.description || '';
+        }
+
         cards.push(normalizeCard({
           id: c.id,
           name: c.name,
@@ -1286,7 +1307,7 @@ async function collectRiftbound(maxSets, maxCards, config = {}) {
           typeLine: c.classification?.type,
           rarity: c.classification?.rarity,
           collector_number: c.collector_number,
-          description: (typeof c.text === 'string' ? c.text : (typeof c.text === 'object' && c.text ? (c.text.content || c.text.text || JSON.stringify(c.text)) : c.rules_text || c.description || '')),
+          description,
           releaseDate: c.published_on,
         }, 'Riftbound', 'riftcodex', 'EN', { setCode: set.code, setName: set.name }));
         added += 1;

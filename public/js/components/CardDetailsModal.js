@@ -52,6 +52,8 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
     }
     const raw = String(value || '').trim();
     if (!raw) return '';
+    
+    // Handle JSON strings (including escaped JSON)
     if ((raw.startsWith('{') && raw.endsWith('}')) || (raw.startsWith('[') && raw.endsWith(']'))) {
       try {
         const parsed = JSON.parse(raw);
@@ -61,6 +63,7 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
         // Fall through to HTML/text handling.
       }
     }
+    
     return stripHtmlToText(raw);
   };
   const resolveImageUrl = (candidate) => {
@@ -596,8 +599,15 @@ function chooseBestEnrichedCard(target, results) {
     { label: 'Max Price', value: displayCard.maxPrice ? String(displayCard.maxPrice) : '' },
   ].filter(item => String(item.value || '').trim());
 
-  const description = extractDescriptionText(displayCard.description);
+  const description = displayCard.description || '';
   const notes = String(displayCard.notes || '').trim();
+  
+  // DEBUG: Log what's in description for Riftbound cards
+  if (displayCard.game === 'Riftbound' && displayCard.description) {
+    console.log('DEBUG: Raw displayCard.description:', displayCard.description);
+    console.log('DEBUG: Type:', typeof displayCard.description);
+    console.log('DEBUG: Extracted description:', description);
+  }
 
   return (
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
