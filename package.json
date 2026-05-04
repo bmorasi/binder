@@ -5,7 +5,9 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "start:realtime": "node realtime-server.js",
     "dev": "cross-env NODE_ENV=development nodemon server.js",
+    "dev:realtime": "cross-env NODE_ENV=development nodemon realtime-server.js",
     "dev:win": "set NODE_ENV=development && nodemon server.js",
     "sync:catalog": "node scripts/sync-catalog.js",
     "sync:catalog:prod": "node scripts/sync-catalog.js --prod",
