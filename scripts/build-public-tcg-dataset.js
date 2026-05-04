@@ -1274,43 +1274,63 @@ async function collectRiftbound(maxSets, maxCards, config = {}) {
   await processWithConcurrency(sets.map((set, i) => ({ set, i })), setFetchConcurrency, async ({ set, i }) => {
     console.log(`[Riftbound] (${i + 1}/${sets.length}) ${set.code || set.name}`);
     try {
-      const data = await fetchJson(`https://api.riftcodex.com/cards?set_id=${encodeURIComponent(set.code)}`);
       let added = 0;
-      for (const c of data.items || []) {
-        // Extract description from Riftbound card, handling JSON string payloads
-        let description = '';
-        if (typeof c.text === 'string') {
-          // Check if it's a JSON string
-          const trimmed = c.text.trim();
-          if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-            try {
-              const parsed = JSON.parse(trimmed);
-              description = parsed.plain || parsed.text || parsed.rich || c.text;
-            } catch {
+      let page = 1;
+      let hasMore = true;
+      
+      // Paginate through all cards for this set
+      while (hasMore) {
+        const url = `https://api.riftcodex.com/cards?set_id=${encodeURIComponent(set.code)}&page=${page}`;
+        const data = await fetchJson(url);
+        
+        if (!data.items || data.items.length === 0) {
+          hasMore = false;
+          break;
+        }
+        
+        for (const c of data.items) {
+          // Extract description from Riftbound card, handling JSON string payloads
+          let description = '';
+          if (typeof c.text === 'string') {
+            // Check if it's a JSON string
+            const trimmed = c.text.trim();
+            if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+              try {
+                const parsed = JSON.parse(trimmed);
+                description = parsed.plain || parsed.text || parsed.rich || c.text;
+              } catch {
+                description = c.text;
+              }
+            } else {
               description = c.text;
             }
+          } else if (typeof c.text === 'object' && c.text) {
+            description = c.text.plain || c.text.text || c.text.content || JSON.stringify(c.text);
           } else {
-            description = c.text;
+            description = c.rules_text || c.description || '';
           }
-        } else if (typeof c.text === 'object' && c.text) {
-          description = c.text.plain || c.text.text || c.text.content || JSON.stringify(c.text);
-        } else {
-          description = c.rules_text || c.description || '';
-        }
 
-        cards.push(normalizeCard({
-          id: c.id,
-          name: c.name,
-          set: c.set?.label,
-          setCode: c.set?.set_id,
-          imageUrl: c.media?.image_url,
-          typeLine: c.classification?.type,
-          rarity: c.classification?.rarity,
-          collector_number: c.collector_number,
-          description,
-          releaseDate: c.published_on,
-        }, 'Riftbound', 'riftcodex', 'EN', { setCode: set.code, setName: set.name }));
-        added += 1;
+          cards.push(normalizeCard({
+            id: c.id,
+            name: c.name,
+            set: c.set?.label,
+            setCode: c.set?.set_id,
+            imageUrl: c.media?.image_url,
+            typeLine: c.classification?.type,
+            rarity: c.classification?.rarity,
+            collector_number: c.collector_number,
+            description,
+            releaseDate: c.published_on,
+          }, 'Riftbound', 'riftcodex', 'EN', { setCode: set.code, setName: set.name }));
+          added += 1;
+        }
+        
+        // Check if there are more pages
+        if (data.page && data.pages && data.page >= data.pages) {
+          hasMore = false;
+        } else {
+          page += 1;
+        }
       }
       console.log(`[Riftbound] Added ${added} cards from ${set.code || set.name}; running total ${cards.length}`);
     } catch (err) {
