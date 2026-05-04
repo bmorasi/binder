@@ -3,7 +3,7 @@
 const { Router } = require("express");
 const { Friend, FriendRequest, User, Card, ListModel } = require("../lib/db");
 const { areFriends, sortPair, listFriendIds, pushNotification } = require("../lib/social");
-const { getIo } = require("../lib/socketIo");
+const { publishRealtime } = require("../lib/realtimeBridge");
 
 const router = Router();
 
@@ -26,8 +26,7 @@ router.post("/api/friends/request", async (req, res) => {
 
     const doc    = await FriendRequest.create({ fromUserId, toUserId, status: "pending" });
     const sender = await User.findOne({ userId: fromUserId }).lean();
-    const io = getIo();
-    if (io) io.to(toUserId).emit("notif:refresh");
+    await publishRealtime({ event: "notif:refresh", room: toUserId, payload: {} });
     pushNotification(toUserId, "friend_request", {
       fromUserId,
       fromNickname:        sender?.nickname        || "",
@@ -68,8 +67,7 @@ router.post("/api/friends/respond", async (req, res) => {
       const [a, b] = sortPair(doc.fromUserId, doc.toUserId);
       await Friend.updateOne({ userA: a, userB: b }, { $setOnInsert: { userA: a, userB: b } }, { upsert: true });
       const accepter = await User.findOne({ userId }).lean();
-      const io = getIo();
-      if (io) io.to(doc.fromUserId).emit("notif:refresh");
+      await publishRealtime({ event: "notif:refresh", room: doc.fromUserId, payload: {} });
       pushNotification(doc.fromUserId, "friend_accepted", {
         byUserId:        userId,
         byNickname:      accepter?.nickname       || "",

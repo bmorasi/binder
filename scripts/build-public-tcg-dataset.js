@@ -120,6 +120,13 @@ function getCap(value) {
   return Math.max(1, Math.floor(value));
 }
 
+function getWindowedItems(items, offset = 0, limit = 0) {
+  const list = Array.isArray(items) ? items : [];
+  const safeOffset = Math.max(0, Number(offset) || 0);
+  if (!Number.isFinite(limit) || limit <= 0) return list.slice(safeOffset);
+  return list.slice(safeOffset, safeOffset + Math.max(1, Math.floor(limit)));
+}
+
 function getConcurrency(value, fallback = 1) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed <= 0) return Math.max(1, Math.floor(fallback));
@@ -382,12 +389,19 @@ function normalizeCard(raw, game, source, language = 'EN', fallback = {}) {
     canonicalName: firstNonEmpty(raw.canonicalName, raw.name, raw.card_name, raw.title, raw.Name),
     enId: firstNonEmpty(raw.enId, raw.apiId, raw.id, raw.card_id),
     color: firstNonEmpty(raw.color, raw.card_color, raw.cardColor, raw.colour) || '',
+    domains: Array.isArray(raw.domains) ? raw.domains.map((d) => String(d || '').trim()).filter(Boolean) : [],
+    energy: raw.energy != null ? Number(raw.energy) : undefined,
+    might: raw.might != null ? Number(raw.might) : undefined,
+    power: raw.power != null ? Number(raw.power) : undefined,
   };
 }
 
 // ─── MTG (streaming bulk) ───────────────────────────────────────────────────
 async function collectMtg(maxSets, maxCards, config = {}) {
   const perSetLimit = Number.isFinite(maxCards) && maxCards > 0 ? maxCards : Number.MAX_SAFE_INTEGER;
+  const setOffset = Math.max(0, Number(config.setOffset) || 0);
+  const targetSetCount = Number.isFinite(maxSets) && maxSets > 0 ? maxSets : Number.MAX_SAFE_INTEGER;
+  const requiredSetCount = targetSetCount === Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : setOffset + targetSetCount;
 
   // 1. Download bulk file to disk (stream to avoid memory)
   console.log('[MTG] Fetching Scryfall bulk-data index...');
@@ -406,7 +420,7 @@ async function collectMtg(maxSets, maxCards, config = {}) {
   await pipeline(nodeReadable, writeStream);
   console.log('[MTG] Download complete.');
 
-  // 2. First pass: discover set codes (stream and stop after maxSets)
+  // 2. First pass: discover set codes (stream and stop after the requested window)
   console.log('[MTG] First pass – discovering sets...');
   const setCodesSet = new Set();
   await new Promise((resolve, reject) => {
@@ -418,7 +432,7 @@ async function collectMtg(maxSets, maxCards, config = {}) {
       const code = String(card.set).toUpperCase();
       if (!setCodesSet.has(code)) {
         setCodesSet.add(code);
-        if (setCodesSet.size >= maxSets) {
+        if (setCodesSet.size >= requiredSetCount) {
           readStream.destroy();
           resolve();
         }
@@ -429,8 +443,8 @@ async function collectMtg(maxSets, maxCards, config = {}) {
     readStream.on('error', reject);
   });
 
-  const setCodes = Array.from(setCodesSet);
-  console.log(`[MTG] Found ${setCodes.length} sets (limited to ${maxSets})`);
+  const setCodes = getWindowedItems(Array.from(setCodesSet), setOffset, targetSetCount);
+  console.log(`[MTG] Found ${setCodes.length} sets (offset ${setOffset}, limit ${targetSetCount === Number.MAX_SAFE_INTEGER ? 'all' : targetSetCount})`);
 
   // 3. Build set objects (metadata will be filled from the first card)
   const sets = setCodes.map(code => ({ code, name: '', releaseDate: '', logoUrl: '' }));
@@ -500,6 +514,7 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
   const setListConcurrency = 3;
   const setConcurrency = getConcurrency(config.setFetchConcurrency, 4);
   const CARD_FETCH_CONCURRENCY = 20;
+  const setOffset = Math.max(0, Number(config.setOffset) || 0);
 
   // Fetch set lists from all locales concurrently
   const allLocaleSetLists = await Promise.all(
@@ -561,7 +576,7 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
   }
 
   let allSets = Array.from(setsMap.values());
-  if (maxSets > 0 && maxSets < allSets.length) allSets = allSets.slice(0, maxSets);
+  allSets = getWindowedItems(allSets, setOffset, maxSets);
   console.log(`[Pokémon] Total unique sets after merging: ${allSets.length}`);
 
   const perSetLimit = Number.isFinite(maxCards) && maxCards > 0 ? maxCards : Number.MAX_SAFE_INTEGER;
@@ -748,9 +763,10 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
   return { sets: allSets, cards: allCards };
 }
 
-async function collectLorcana(maxSets, maxCards) {
+async function collectLorcana(maxSets, maxCards, config = {}) {
   const setsData = await fetchJson('https://api.lorcana-api.com/bulk/sets');
-  const sets = (setsData || []).slice(0, maxSets).map((s) => ({ code: String(s.Set_ID || s.set_id || s.set_num || ''), name: s.Name, releaseDate: s.Release_Date, logo: s.Logo }));
+  const setOffset = Math.max(0, Number(config.setOffset) || 0);
+  const sets = getWindowedItems((setsData || []), setOffset, maxSets).map((s) => ({ code: String(s.Set_ID || s.set_id || s.set_num || ''), name: s.Name, releaseDate: s.Release_Date, logo: s.Logo }));
   console.log(`[Lorcana] sets discovered: ${sets.length}`);
   const perSetLimit = Number.isFinite(maxCards) && maxCards > 0 ? maxCards : Number.MAX_SAFE_INTEGER;
 
@@ -795,6 +811,7 @@ async function collectLorcana(maxSets, maxCards) {
 }
 
 async function collectOnePiece(maxSets, maxCards, config = {}) {
+  const setOffset = Math.max(0, Number(config.setOffset) || 0);
   const normalizeOnePieceCode = (value = '') => {
     const normalized = normalizeOnePieceSetCode(value);
     if (normalized) return normalized;
@@ -806,7 +823,7 @@ async function collectOnePiece(maxSets, maxCards, config = {}) {
 
   const perSetLimit = Number.isFinite(maxCards) && maxCards > 0 ? maxCards : Number.MAX_SAFE_INTEGER;
   const setFetchConcurrency = getConcurrency(config.setFetchConcurrency, 4);
-  const sets = setList.slice(0, maxSets).map((s) => ({
+  const sets = getWindowedItems(setList, setOffset, maxSets).map((s) => ({
     code: normalizeOnePieceCode(firstNonEmpty(s.set_id, s.setId, s.id)),
     name: firstNonEmpty(s.name, s.setName, s.set_name),
     releaseDate: firstNonEmpty(
@@ -1252,7 +1269,8 @@ async function collectOnePiece(maxSets, maxCards, config = {}) {
 
 async function collectRiftbound(maxSets, maxCards, config = {}) {
   const setsData = await fetchJson('https://api.riftcodex.com/sets');
-  const sets = (setsData.items || []).slice(0, maxSets).map((s) => ({ code: s.set_id, name: s.name, releaseDate: s.published_on }));
+  const setOffset = Math.max(0, Number(config.setOffset) || 0);
+  const sets = getWindowedItems((setsData.items || []), setOffset, maxSets).map((s) => ({ code: s.set_id, name: s.name, releaseDate: s.published_on }));
 
   const cards = [];
   const setFetchConcurrency = getConcurrency(config.setFetchConcurrency, 4);
@@ -1260,22 +1278,67 @@ async function collectRiftbound(maxSets, maxCards, config = {}) {
   await processWithConcurrency(sets.map((set, i) => ({ set, i })), setFetchConcurrency, async ({ set, i }) => {
     console.log(`[Riftbound] (${i + 1}/${sets.length}) ${set.code || set.name}`);
     try {
-      const data = await fetchJson(`https://api.riftcodex.com/cards?set_id=${encodeURIComponent(set.code)}`);
       let added = 0;
-      for (const c of data.items || []) {
-        cards.push(normalizeCard({
-          id: c.id,
-          name: c.name,
-          set: c.set?.label,
-          setCode: c.set?.set_id,
-          imageUrl: c.media?.image_url,
-          typeLine: c.classification?.type,
-          rarity: c.classification?.rarity,
-          collector_number: c.collector_number,
-          description: c.text || c.rules_text || c.description,
-          releaseDate: c.published_on,
-        }, 'Riftbound', 'riftcodex', 'EN', { setCode: set.code, setName: set.name }));
-        added += 1;
+      let page = 1;
+      let hasMore = true;
+      
+      // Paginate through all cards for this set
+      while (hasMore) {
+        const url = `https://api.riftcodex.com/cards?set_id=${encodeURIComponent(set.code)}&page=${page}`;
+        const data = await fetchJson(url);
+        
+        if (!data.items || data.items.length === 0) {
+          hasMore = false;
+          break;
+        }
+        
+        for (const c of data.items) {
+          // Extract description from Riftbound card, handling JSON string payloads
+          let description = '';
+          if (typeof c.text === 'string') {
+            // Check if it's a JSON string
+            const trimmed = c.text.trim();
+            if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+              try {
+                const parsed = JSON.parse(trimmed);
+                description = parsed.plain || parsed.text || parsed.rich || c.text;
+              } catch {
+                description = c.text;
+              }
+            } else {
+              description = c.text;
+            }
+          } else if (typeof c.text === 'object' && c.text) {
+            description = c.text.plain || c.text.text || c.text.content || JSON.stringify(c.text);
+          } else {
+            description = c.rules_text || c.description || '';
+          }
+
+          cards.push(normalizeCard({
+            id: c.id,
+            name: c.name,
+            set: c.set?.label,
+            setCode: c.set?.set_id,
+            imageUrl: c.media?.image_url,
+            typeLine: c.classification?.type,
+            rarity: c.classification?.rarity,
+            domains: c.classification?.domain || [],
+            energy: c.attributes?.energy != null ? c.attributes.energy : undefined,
+            might: c.attributes?.might != null ? c.attributes.might : undefined,
+            power: c.attributes?.power != null ? c.attributes.power : undefined,
+            collector_number: c.collector_number,
+            description,
+            releaseDate: c.published_on,
+          }, 'Riftbound', 'riftcodex', 'EN', { setCode: set.code, setName: set.name }));
+          added += 1;
+        }
+        
+        // Check if there are more pages
+        if (data.page && data.pages && data.page >= data.pages) {
+          hasMore = false;
+        } else {
+          page += 1;
+        }
       }
       console.log(`[Riftbound] Added ${added} cards from ${set.code || set.name}; running total ${cards.length}`);
     } catch (err) {

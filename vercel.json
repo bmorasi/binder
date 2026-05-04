@@ -1,0 +1,30 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "version": 2,
+  "framework": null,
+  "functions": {
+    "api/index.js": {
+      "maxDuration": 60
+    }
+  },
+  "crons": [
+    {
+      "path": "/api/cron/prices?jobKey=prices-prod&prod=1&games=mtg,pokemon,onepiece&chunkSize=75&maxChunks=1&concurrency=20&writeConcurrency=6&bulkBatchSize=150",
+      "schedule": "*/30 * * * *"
+    },
+    {
+      "path": "/api/cron/catalog?jobKey=catalog-prod&prod=1&games=MTG,Pok%C3%A9mon,Lorcana,One%20Piece,Riftbound&setChunkSize=1&maxChunks=1&maxCardsPerSet=0&concurrency=4&setFetchConcurrency=3&localeConcurrency=2&bulkBatchSize=100",
+      "schedule": "7 * * * *"
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index.js"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}
