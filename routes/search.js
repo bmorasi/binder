@@ -380,6 +380,9 @@ function buildVariantOutputRow({
     rarity: String(variant.rarity || card.rarityHint || ""),
     number: String(printing.number || ""),
     description: String(localizedEffect || ""),
+    cost: card.cost != null ? card.cost : (card.gameplayAttributes?.energy != null ? card.gameplayAttributes.energy : null),
+    power: card.power != null ? card.power : (card.gameplayAttributes?.might != null ? card.gameplayAttributes.might : (card.gameplayAttributes?.power != null ? card.gameplayAttributes.power : null)),
+    domains: Array.isArray(card.gameplayAttributes?.domains) ? card.gameplayAttributes.domains : [],
     marketPrice,
     marketPriceCurrency,
     marketPriceSource,
@@ -1552,6 +1555,9 @@ const normalizeCardItem = (raw, game, language = "EN", fallback = {}) => {
     extractText(raw.abilitiesText), extractText(raw.abilities), extractText(raw.attacks),
     extractText(raw.card_effect), extractText(raw.card_text)
   );
+  const costRaw = firstNonEmpty(raw.cost, raw.card_cost, raw.energyCost, raw.energy, raw.mv, raw.cmc, raw.inkCost, raw.ink_cost);
+  const powerRaw = firstNonEmpty(raw.power, raw.card_power, raw.might, raw.hp, raw.strength);
+  const extractStatNum = (v) => { if (v == null) return null; const s = String(v).trim(); const m = s.match(/-?\d+(?:\.\d+)?/); if (!m) return null; const n = Number(m[0]); return Number.isFinite(n) ? n : null; };
   return {
     apiId: normalizedApiId,
     cardId,
@@ -1561,6 +1567,9 @@ const normalizeCardItem = (raw, game, language = "EN", fallback = {}) => {
     name, set, setCode, game,
     language: String(language || "EN").toUpperCase(),
     imageUrl, color: String(color || ""), typeLine, rarity, number, description,
+    cost: extractStatNum(costRaw),
+    power: extractStatNum(powerRaw),
+    domains: Array.isArray(raw.domains) ? raw.domains.map((d) => String(d || '').trim()).filter(Boolean) : [],
     marketPrice: market.price, marketPriceCurrency: market.currency, marketPriceSource: market.source,
     cardmarketUrl: firstNonEmpty(raw.cardmarket?.url, raw.cardmarketUrl) || "",
     imageLanguage,
@@ -2452,7 +2461,11 @@ async function searchCardsByGame(q, game = "MTG", requestedLanguage = "EN") {
           id: c.id, name: c.name, set: c.set?.label, setCode: c.set?.set_id,
           market_price: c.market_price, price: c.price, imageUrl: c.media?.image_url,
           typeLine: c.classification?.type, rarity: c.classification?.rarity,
-          description: c.text || c.rules_text || c.description,
+          cost: c.attributes?.energy ?? c.cost ?? c.energy_cost ?? c.energy,
+          might: c.attributes?.might ?? c.might ?? c.base_might,
+          power: c.attributes?.power ?? c.power,
+          domains: Array.isArray(c.classification?.domain) ? c.classification.domain : [],
+          description: c.text?.plain || c.text || c.rules_text || c.description,
           cardmarketUrl: buildRiftboundCardmarketUrl(c),
         }, game, "EN"));
       }
@@ -2509,6 +2522,9 @@ async function searchCardsByGame(q, game = "MTG", requestedLanguage = "EN") {
           inventory_price: c.inventory_price, tcgplayer: c.tcgplayer, cardmarket: c.cardmarket,
           cardmarketUrl: buildOptcgCardmarketUrl(c),
           card_type: c.card_type, type: c.type, rarity: c.rarity,
+          color: c.color, card_color: c.card_color,
+          cost: c.card_cost ?? c.cost, card_cost: c.card_cost,
+          power: c.card_power ?? c.power, card_power: c.card_power,
           description: c.description, card_text: c.card_text,
           effect: c.effect, text: c.text, card_effect: c.card_effect,
         }, game, "EN");
@@ -3012,6 +3028,7 @@ router.get("/api/set-cards", async (req, res) => {
           language: c.lang, prices: c.prices, image_uris: c.image_uris, card_faces: c.card_faces,
           type_line: c.type_line, rarity: c.rarity, collector_number: c.collector_number,
           oracle_text: c.oracle_text, cardmarketUrl: buildCardmarketUrl(game, c.set_name, c.name),
+          cmc: c.cmc, mv: c.cmc, power: c.power, strength: c.toughness,
         }, game, c.lang || langUpper, { setCode: setRef, setName, requestedLanguage: langUpper, imageLanguage: c.lang || langUpper }));
       }
     } else if (game === "Pokémon") {
@@ -3040,7 +3057,7 @@ router.get("/api/set-cards", async (req, res) => {
           tcgplayer: c.tcgplayer, cardmarket: c.cardmarket,
           imageUrl: c.image ? `${c.image}/high.webp` : "",
           types: c.types, rarity: c.rarity, localId: c.localId,
-          flavorText: c.flavorText, attacks: c.attacks,
+          hp: c.hp, flavorText: c.flavorText, attacks: c.attacks,
         }, game, pokemonImageLanguage, { setCode: setRef, setName, requestedLanguage: langUpper, imageLanguage: pokemonImageLanguage }));
       }
     } else if (game === "Riftbound") {
@@ -3052,7 +3069,11 @@ router.get("/api/set-cards", async (req, res) => {
           market_price: c.market_price, price: c.price, imageUrl: c.media?.image_url,
           typeLine: c.classification?.type, rarity: c.classification?.rarity,
           collector_number: c.collector_number,
-          description: c.text || c.rules_text || c.description, cardmarketUrl: buildRiftboundCardmarketUrl(c),
+          cost: c.attributes?.energy ?? c.cost ?? c.energy_cost ?? c.energy,
+          might: c.attributes?.might ?? c.might ?? c.base_might,
+          power: c.attributes?.power ?? c.power,
+          domains: Array.isArray(c.classification?.domain) ? c.classification.domain : [],
+          description: c.text?.plain || c.text || c.rules_text || c.description, cardmarketUrl: buildRiftboundCardmarketUrl(c),
         }, game, "EN", { setCode: setRef, setName, requestedLanguage: langUpper, imageLanguage: "EN" }));
       }
     } else if (game === "One Piece") {
@@ -3087,6 +3108,8 @@ router.get("/api/set-cards", async (req, res) => {
         set: c.set, setName: c.setName, set_name: c.set_name, set_id: c.set_id, setId: c.setId,
         image_url: c.image_url, imageUrl: c.imageUrl, card_image: c.card_image,
         color: c.color, card_color: c.card_color, cardColor: c.cardColor,
+        cost: c.card_cost ?? c.cost, card_cost: c.card_cost,
+        power: c.card_power ?? c.power, card_power: c.card_power,
         price: c.price, prices: c.prices, tcgplayer: c.tcgplayer, cardmarket: c.cardmarket,
         cardmarketUrl: buildOptcgCardmarketUrl(c),
         card_type: c.card_type, type: c.type, rarity: c.rarity,

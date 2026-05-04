@@ -225,6 +225,11 @@ function normalizeCatalogCard(rawCard) {
     isReprint: Boolean(rawCard.isReprint),
     variantGroupKey: rawCard.variantGroupKey || '',
     color: normalizedColor,
+    domains: Array.isArray(rawCard.domains) ? rawCard.domains.map((d) => String(d || '').trim()).filter(Boolean) : [],
+    cost: rawCard.cost != null && Number.isFinite(Number(rawCard.cost)) ? Number(rawCard.cost) : null,
+    power: rawCard.statPower != null && Number.isFinite(Number(rawCard.statPower)) ? Number(rawCard.statPower) : null,
+    energy: rawCard.energy,
+    might: rawCard.might,
   };
 }
 
@@ -327,6 +332,8 @@ function buildCardDoc(card, keys) {
     ...(isRiftbound && card.might != null && Number.isFinite(card.might) ? { might: card.might } : {}),
     ...(isRiftbound && card.power != null && Number.isFinite(card.power) ? { power: card.power } : {}),
   });
+  const cardCost = card.cost != null && Number.isFinite(Number(card.cost)) ? Number(card.cost) : null;
+  const cardPower = card.power != null && Number.isFinite(Number(card.power)) ? Number(card.power) : null;
   return compactObject({
     game: keys.game,
     oracleKey: keys.oracleKey,
@@ -350,6 +357,8 @@ function buildCardDoc(card, keys) {
       String(card.setCode || "").toLowerCase(),
     ].filter(Boolean))),
     color,
+    cost: cardCost,
+    power: cardPower,
     gameplayAttributes,
   });
 }
