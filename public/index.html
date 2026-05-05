@@ -22,11 +22,11 @@ window.va = window.va || function () { (window.vaq = window.vaq || []).push(argu
 	<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 	<script>
 	window.REALTIME_BRIDGE_URL = window.REALTIME_BRIDGE_URL || 'https://binder-gpwk.onrender.com';
-	// Supabase client — config is injected by server into window.__APP_CONFIG
+	// Supabase client — server injects window.__APP_CONFIG; static fallback uses hardcoded public keys.
 	(function () {
 	  var cfg = window.__APP_CONFIG || {};
-	  var url = cfg.supabaseUrl || '';
-	  var key = cfg.supabaseAnonKey || '';
+	  var url = cfg.supabaseUrl || 'https://zcxicmagekjibcvrsvjm.supabase.co';
+	  var key = cfg.supabaseAnonKey || 'sb_publishable_bBg60nhNig4sknrafMCLEw_rBemwN9R';
 	  if (url && key && window.supabase) {
 	    window.__supabaseClient = window.supabase.createClient(url, key, {
 	      auth: { persistSession: true, detectSessionInUrl: true, autoRefreshToken: true }

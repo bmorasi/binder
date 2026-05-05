@@ -407,9 +407,11 @@ function App() {
   // ── Auth: check server session cookie + listen for Supabase OAuth callbacks ──
   useEffect(() => {
     let cancelled = false;
-    // Check if we already have a valid HttpOnly session cookie
-    fetch('/api/auth/session', { credentials: 'include' })
-      .then(r => r.ok ? r.json() : null)
+    // Check if we already have a valid HttpOnly session cookie.
+    // Use /api/auth/session/check (returns 200 always) to avoid spurious 401
+    // console errors when the user is simply not logged in.
+    fetch('/api/auth/session/check', { credentials: 'include' })
+      .then(r => r.json())
       .then(data => {
         if (cancelled) return;
         setAuthUser(data?.userId ? data : false);

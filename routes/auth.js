@@ -6,7 +6,7 @@
 "use strict";
 
 const { Router } = require("express");
-const { requireAuth, AUTH_COOKIE_NAME, verifyJwt } = require("../lib/auth");
+const { requireAuth, optionalAuth, AUTH_COOKIE_NAME, verifyJwt } = require("../lib/auth");
 
 const router = Router();
 
@@ -66,6 +66,17 @@ router.post("/api/auth/session", async (req, res) => {
 router.delete("/api/auth/session", (_req, res) => {
   res.clearCookie(AUTH_COOKIE_NAME, COOKIE_BASE_OPTS);
   return res.json({ ok: true });
+});
+
+// ── GET /api/auth/session/check ───────────────────────────────────────────────
+// Silent session probe — always returns 200 so the browser never logs a 401.
+// Returns { userId, email, role } when a valid cookie is present, {} otherwise.
+router.get("/api/auth/session/check", optionalAuth, (req, res) => {
+  if (req.principal) {
+    const { userId, email, role } = req.principal;
+    return res.json({ userId, email, role });
+  }
+  return res.json({});
 });
 
 // ── GET /api/auth/session ──────────────────────────────────────────────────────
