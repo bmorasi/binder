@@ -1,4 +1,4 @@
-function useSearchState({ cards, isWishlistCard }) {
+function useSearchState({ cards, isWishlistCard, isActive = false }) {
   const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
   function getOnePieceSetCategory(set = {}) {
@@ -142,9 +142,12 @@ function useSearchState({ cards, isWishlistCard }) {
   }, [searchGame, searchSetLanguage]);
 
   // Load sets when game/language changes only - filter is handled client-side
+  // Guard: only fetch when the Search tab is actually visible to avoid
+  // burning network on every page load with a full MTG set list download.
   useEffect(() => {
+    if (!isActive) return;
     loadSearchSets(searchGame, searchSetLanguage);
-  }, [searchGame, searchSetLanguage]);
+  }, [searchGame, searchSetLanguage, isActive]);
 
   // Load cards when a set is selected (with guard)
   useEffect(() => {

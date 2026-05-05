@@ -398,7 +398,7 @@ function App() {
     resetSearchViewForSourceChange,
     getOwnedCountForSet,
     backToSetsFromCards,
-  } = useSearchState({ cards, isWishlistCard });
+  } = useSearchState({ cards, isWishlistCard, isActive: tab === 'search' });
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ tab, activeList, targetList, manualLists, theme, customTheme, currency }));
