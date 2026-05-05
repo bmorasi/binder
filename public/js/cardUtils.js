@@ -61,3 +61,60 @@ function cardMatches(a, b) {
   if (a.apiId && b.apiId) return a.apiId === b.apiId;
   return a.name === b.name && a.set === b.set && a.game === b.game;
 }
+
+// ─── Riftbound symbol rendering ───────────────────────────────────────────────
+const RIFTBOUND_SYMBOLS = {
+  ':rb_energy_0:':     { label: '0 Energy' },
+  ':rb_energy_1:':     { label: '1 Energy' },
+  ':rb_energy_2:':     { label: '2 Energy' },
+  ':rb_energy_3:':     { label: '3 Energy' },
+  ':rb_energy_4:':     { label: '4 Energy' },
+  ':rb_energy_5:':     { label: '5 Energy' },
+  ':rb_energy_6:':     { label: '6 Energy' },
+  ':rb_energy_7:':     { label: '7 Energy' },
+  ':rb_energy_8:':     { label: '8 Energy' },
+  ':rb_energy_9:':     { label: '9 Energy' },
+  ':rb_energy_10:':    { label: '10 Energy' },
+  ':rb_energy_11:':    { label: '11 Energy' },
+  ':rb_energy_12:':    { label: '12 Energy' },
+  ':rb_rune_rainbow:': { label: 'Rune' },
+  ':rb_rune_fury:':    { label: 'Fury Rune' },
+  ':rb_rune_mind:':    { label: 'Mind Rune' },
+  ':rb_rune_chaos:':   { label: 'Chaos Rune' },
+  ':rb_rune_calm:':    { label: 'Calm Rune' },
+  ':rb_rune_body:':    { label: 'Body Rune' },
+  ':rb_might:':        { label: 'Might' },
+  ':rb_exhaust:':      { label: 'Exhaust' },
+};
+
+// Splits a string containing :rb_*: tokens into an array of strings and
+// React <img> elements. Falls back to the raw token if no mapping exists.
+// Returns the original string when no tokens are present.
+function renderRiftboundSymbols(text) {
+  if (!text || typeof text !== 'string') return text;
+  const tokenRegex = /:rb_[a-z0-9_]+:/g;
+  const parts = [];
+  let lastIndex = 0;
+  let match;
+  while ((match = tokenRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) parts.push(text.slice(lastIndex, match.index));
+    const token = match[0];
+    const key = token.slice(1, -1); // strip surrounding colons
+    const sym = RIFTBOUND_SYMBOLS[token];
+    if (sym) {
+      parts.push(React.createElement('img', {
+        key: key + '-' + match.index,
+        src: '/images/riftbound-symbols/' + key + '.svg',
+        alt: sym.label,
+        title: sym.label,
+        className: 'rb-symbol-img',
+        style: { width: '1.1em', height: '1.1em', verticalAlign: 'middle', display: 'inline-block', margin: '0 1px' },
+      }));
+    } else {
+      parts.push(token);
+    }
+    lastIndex = tokenRegex.lastIndex;
+  }
+  if (lastIndex < text.length) parts.push(text.slice(lastIndex));
+  return parts.length ? parts : text;
+}

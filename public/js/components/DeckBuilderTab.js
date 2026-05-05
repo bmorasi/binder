@@ -1,5 +1,5 @@
-function DeckBuilderTab({ showToast }) {
-  const { useEffect, useMemo, useState } = React;
+function DeckBuilderTab({ showToast, lists = [], addCardToList, createList }) {
+  const { useEffect, useMemo, useRef, useState } = React;
   const [decks, setDecks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -15,12 +15,24 @@ function DeckBuilderTab({ showToast }) {
   const [addQuantity, setAddQuantity] = useState('1');
   const [importText, setImportText] = useState('');
   const [importJson, setImportJson] = useState('');
+  const [importMode, setImportMode] = useState('new'); // 'new' | 'add' | 'replace'
+  const [exportToListId, setExportToListId] = useState('');
+  const [exportingToList, setExportingToList] = useState(false);
   const [shareCodeInput, setShareCodeInput] = useState('');
   const [sharedDeck, setSharedDeck] = useState(null);
   const [sharedCopying, setSharedCopying] = useState(false);
   const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [deleteDeckTarget, setDeleteDeckTarget] = useState(null); // { id, name }
+  const [addToListTarget, setAddToListTarget] = useState(null); // { deck }
+  const [addToListId, setAddToListId] = useState('');
+  const [addToListBusy, setAddToListBusy] = useState(false);
+  const [newListInput, setNewListInput] = useState('');
+  const [newListCreating, setNewListCreating] = useState(false);
+  const CREATE_NEW_LIST_VALUE = '__create_new_list__';
   const [deckEditModalOpen, setDeckEditModalOpen] = useState(false);
+  const [editDeckName, setEditDeckName] = useState('');
+  const deckNameDebounceRef = useRef(null);
   const [detailCard, setDetailCard] = useState(null);
   const [detailEnriched, setDetailEnriched] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -407,6 +419,15 @@ function DeckBuilderTab({ showToast }) {
     }
   }
 
+  // Keep editDeckName in sync when a different deck is selected
+  useEffect(() => {
+    setEditDeckName(selectedDeck?.name || '');
+    if (deckNameDebounceRef.current) {
+      clearTimeout(deckNameDebounceRef.current);
+      deckNameDebounceRef.current = null;
+    }
+  }, [selectedDeck?._id]);
+
   async function markDeckOpened(deckId) {
     const id = String(deckId || '');
     if (!id) return;
@@ -435,17 +456,38 @@ function DeckBuilderTab({ showToast }) {
   }
 
   async function removeDeck(id) {
-    if (!window.confirm('Delete this deck?')) return;
+    const deck = decks.find((d) => String(d._id || '') === String(id));
+    setDeleteDeckTarget({ id, name: deck?.name || 'this deck' });
+  }
+
+  async function confirmRemoveDeck() {
+    if (!deleteDeckTarget) return;
+    const { id } = deleteDeckTarget;
+    const snapshot = decks.find((d) => String(d._id || '') === String(id));
+    setDeleteDeckTarget(null);
+    // Optimistically remove from UI
+    const next = decks.filter((d) => String(d._id || '') !== String(id));
+    setDecks(next);
+    if (String(selectedDeckId) === String(id)) setSelectedDeckId(next[0]?._id || '');
+    let undid = false;
+    showToast && showToast('Deck deleted.', false, {
+      label: 'Undo',
+      onClick: () => {
+        undid = true;
+        if (snapshot) {
+          setDecks((prev) => prev.some((d) => String(d._id || '') === String(id)) ? prev : [...prev, snapshot]);
+          if (String(selectedDeckId) === String(id)) setSelectedDeckId(id);
+        }
+      },
+    });
+    // Wait for the undo window (toast action duration is 5s)
+    await new Promise((resolve) => setTimeout(resolve, 5200));
+    if (undid) return;
     try {
       await API.deleteDeck(id);
-      const next = decks.filter((deck) => String(deck._id || '') !== String(id));
-      setDecks(next);
-      if (String(selectedDeckId) === String(id)) {
-        setSelectedDeckId(next[0]?._id || '');
-      }
-      showToast && showToast('Deck deleted.');
     } catch (err) {
       showToast && showToast(err?.message || 'Could not delete deck.', true);
+      if (snapshot) setDecks((prev) => prev.some((d) => String(d._id || '') === String(id)) ? prev : [...prev, snapshot]);
     }
   }
 
@@ -592,6 +634,66 @@ function DeckBuilderTab({ showToast }) {
     }
   }
 
+  async function exportDeckToList() {
+    if (!selectedDeck || !exportToListId || !addCardToList) return;
+    const cards = selectedDeck.cards || [];
+    if (!cards.length) { showToast && showToast('Deck has no cards to export.', true); return; }
+    setExportingToList(true);
+    let added = 0, failed = 0;
+    for (const card of cards) {
+      try {
+        await addCardToList(card, exportToListId, { quantity: Math.max(1, Number(card.quantity) || 1) });
+        added++;
+      } catch {
+        failed++;
+      }
+    }
+    setExportingToList(false);
+    const targetList = lists.find((l) => l.id === exportToListId);
+    if (failed) showToast && showToast(`Added ${added} card(s) to ${targetList?.name || 'list'}. ${failed} failed.`, true);
+    else showToast && showToast(`Added ${added} card(s) to ${targetList?.name || 'list'}.`);
+  }
+
+  async function confirmAddDeckToList() {
+    if (!addToListTarget || !addToListId || !addCardToList) return;
+    let targetListId = addToListId;
+    if (addToListId === CREATE_NEW_LIST_VALUE) {
+      const name = String(newListInput || '').trim();
+      if (!name) {
+        showToast && showToast('Enter a list name first.', true);
+        return;
+      }
+      if (!createList) {
+        showToast && showToast('List creation is unavailable right now.', true);
+        return;
+      }
+      setNewListCreating(true);
+      const created = createList(name);
+      setNewListCreating(false);
+      if (!created || !created.id) return;
+      targetListId = created.id;
+      setAddToListId(created.id);
+      setNewListInput('');
+    }
+    const cards = addToListTarget.deck.cards || [];
+    if (!cards.length) { showToast && showToast('Deck has no cards.', true); return; }
+    setAddToListBusy(true);
+    let added = 0, failed = 0;
+    for (const card of cards) {
+      try {
+        await addCardToList(card, targetListId, { quantity: Math.max(1, Number(card.quantity) || 1) });
+        added++;
+      } catch {
+        failed++;
+      }
+    }
+    setAddToListBusy(false);
+    setAddToListTarget(null);
+    const targetList = lists.find((l) => l.id === targetListId);
+    if (failed) showToast && showToast(`Added ${added} card(s) to ${targetList?.name || 'list'}. ${failed} failed.`, true);
+    else showToast && showToast(`Added ${added} card(s) to ${targetList?.name || 'list'}.`);
+  }
+
   async function exportDeck(format) {
     if (!selectedDeck) return;
     try {
@@ -613,18 +715,30 @@ function DeckBuilderTab({ showToast }) {
   async function importDeck(format) {
     try {
       const content = format === 'json' ? importJson : importText;
-      const created = await API.importDeck({
-        format,
-        game: newDeckGame,
-        deckFormat: newDeckFormat,
-        name: `${newDeckName || 'Imported Deck'} (${format.toUpperCase()})`,
-        content,
-      });
-      setDecks((prev) => [created, ...prev]);
-      setSelectedDeckId(String(created?._id || ''));
-      setImportJson('');
-      setImportText('');
-      showToast && showToast('Deck imported.');
+      if ((importMode === 'add' || importMode === 'replace') && selectedDeck) {
+        const updated = await API.importDeckInto(selectedDeck._id, {
+          format,
+          mode: importMode,
+          content,
+        });
+        setDecks((prev) => prev.map((deck) => String(deck._id || '') === String(updated._id || '') ? updated : deck));
+        setImportJson('');
+        setImportText('');
+        showToast && showToast(importMode === 'replace' ? 'Deck replaced.' : 'Cards added to deck.');
+      } else {
+        const created = await API.importDeck({
+          format,
+          game: newDeckGame,
+          deckFormat: newDeckFormat,
+          name: `${newDeckName || 'Imported Deck'} (${format.toUpperCase()})`,
+          content,
+        });
+        setDecks((prev) => [created, ...prev]);
+        setSelectedDeckId(String(created?._id || ''));
+        setImportJson('');
+        setImportText('');
+        showToast && showToast('Deck imported.');
+      }
     } catch (err) {
       showToast && showToast(err?.message || 'Could not import deck.', true);
     }
@@ -634,18 +748,17 @@ function DeckBuilderTab({ showToast }) {
     if (!selectedDeck) return;
     try {
       const shared = await API.createDeckShare(selectedDeck._id);
-      const fullLink = `${window.location.origin}/api/deck-share/${shared.code}`;
       if (navigator?.clipboard?.writeText) {
-        await navigator.clipboard.writeText(fullLink);
+        await navigator.clipboard.writeText(shared.code);
       } else {
         const input = document.createElement('input');
-        input.value = fullLink;
+        input.value = shared.code;
         document.body.appendChild(input);
         input.select();
         document.execCommand('copy');
         input.remove();
       }
-      showToast && showToast(`Deck share link copied (${shared.code}).`);
+      showToast && showToast(`Deck share code copied: ${shared.code}`);
     } catch (err) {
       showToast && showToast(err?.message || 'Could not create share link.', true);
     }
@@ -1012,8 +1125,9 @@ function DeckBuilderTab({ showToast }) {
     if ((raw.startsWith('{') && raw.endsWith('}')) || (raw.startsWith('[') && raw.endsWith(']'))) {
       try {
         const parsed = JSON.parse(raw);
-        const extracted = extractDescriptionText(parsed, depth + 1);
-        if (extracted) return extracted;
+        // Always return the extracted result (even empty) — never fall through
+        // to rendering the raw JSON string as plain text.
+        return extractDescriptionText(parsed, depth + 1);
       } catch {
         // Fall through to plain text handling.
       }
@@ -1940,7 +2054,11 @@ function DeckBuilderTab({ showToast }) {
               {description && (
                 <div className="card-details-row" style={{ gridColumn: 'span 2' }}>
                   <div className="card-details-label">Effect / Text</div>
-                  <div className="card-details-value" style={{ fontSize: 12, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{description}</div>
+                  <div className="card-details-value" style={{ fontSize: 12, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
+                    {(String(d.game || '').trim().toLowerCase() === 'riftbound' || /:rb_[a-z0-9_]+:/i.test(String(description || '')))
+                      ? renderRiftboundSymbols(description)
+                      : description}
+                  </div>
                 </div>
               )}
               {artist && (
@@ -2166,7 +2284,10 @@ function DeckBuilderTab({ showToast }) {
                           : {}),
                       }}
                     >
-                      <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <div
+                        style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
+                        onClick={() => openDeckBuilder(deck._id)}
+                      >
                         <div style={{ minWidth: 0, flex: 1 }}>
                         <div className="socials-name" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                           <span>{deck.name || 'Untitled deck'}</span>
@@ -2178,10 +2299,9 @@ function DeckBuilderTab({ showToast }) {
                         </div>
                       </div>
                       <div className="socials-actions">
-                        <button
-                          className="add-btn"
-                          onClick={() => openDeckBuilder(deck._id)}
-                        >Edit Deck</button>
+                        {addCardToList && (
+                          <button className="add-btn" style={{ fontSize: 11 }} onClick={() => { setAddToListId(lists[0]?.id || CREATE_NEW_LIST_VALUE); setNewListInput(''); setAddToListTarget({ deck }); }}>Add to list</button>
+                        )}
                         <button className="btn-cancel" onClick={() => removeDeck(deck._id)}>Delete</button>
                       </div>
                     </div>
@@ -2254,6 +2374,57 @@ function DeckBuilderTab({ showToast }) {
               </div>
               <div className="modal-actions">
                 <button className="btn-cancel" onClick={() => setDeckBrowserAction('')}>Close</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {deleteDeckTarget && (
+          <div className="overlay" onClick={(event) => event.target === event.currentTarget && setDeleteDeckTarget(null)}>
+            <div className="modal" style={{ maxWidth: 420 }}>
+              <h2>Delete Deck</h2>
+              <p style={{ color: 'var(--text2)', marginBottom: 20 }}>
+                Are you sure you want to delete <strong style={{ color: 'var(--text)' }}>{deleteDeckTarget.name}</strong>? You'll have a few seconds to undo after confirming.
+              </p>
+              <div className="modal-actions">
+                <button className="btn-cancel" onClick={() => setDeleteDeckTarget(null)}>Cancel</button>
+                <button className="add-btn" style={{ background: 'var(--red, #c0392b)', borderColor: 'var(--red, #c0392b)' }} onClick={confirmRemoveDeck}>Delete</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {addToListTarget && (
+          <div className="overlay" onClick={(event) => event.target === event.currentTarget && setAddToListTarget(null)}>
+            <div className="modal" style={{ maxWidth: 420 }}>
+              <h2>Add Deck to List</h2>
+              <p style={{ color: 'var(--text2)', marginBottom: 14 }}>
+                Choose a list to add <strong style={{ color: 'var(--text)' }}>{addToListTarget.deck.name || 'this deck'}</strong>'s cards to, or create a new one.
+              </p>
+              <select
+                className="search-input"
+                style={{ width: '100%', marginBottom: 12 }}
+                value={addToListId}
+                onChange={(event) => setAddToListId(event.target.value)}
+              >
+                <option value="">Select list…</option>
+                {lists.map((l) => React.createElement('option', { key: l.id, value: l.id }, (l.isWishlist ? '★ ' : '') + l.name))}
+                {createList && <option value={CREATE_NEW_LIST_VALUE}>+ Create new list…</option>}
+              </select>
+              {addToListId === CREATE_NEW_LIST_VALUE && (
+                <input
+                  className="search-input"
+                  style={{ width: '100%', marginBottom: 16 }}
+                  placeholder="New list name"
+                  value={newListInput}
+                  onChange={(event) => setNewListInput(event.target.value)}
+                />
+              )}
+              <div className="modal-actions">
+                <button className="btn-cancel" onClick={() => setAddToListTarget(null)}>Cancel</button>
+                <button className="add-btn" onClick={confirmAddDeckToList} disabled={!addToListId || addToListBusy || newListCreating || (addToListId === CREATE_NEW_LIST_VALUE && !String(newListInput || '').trim())}>
+                  {addToListBusy ? 'Adding…' : 'Add to list'}
+                </button>
               </div>
             </div>
           </div>
@@ -2418,7 +2589,7 @@ function DeckBuilderTab({ showToast }) {
               style={{ marginBottom: 10 }}
             />
             {loadingAvailableCards && <div className="loading-ring" style={{ marginTop: 8 }} />}
-            {!loadingAvailableCards && filteredCards.length > 0 && (
+            {filteredCards.length > 0 && (
               <div className="card-grid deckbuilder-card-grid">
                 {filteredCards.map((card, index) => renderCardTile(card, index, 1))}
               </div>
@@ -2451,10 +2622,59 @@ function DeckBuilderTab({ showToast }) {
                   <button className="add-btn" onClick={() => exportDeck('json')} disabled={!selectedDeck}>Export JSON</button>
                   <button className="add-btn" onClick={() => exportDeck('text')} disabled={!selectedDeck}>Export Text</button>
                 </div>
+                {lists.length > 0 && addCardToList && (
+                  React.createElement(React.Fragment, null,
+                    React.createElement('div', { style: { marginTop: 12, fontSize: 11, color: 'var(--text3)', fontWeight: 600, marginBottom: 4 } }, 'Add deck cards to a collection / wishlist'),
+                    React.createElement('div', { style: { display: 'flex', gap: 8, alignItems: 'center' } },
+                      React.createElement('select', {
+                        className: 'search-input',
+                        style: { flex: 1 },
+                        value: exportToListId,
+                        onChange: (event) => setExportToListId(event.target.value),
+                      },
+                        React.createElement('option', { value: '' }, 'Select list\u2026'),
+                        lists.map((l) => React.createElement('option', { key: l.id, value: l.id }, (l.isWishlist ? '\u2605 ' : '') + l.name))
+                      ),
+                      React.createElement('button', {
+                        className: 'add-btn',
+                        onClick: exportDeckToList,
+                        disabled: !selectedDeck || !exportToListId || exportingToList,
+                      }, exportingToList ? 'Adding\u2026' : 'Add to list')
+                    )
+                  )
+                )}
               </section>
               <section className="deckbuilder-modal-card">
                 <div className="deckbuilder-modal-title">Import</div>
-                <p className="deckbuilder-modal-copy">Paste exported deck content and import it as a new deck.</p>
+                {selectedDeck && (
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+                    {[
+                      { value: 'new', label: 'New deck' },
+                      { value: 'add', label: 'Add to current' },
+                      { value: 'replace', label: 'Replace current' },
+                    ].map(({ value, label }) => (
+                      <button
+                        key={value}
+                        onClick={() => setImportMode(value)}
+                        style={{
+                          flex: 1, padding: '6px 0', fontSize: 11, fontWeight: 600,
+                          borderRadius: 'var(--r)',
+                          border: `1px solid ${importMode === value ? 'var(--gold2)' : 'var(--border)'}`,
+                          background: importMode === value ? 'var(--bg3)' : 'var(--bg2)',
+                          color: importMode === value ? 'var(--gold2)' : 'var(--text2)',
+                          cursor: 'pointer',
+                        }}
+                      >{label}</button>
+                    ))}
+                  </div>
+                )}
+                <p className="deckbuilder-modal-copy">
+                  {importMode === 'add' && selectedDeck
+                    ? `Cards will be merged into "${selectedDeck.name}".`
+                    : importMode === 'replace' && selectedDeck
+                      ? `All cards in "${selectedDeck.name}" will be replaced.`
+                      : 'Paste exported deck content and import it as a new deck.'}
+                </p>
                 <textarea className="search-input" style={{ minHeight: 90, width: '100%' }} placeholder="Paste JSON deck export" value={importJson} onChange={(event) => setImportJson(event.target.value)} />
                 <button className="add-btn" style={{ marginTop: 8 }} onClick={() => importDeck('json')} disabled={!String(importJson || '').trim()}>Import JSON</button>
                 <textarea className="search-input" style={{ minHeight: 90, width: '100%', marginTop: 8 }} placeholder="Paste text list (e.g. 4 Nami [op01-016])" value={importText} onChange={(event) => setImportText(event.target.value)} />
@@ -2463,6 +2683,57 @@ function DeckBuilderTab({ showToast }) {
             </div>
             <div className="modal-actions">
               <button className="btn-cancel" onClick={() => setTransferModalOpen(false)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteDeckTarget && (
+        <div className="overlay" onClick={(event) => event.target === event.currentTarget && setDeleteDeckTarget(null)}>
+          <div className="modal" style={{ maxWidth: 420 }}>
+            <h2>Delete Deck</h2>
+            <p style={{ color: 'var(--text2)', marginBottom: 20 }}>
+              Are you sure you want to delete <strong style={{ color: 'var(--text)' }}>{deleteDeckTarget.name}</strong>? You'll have a few seconds to undo after confirming.
+            </p>
+            <div className="modal-actions">
+              <button className="btn-cancel" onClick={() => setDeleteDeckTarget(null)}>Cancel</button>
+              <button className="add-btn" style={{ background: 'var(--red, #c0392b)', borderColor: 'var(--red, #c0392b)' }} onClick={confirmRemoveDeck}>Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {addToListTarget && (
+        <div className="overlay" onClick={(event) => event.target === event.currentTarget && setAddToListTarget(null)}>
+          <div className="modal" style={{ maxWidth: 420 }}>
+            <h2>Add Deck to List</h2>
+            <p style={{ color: 'var(--text2)', marginBottom: 14 }}>
+              Choose a list to add <strong style={{ color: 'var(--text)' }}>{addToListTarget.deck.name || 'this deck'}</strong>'s cards to, or create a new one.
+            </p>
+            <select
+              className="search-input"
+              style={{ width: '100%', marginBottom: 12 }}
+              value={addToListId}
+              onChange={(event) => setAddToListId(event.target.value)}
+            >
+              <option value="">Select list…</option>
+              {lists.map((l) => React.createElement('option', { key: l.id, value: l.id }, (l.isWishlist ? '★ ' : '') + l.name))}
+              {createList && <option value={CREATE_NEW_LIST_VALUE}>+ Create new list…</option>}
+            </select>
+            {addToListId === CREATE_NEW_LIST_VALUE && (
+              <input
+                className="search-input"
+                style={{ width: '100%', marginBottom: 16 }}
+                placeholder="New list name"
+                value={newListInput}
+                onChange={(event) => setNewListInput(event.target.value)}
+              />
+            )}
+            <div className="modal-actions">
+              <button className="btn-cancel" onClick={() => setAddToListTarget(null)}>Cancel</button>
+              <button className="add-btn" onClick={confirmAddDeckToList} disabled={!addToListId || addToListBusy || newListCreating || (addToListId === CREATE_NEW_LIST_VALUE && !String(newListInput || '').trim())}>
+                {addToListBusy ? 'Adding…' : 'Add to list'}
+              </button>
             </div>
           </div>
         </div>
@@ -2501,7 +2772,24 @@ function DeckBuilderTab({ showToast }) {
             <div style={{ display: 'grid', gap: 10 }}>
               <div>
                 <label style={{ fontSize: 12, color: 'var(--text2)', fontWeight: 600, display: 'block', marginBottom: 4 }}>Name</label>
-                <input className="search-input" style={{ width: '100%' }} value={selectedDeck?.name || ''} onChange={(event) => patchDeck({ name: event.target.value })} />
+                <input
+                  className="search-input"
+                  style={{ width: '100%' }}
+                  value={editDeckName}
+                  onChange={(event) => {
+                    const name = event.target.value;
+                    setEditDeckName(name);
+                    if (deckNameDebounceRef.current) clearTimeout(deckNameDebounceRef.current);
+                    deckNameDebounceRef.current = setTimeout(() => { patchDeck({ name }); }, 600);
+                  }}
+                  onBlur={() => {
+                    if (deckNameDebounceRef.current) {
+                      clearTimeout(deckNameDebounceRef.current);
+                      deckNameDebounceRef.current = null;
+                    }
+                    patchDeck({ name: editDeckName });
+                  }}
+                />
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div>

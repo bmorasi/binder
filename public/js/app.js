@@ -265,6 +265,7 @@ function App() {
           message: 'Scan complete.',
           error: '',
           detections,
+          bestConfidence: response?.bestConfidence || 0,
         };
       });
     } catch (err) {
@@ -1040,7 +1041,7 @@ function App() {
         />
       )}
       {tab === 'decks' && (
-        <DeckBuilderTab showToast={showToast} />
+        <DeckBuilderTab showToast={showToast} lists={lists} addCardToList={addCardToList} createList={createListByName} />
       )}
 
       {tab === 'scanner' && !authUser && authReady && (

@@ -898,7 +898,6 @@ function scheduleSetListPrewarm() {
         });
         if (Array.isArray(sets) && sets.length) {
           setSetListCache(cacheKey, sets);
-          console.log(`[sets] prewarm game=${target.game} lang=${target.langUpper} total=${sets.length}`);
         }
       } catch (err) {
         console.warn(`[sets] prewarm failed game=${target.game} lang=${target.langUpper}: ${err.message}`);
@@ -2710,7 +2709,7 @@ router.get("/api/search-card", async (req, res) => {
 
 router.post("/api/scan-card", upload.single("image"), async (req, res) => {
   // ── Daily scan limit check ──────────────────────────────────────────────
-  const { enforceScanLimit } = require('../lib/scanLimit');
+  const { enforceScanLimit, refundScanLimit } = require('../lib/scanLimit');
   const scanCheck = await enforceScanLimit(req.clientId);
   if (!scanCheck.allowed) {
     return res.status(402).json({ error: scanCheck.reason });
@@ -2797,6 +2796,15 @@ router.post("/api/scan-card", upload.single("image"), async (req, res) => {
     }));
 
     const primary = detections[0] || { matches: [], effectiveQueries: [] };
+
+    // If no match across all detections has confidence >= 75%, refund the scan use.
+    const hasHighConfidence = detections.some((d) =>
+      Array.isArray(d.matches) && d.matches.some((m) => (m.confidence || 0) >= 0.75)
+    );
+    if (!hasHighConfidence) {
+      refundScanLimit(req.clientId).catch(() => {});
+    }
+
     res.json({
       source: "vision", detections,
       game: detections[0]?.extracted?.game || game || "all",
@@ -2867,22 +2875,18 @@ router.get("/api/sets", async (req, res) => {
       return res.json(cachedSets);
     }
     setListCache.delete(cacheKey);
-    console.log(`[sets] evicted incomplete cache game=${game} lang=${langUpper} sort=${sort} query=${query}`);
   }
 
   try {
     const catalogSets = await loadSetsForResponse({ game, langUpper, sort, query });
     if (catalogSets.length) {
-      console.log(`[sets] catalog hit game=${game} lang=${langUpper} sort=${sort} query=${query} total=${catalogSets.length}`);
       if (!pokemonGame || hasCompletePokemonSetData(catalogSets)) {
         setSetListCache(cacheKey, catalogSets);
       } else {
-        console.log(`[sets] skipped cache for incomplete catalog payload game=${game} lang=${langUpper}`);
       }
       return res.json(catalogSets);
     }
     if (CATALOG_SET_READS_ENABLED) {
-      console.log(`[sets] catalog miss game=${game}; falling back to provider APIs`);
     }
 
     let sets = [];
@@ -2979,7 +2983,6 @@ router.get("/api/sets", async (req, res) => {
     if (!pokemonGame || hasCompletePokemonSetData(sets)) {
       setSetListCache(cacheKey, sets);
     } else {
-      console.log(`[sets] skipped cache for incomplete provider payload game=${game} lang=${langUpper}`);
     }
     res.json(sets);
   } catch (err) {
@@ -3009,10 +3012,8 @@ router.get("/api/set-cards", async (req, res) => {
             catalogCards = await enrichOnePieceStarterDeckColors(catalogCards, setRefNormalized);
           }
         }
-        console.log(`[set-cards] catalog hit game=${game} setCode=${setRef} lang=${langUpper} cards=${catalogCards.length}`);
         return res.json(catalogCards);
       }
-      console.log(`[set-cards] catalog miss game=${game} setCode=${setRef}; falling back to provider APIs`);
     }
 
     let cards = [];

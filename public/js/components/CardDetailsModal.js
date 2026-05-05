@@ -32,60 +32,7 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
-  // Riftbound symbol mappings for rendering
-  const RIFTBOUND_SYMBOLS = {
-    ':rb_energy_0:':  { label: '0 Energy' },
-    ':rb_energy_1:':  { label: '1 Energy' },
-    ':rb_energy_2:':  { label: '2 Energy' },
-    ':rb_energy_3:':  { label: '3 Energy' },
-    ':rb_energy_4:':  { label: '4 Energy' },
-    ':rb_energy_5:':  { label: '5 Energy' },
-    ':rb_energy_6:':  { label: '6 Energy' },
-    ':rb_energy_7:':  { label: '7 Energy' },
-    ':rb_energy_8:':  { label: '8 Energy' },
-    ':rb_energy_9:':  { label: '9 Energy' },
-    ':rb_energy_10:': { label: '10 Energy' },
-    ':rb_energy_11:': { label: '11 Energy' },
-    ':rb_energy_12:': { label: '12 Energy' },
-    ':rb_rune_rainbow:': { label: 'Rune' },
-    ':rb_rune_fury:':    { label: 'Fury Rune' },
-    ':rb_rune_mind:':    { label: 'Mind Rune' },
-    ':rb_rune_order:':   { label: 'Order Rune' },
-    ':rb_rune_chaos:':   { label: 'Chaos Rune' },
-    ':rb_rune_calm:':    { label: 'Calm Rune' },
-    ':rb_rune_body:':    { label: 'Body Rune' },
-    ':rb_might:':   { label: 'Might' },
-    ':rb_exhaust:': { label: 'Exhaust' },
-  };
-
-  const renderRiftboundSymbols = (text) => {
-    if (!text || typeof text !== 'string') return text;
-    const tokenRegex = /:rb_[a-z0-9_]+:/g;
-    const parts = [];
-    let lastIndex = 0;
-    let match;
-    while ((match = tokenRegex.exec(text)) !== null) {
-      if (match.index > lastIndex) parts.push(text.slice(lastIndex, match.index));
-      const token = match[0];
-      const key = token.slice(1, -1);
-      const sym = RIFTBOUND_SYMBOLS[token];
-      if (sym) {
-        parts.push(React.createElement('img', {
-          key: key + '-' + match.index,
-          src: '/images/riftbound-symbols/' + key + '.svg',
-          alt: sym.label,
-          title: sym.label,
-          className: 'rb-symbol-img',
-          style: { width: '1.1em', height: '1.1em', verticalAlign: 'middle', display: 'inline-block', margin: '0 1px' },
-        }));
-      } else {
-        parts.push(token);
-      }
-      lastIndex = tokenRegex.lastIndex;
-    }
-    if (lastIndex < text.length) parts.push(text.slice(lastIndex));
-    return parts.length ? parts : text;
-  };
+  // Riftbound symbol rendering is provided by the global renderRiftboundSymbols() in cardUtils.js
   const extractDescriptionText = (value, depth = 0) => {
     if (depth > 5 || value == null) return '';
     if (typeof value === 'number' || typeof value === 'boolean') return String(value);
@@ -112,8 +59,9 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
     if ((raw.startsWith('{') && raw.endsWith('}')) || (raw.startsWith('[') && raw.endsWith(']'))) {
       try {
         const parsed = JSON.parse(raw);
-        const extracted = extractDescriptionText(parsed, depth + 1);
-        if (extracted) return extracted;
+        // Always return the extracted result (even empty) — never fall through
+        // to rendering the raw JSON string as plain text.
+        return extractDescriptionText(parsed, depth + 1);
       } catch {
         // Fall through to HTML/text handling.
       }
@@ -820,7 +768,7 @@ function chooseBestEnrichedCard(target, results) {
         {description ? (
           <div className="card-details-notes">
             <div className="card-details-label">Description</div>
-            <div className="card-details-value">{card.game === 'Riftbound' ? renderRiftboundSymbols(description) : description}</div>
+            <div className="card-details-value">{(String(card.game || '').trim().toLowerCase() === 'riftbound' || /:rb_[a-z0-9_]+:/i.test(String(description || ''))) ? renderRiftboundSymbols(description) : description}</div>
           </div>
         ) : null}
 
