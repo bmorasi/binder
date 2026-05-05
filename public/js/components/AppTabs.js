@@ -18,7 +18,7 @@ function AppTabs({ tab, setTab, listCount, friendRequestCount = 0, socialBadge =
         Search
       </button>
       <button className={`tab${tab === 'socials' ? ' active' : ''}`} onClick={() => setTab('socials')}>
-        ♦ Socials {badgeCount > 0 && <span className="tab-badge">{badgeCount}</span>}
+        Socials {badgeCount > 0 && <span className="tab-badge">{badgeCount}</span>}
       </button>
     </div>
   );
