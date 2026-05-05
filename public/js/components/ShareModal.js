@@ -10,7 +10,7 @@ function ShareModal({ listName, listId, itemCount, onClose, profile, manualLists
 
   async function generate() {
     if (!isLive && !isProfile && !itemCount) {
-      alert('This list is empty. Add cards before creating a snapshot share.');
+      setErr('This list is empty. Add cards before creating a snapshot share.');
       return;
     }
     setLoading(true); setErr('');

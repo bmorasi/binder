@@ -130,6 +130,10 @@ const API = {
     method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({ ...payload, userId: CLIENT_ID }),
   }),
+  importDeckInto: (id, payload = {}) => requestJson(`/api/decks/${encodeURIComponent(id)}/import`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ ...payload, userId: CLIENT_ID }),
+  }),
   createDeckShare: (id) => requestJson(`/api/decks/${encodeURIComponent(id)}/share`, {
     method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({ userId: CLIENT_ID }),

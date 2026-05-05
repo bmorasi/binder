@@ -1064,7 +1064,8 @@ router.patch("/api/decks/:id/cards/:cardEntryId", async (req, res) => {
   if (req.body?.quantity != null) {
     const nextQuantity = Math.max(1, Math.floor(Number(req.body.quantity) || 1));
     const maxCopies = getPerCardLimit(getDeckRules(deck.game, deck.format), cardEntry);
-    if (nextQuantity > maxCopies) {
+    // Allow decrements even if the card is already over the limit; only block increases beyond the limit
+    if (nextQuantity > maxCopies && nextQuantity >= cardEntry.quantity) {
       return res.status(400).json({ error: `This card exceeds the copy limit for this deck (${maxCopies}).` });
     }
     cardEntry.quantity = nextQuantity;
@@ -1162,6 +1163,45 @@ router.get("/api/decks/:id/export", async (req, res) => {
     filename: `${String(deck.name || "deck").replace(/[^a-z0-9-_]+/gi, "-").toLowerCase() || "deck"}.json`,
     content: JSON.stringify(payload, null, 2),
   });
+});
+
+router.post("/api/decks/:id/import", async (req, res) => {
+  const userId = resolveUserId(req);
+  if (!userId) return res.status(400).json({ error: "Missing userId" });
+
+  const deck = await Deck.findOne({ _id: req.params.id, userId });
+  if (!deck) return res.status(404).json({ error: "Deck not found" });
+
+  const mode = String(req.body?.mode || "merge").toLowerCase(); // 'merge' | 'replace'
+  const importFormat = String(req.body?.format || "json").toLowerCase();
+
+  let incomingCards = [];
+  if (importFormat === "text" || importFormat === "txt") {
+    incomingCards = parseDeckText(String(req.body?.content || ""));
+  } else {
+    const raw = req.body?.content;
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : (raw || {});
+    incomingCards = Array.isArray(parsed.cards) ? parsed.cards.map(sanitizeDeckCard) : [];
+  }
+
+  if (mode === "replace") {
+    deck.cards = [];
+  }
+
+  for (const incoming of incomingCards) {
+    const identity = deckCardIdentity(incoming);
+    const existing = deck.cards.find((c) => deckCardIdentity(c) === identity);
+    if (existing) {
+      existing.quantity = mode === "replace"
+        ? incoming.quantity
+        : Math.max(1, Number(existing.quantity || 1) + Number(incoming.quantity || 1));
+    } else {
+      deck.cards.push(sanitizeDeckCard(incoming));
+    }
+  }
+
+  await deck.save();
+  res.json(decorateDeck(deck));
 });
 
 router.post("/api/decks/import", async (req, res) => {

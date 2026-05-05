@@ -1,5 +1,5 @@
 function DeckBuilderTab({ showToast }) {
-  const { useEffect, useMemo, useState } = React;
+  const { useEffect, useMemo, useRef, useState } = React;
   const [decks, setDecks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -15,12 +15,15 @@ function DeckBuilderTab({ showToast }) {
   const [addQuantity, setAddQuantity] = useState('1');
   const [importText, setImportText] = useState('');
   const [importJson, setImportJson] = useState('');
+  const [importMode, setImportMode] = useState('new'); // 'new' | 'add' | 'replace'
   const [shareCodeInput, setShareCodeInput] = useState('');
   const [sharedDeck, setSharedDeck] = useState(null);
   const [sharedCopying, setSharedCopying] = useState(false);
   const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [deckEditModalOpen, setDeckEditModalOpen] = useState(false);
+  const [editDeckName, setEditDeckName] = useState('');
+  const deckNameDebounceRef = useRef(null);
   const [detailCard, setDetailCard] = useState(null);
   const [detailEnriched, setDetailEnriched] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -407,6 +410,15 @@ function DeckBuilderTab({ showToast }) {
     }
   }
 
+  // Keep editDeckName in sync when a different deck is selected
+  useEffect(() => {
+    setEditDeckName(selectedDeck?.name || '');
+    if (deckNameDebounceRef.current) {
+      clearTimeout(deckNameDebounceRef.current);
+      deckNameDebounceRef.current = null;
+    }
+  }, [selectedDeck?._id]);
+
   async function markDeckOpened(deckId) {
     const id = String(deckId || '');
     if (!id) return;
@@ -613,18 +625,30 @@ function DeckBuilderTab({ showToast }) {
   async function importDeck(format) {
     try {
       const content = format === 'json' ? importJson : importText;
-      const created = await API.importDeck({
-        format,
-        game: newDeckGame,
-        deckFormat: newDeckFormat,
-        name: `${newDeckName || 'Imported Deck'} (${format.toUpperCase()})`,
-        content,
-      });
-      setDecks((prev) => [created, ...prev]);
-      setSelectedDeckId(String(created?._id || ''));
-      setImportJson('');
-      setImportText('');
-      showToast && showToast('Deck imported.');
+      if ((importMode === 'add' || importMode === 'replace') && selectedDeck) {
+        const updated = await API.importDeckInto(selectedDeck._id, {
+          format,
+          mode: importMode,
+          content,
+        });
+        setDecks((prev) => prev.map((deck) => String(deck._id || '') === String(updated._id || '') ? updated : deck));
+        setImportJson('');
+        setImportText('');
+        showToast && showToast(importMode === 'replace' ? 'Deck replaced.' : 'Cards added to deck.');
+      } else {
+        const created = await API.importDeck({
+          format,
+          game: newDeckGame,
+          deckFormat: newDeckFormat,
+          name: `${newDeckName || 'Imported Deck'} (${format.toUpperCase()})`,
+          content,
+        });
+        setDecks((prev) => [created, ...prev]);
+        setSelectedDeckId(String(created?._id || ''));
+        setImportJson('');
+        setImportText('');
+        showToast && showToast('Deck imported.');
+      }
     } catch (err) {
       showToast && showToast(err?.message || 'Could not import deck.', true);
     }
@@ -634,18 +658,17 @@ function DeckBuilderTab({ showToast }) {
     if (!selectedDeck) return;
     try {
       const shared = await API.createDeckShare(selectedDeck._id);
-      const fullLink = `${window.location.origin}/api/deck-share/${shared.code}`;
       if (navigator?.clipboard?.writeText) {
-        await navigator.clipboard.writeText(fullLink);
+        await navigator.clipboard.writeText(shared.code);
       } else {
         const input = document.createElement('input');
-        input.value = fullLink;
+        input.value = shared.code;
         document.body.appendChild(input);
         input.select();
         document.execCommand('copy');
         input.remove();
       }
-      showToast && showToast(`Deck share link copied (${shared.code}).`);
+      showToast && showToast(`Deck share code copied: ${shared.code}`);
     } catch (err) {
       showToast && showToast(err?.message || 'Could not create share link.', true);
     }
@@ -1012,8 +1035,9 @@ function DeckBuilderTab({ showToast }) {
     if ((raw.startsWith('{') && raw.endsWith('}')) || (raw.startsWith('[') && raw.endsWith(']'))) {
       try {
         const parsed = JSON.parse(raw);
-        const extracted = extractDescriptionText(parsed, depth + 1);
-        if (extracted) return extracted;
+        // Always return the extracted result (even empty) — never fall through
+        // to rendering the raw JSON string as plain text.
+        return extractDescriptionText(parsed, depth + 1);
       } catch {
         // Fall through to plain text handling.
       }
@@ -1940,7 +1964,9 @@ function DeckBuilderTab({ showToast }) {
               {description && (
                 <div className="card-details-row" style={{ gridColumn: 'span 2' }}>
                   <div className="card-details-label">Effect / Text</div>
-                  <div className="card-details-value" style={{ fontSize: 12, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{description}</div>
+                  <div className="card-details-value" style={{ fontSize: 12, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
+                    {d.game === 'Riftbound' ? renderRiftboundSymbols(description) : description}
+                  </div>
                 </div>
               )}
               {artist && (
@@ -2418,7 +2444,7 @@ function DeckBuilderTab({ showToast }) {
               style={{ marginBottom: 10 }}
             />
             {loadingAvailableCards && <div className="loading-ring" style={{ marginTop: 8 }} />}
-            {!loadingAvailableCards && filteredCards.length > 0 && (
+            {filteredCards.length > 0 && (
               <div className="card-grid deckbuilder-card-grid">
                 {filteredCards.map((card, index) => renderCardTile(card, index, 1))}
               </div>
@@ -2454,7 +2480,35 @@ function DeckBuilderTab({ showToast }) {
               </section>
               <section className="deckbuilder-modal-card">
                 <div className="deckbuilder-modal-title">Import</div>
-                <p className="deckbuilder-modal-copy">Paste exported deck content and import it as a new deck.</p>
+                {selectedDeck && (
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+                    {[
+                      { value: 'new', label: 'New deck' },
+                      { value: 'add', label: 'Add to current' },
+                      { value: 'replace', label: 'Replace current' },
+                    ].map(({ value, label }) => (
+                      <button
+                        key={value}
+                        onClick={() => setImportMode(value)}
+                        style={{
+                          flex: 1, padding: '6px 0', fontSize: 11, fontWeight: 600,
+                          borderRadius: 'var(--r)',
+                          border: `1px solid ${importMode === value ? 'var(--gold2)' : 'var(--border)'}`,
+                          background: importMode === value ? 'var(--bg3)' : 'var(--bg2)',
+                          color: importMode === value ? 'var(--gold2)' : 'var(--text2)',
+                          cursor: 'pointer',
+                        }}
+                      >{label}</button>
+                    ))}
+                  </div>
+                )}
+                <p className="deckbuilder-modal-copy">
+                  {importMode === 'add' && selectedDeck
+                    ? `Cards will be merged into "${selectedDeck.name}".`
+                    : importMode === 'replace' && selectedDeck
+                      ? `All cards in "${selectedDeck.name}" will be replaced.`
+                      : 'Paste exported deck content and import it as a new deck.'}
+                </p>
                 <textarea className="search-input" style={{ minHeight: 90, width: '100%' }} placeholder="Paste JSON deck export" value={importJson} onChange={(event) => setImportJson(event.target.value)} />
                 <button className="add-btn" style={{ marginTop: 8 }} onClick={() => importDeck('json')} disabled={!String(importJson || '').trim()}>Import JSON</button>
                 <textarea className="search-input" style={{ minHeight: 90, width: '100%', marginTop: 8 }} placeholder="Paste text list (e.g. 4 Nami [op01-016])" value={importText} onChange={(event) => setImportText(event.target.value)} />
@@ -2501,7 +2555,24 @@ function DeckBuilderTab({ showToast }) {
             <div style={{ display: 'grid', gap: 10 }}>
               <div>
                 <label style={{ fontSize: 12, color: 'var(--text2)', fontWeight: 600, display: 'block', marginBottom: 4 }}>Name</label>
-                <input className="search-input" style={{ width: '100%' }} value={selectedDeck?.name || ''} onChange={(event) => patchDeck({ name: event.target.value })} />
+                <input
+                  className="search-input"
+                  style={{ width: '100%' }}
+                  value={editDeckName}
+                  onChange={(event) => {
+                    const name = event.target.value;
+                    setEditDeckName(name);
+                    if (deckNameDebounceRef.current) clearTimeout(deckNameDebounceRef.current);
+                    deckNameDebounceRef.current = setTimeout(() => { patchDeck({ name }); }, 600);
+                  }}
+                  onBlur={() => {
+                    if (deckNameDebounceRef.current) {
+                      clearTimeout(deckNameDebounceRef.current);
+                      deckNameDebounceRef.current = null;
+                    }
+                    patchDeck({ name: editDeckName });
+                  }}
+                />
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div>
