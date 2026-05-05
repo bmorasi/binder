@@ -54,7 +54,11 @@ function ScannerTab({
     if (scanStatus !== 'complete') return;
     if (!scanTask?.id || scanTask.id === lastCompletedScanId) return;
     setLastCompletedScanId(scanTask.id);
-    setScansUsedToday(prev => Math.min(prev + 1, scansLimit));
+    // Only count the scan against the limit if at least one result met the confidence threshold.
+    // The server also refunds the use when no high-confidence results are found.
+    if ((scanTask.bestConfidence || 0) >= 0.75) {
+      setScansUsedToday(prev => Math.min(prev + 1, scansLimit));
+    }
   }, [scanStatus, scanTask, lastCompletedScanId, scansLimit]);
 
   async function openCamera() {

@@ -273,7 +273,6 @@ router.post("/api/cards", async (req, res) => {
     if (!req.body.userId) return res.status(400).json({ error: "Missing userId" });
     const payload = ensureCardIdentity(req.body);
     const card = await Card.create(payload);
-    console.log(`[cards] POST userId=${req.body.userId} name="${req.body.name}" game=${req.body.game} id=${card._id}`);
     res.status(201).json(card);
   } catch (err) {
     console.error(`[cards] POST error userId=${req.body?.userId}:`, err.message);
@@ -291,7 +290,6 @@ router.put("/api/cards/:id", async (req, res) => {
       { new: true, runValidators: true }
     );
     if (!card) return res.status(404).json({ error: "Card not found" });
-    console.log(`[cards] PUT id=${req.params.id} userId=${req.body.userId} name="${card.name}"`);
     res.json(card);
   } catch (err) {
     console.error(`[cards] PUT error id=${req.params.id}:`, err.message);
@@ -305,7 +303,6 @@ router.delete("/api/cards/:id", async (req, res) => {
     if (!userId) return res.status(400).json({ error: "Missing userId" });
     const card = await Card.findOneAndDelete({ _id: req.params.id, userId });
     if (!card) return res.status(404).json({ error: "Card not found" });
-    console.log(`[cards] DELETE id=${req.params.id} userId=${userId} name="${card.name}"`);
     res.json({ success: true });
   } catch (err) {
     console.error(`[cards] DELETE error id=${req.params.id}:`, err.message);

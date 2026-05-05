@@ -768,7 +768,7 @@ function chooseBestEnrichedCard(target, results) {
         {description ? (
           <div className="card-details-notes">
             <div className="card-details-label">Description</div>
-            <div className="card-details-value">{card.game === 'Riftbound' ? renderRiftboundSymbols(description) : description}</div>
+            <div className="card-details-value">{(String(card.game || '').trim().toLowerCase() === 'riftbound' || /:rb_[a-z0-9_]+:/i.test(String(description || ''))) ? renderRiftboundSymbols(description) : description}</div>
           </div>
         ) : null}
 

@@ -31,10 +31,16 @@ const RIFTBOUND_SYMBOLS: Record<string, string> = {
   ':rb_energy_3:': '③',
   ':rb_energy_4:': '④',
   ':rb_energy_5:': '⑤',
+  ':rb_energy_6:': '⑥',
+  ':rb_energy_7:': '⑦',
+  ':rb_energy_8:': '⑧',
+  ':rb_energy_9:': '⑨',
+  ':rb_energy_10:': '⑩',
+  ':rb_energy_11:': '⑪',
+  ':rb_energy_12:': '⑫',
   ':rb_rune_rainbow:': '◇',
   ':rb_rune_fury:': '⚡',
   ':rb_rune_mind:': '🧠',
-  ':rb_rune_order:': '⚖',
   ':rb_rune_chaos:': '⚛',
   ':rb_rune_calm:': '☮',
   ':rb_rune_body:': '❤',
@@ -330,7 +336,7 @@ export default function CardDetailsScreen() {
         {description ? (
           <View style={styles.descriptionWrap}>
             <Text style={styles.label}>Description</Text>
-            <Text style={styles.value}>{String(params.game || '') === 'Riftbound' ? renderRiftboundSymbols(description) : description}</Text>
+            <Text style={styles.value}>{(String(params.game || '').trim().toLowerCase() === 'riftbound' || /:rb_[a-z0-9_]+:/i.test(String(description || ''))) ? renderRiftboundSymbols(description) : description}</Text>
           </View>
         ) : null}
       </ScrollView>
