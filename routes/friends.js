@@ -100,8 +100,8 @@ router.get("/api/friends", async (req, res) => {
 
 router.get("/api/friends/requests", async (req, res) => {
   try {
-    const userId = String(req.query.userId || "");
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
     const [incoming, outgoing] = await Promise.all([
       FriendRequest.find({ toUserId:   userId, status: "pending" }).sort({ createdAt: -1 }).lean(),
       FriendRequest.find({ fromUserId: userId, status: "pending" }).sort({ createdAt: -1 }).lean(),
