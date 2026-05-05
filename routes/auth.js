@@ -6,7 +6,6 @@
 "use strict";
 
 const { Router } = require("express");
-const jwt = require("jsonwebtoken");
 const { requireAuth, AUTH_COOKIE_NAME, verifyJwt } = require("../lib/auth");
 
 const router = Router();
