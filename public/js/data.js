@@ -79,6 +79,14 @@ async function requestJson(url, options = {}) {
   // JSON bodies keep whatever the caller set.
   const headers = new Headers(opts.headers || {});
   if (!headers.has('X-Client-Id') && CLIENT_ID) headers.set('X-Client-Id', CLIENT_ID);
+  // Attach Bearer token when available so auth works even when the HttpOnly
+  // session cookie is not sent (e.g. SameSite=Strict on mobile browsers).
+  if (!headers.has('Authorization') && window.__supabaseClient) {
+    try {
+      const { data: { session } } = await window.__supabaseClient.auth.getSession();
+      if (session?.access_token) headers.set('Authorization', `Bearer ${session.access_token}`);
+    } catch {}
+  }
   opts.headers = headers;
   const res = await fetch(url, opts);
   const data = await res.json().catch(() => null);
@@ -193,7 +201,7 @@ const API = {
     form.append('lang', lang);
     return requestJson('/api/scan-card', { method: 'POST', body: form });
   },
-  scanCardWithProgress: (file, game = '', lang = 'EN', onProgress) => new Promise((resolve, reject) => {
+  scanCardWithProgress: (file, game = '', lang = 'EN', onProgress) => new Promise(async (resolve, reject) => {
     const form = new FormData();
     form.append('image', file);
     if (game) form.append('game', game);
@@ -202,6 +210,11 @@ const API = {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/scan-card', true);
     if (CLIENT_ID) xhr.setRequestHeader('X-Client-Id', CLIENT_ID);
+    // Attach Bearer token for mobile browsers where SameSite=Strict cookies may not be sent.
+    try {
+      const { data: { session } } = await (window.__supabaseClient?.auth.getSession() || Promise.resolve({ data: {} }));
+      if (session?.access_token) xhr.setRequestHeader('Authorization', `Bearer ${session.access_token}`);
+    } catch {}
 
     if (typeof onProgress === 'function') {
       xhr.upload.onprogress = (event) => {
