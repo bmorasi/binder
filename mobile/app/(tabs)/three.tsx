@@ -13,7 +13,7 @@ const CARDMARKET_GAME_PATH: Record<string, string> = {
   MTG: 'Magic',
   'PokÃ©mon': 'Pokemon',
   Lorcana: 'Lorcana',
-  Riftbound: 'riftbound',
+  Riftbound: 'Riftbound',
   'One Piece': 'OnePiece',
 };
 

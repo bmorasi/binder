@@ -49,7 +49,7 @@ function ListsTab({
   const selectedListObj = lists.find(l => l.id === activeList);
   const selectedListName = selectedListObj?.name || activeList;
   const listCardCount = lists.length > 0 && activeList 
-    ? lists.find(l => l.id === activeList)?.cardCount || 0 
+    ? lists.find(l => l.id === activeList)?.totalCopyCount || 0 
     : 0;
 
   return (
@@ -83,7 +83,8 @@ function ListsTab({
                 {lists
                   .filter(list => !search || list.name.toLowerCase().includes(search.toLowerCase()))
                   .map(list => {
-                    const cardsInList = list.cardCount || 0;
+                    const uniqueCardsInList = list.uniqueCardCount || list.cardCount || 0;
+                    const totalCopiesInList = list.totalCopyCount || 0;
                     const hasLogo = !!list.logoUrl;
                     return (
                       <div key={list.id} className="list-pill-wrap">
@@ -99,7 +100,7 @@ function ListsTab({
                               : <span className="list-pill-logo-placeholder">♦</span>}
                           </div>
                           <div className="list-pill-title">{list.name}</div>
-                          <div className="list-pill-meta">{cardsInList} card{cardsInList !== 1 ? 's' : ''}</div>
+                          <div className="list-pill-meta">{uniqueCardsInList} unique • {totalCopiesInList} total</div>
                           <div className="list-pill-meta">{list.isWishlist ? 'Wishlist' : 'Collection'}{list.isPrivate ? ' • Private' : ''}</div>
                         </button>
                         <div className="list-pill-settings-wrap">

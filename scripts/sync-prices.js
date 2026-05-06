@@ -38,6 +38,47 @@ function normalizePokemonApiId(value) {
   return String(value || '').trim().split('@')[0].split('|')[0].trim();
 }
 
+let tcgplayerTokenCache = { accessToken: '', expiresAt: 0 };
+
+async function getOptionalTcgplayerToken() {
+  if (tcgplayerTokenCache.accessToken && tcgplayerTokenCache.expiresAt > Date.now() + 5000) {
+    return tcgplayerTokenCache.accessToken;
+  }
+
+  const publicKey = String(process.env.TCGPLAYER_PUBLIC_KEY || '').trim();
+  const privateKey = String(process.env.TCGPLAYER_PRIVATE_KEY || '').trim();
+  if (!publicKey || !privateKey) return '';
+
+  const body = new URLSearchParams({
+    grant_type: 'client_credentials',
+    client_id: publicKey,
+    client_secret: privateKey,
+  });
+
+  const res = await fetch('https://api.tcgplayer.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`TCGplayer token request failed (${res.status}): ${text || res.statusText}`);
+  }
+
+  const payload = await res.json();
+  const accessToken = String(payload?.access_token || '').trim();
+  const expiresIn = Math.max(30, Number(payload?.expires_in) || 3600);
+  if (!accessToken) throw new Error('TCGplayer token response missing access_token');
+
+  tcgplayerTokenCache = {
+    accessToken,
+    expiresAt: Date.now() + (expiresIn - 10) * 1000,
+  };
+
+  return accessToken;
+}
+
 function resolvePrintingApiId(printing = {}, game = '') {
   const provider = printing?.providerPrintIds || {};
   const candidates = [
@@ -505,18 +546,218 @@ async function buildOnePiecePriceMap(printings, concurrency) {
   return priceMap;
 }
 
+// ── Riftbound helpers ───────────────────────────────────────────────────────
+function resolveRiftboundSetCode(printing = {}) {
+  const metadata = printing?.metadata || {};
+  const candidates = [
+    metadata.appearanceSetCode,
+    metadata.originSetCode,
+    metadata.setCode,
+    metadata.set_id,
+  ];
+
+  for (const candidate of candidates) {
+    const code = String(candidate || '').trim();
+    if (code) return code;
+  }
+  return '';
+}
+
+function getRiftboundPriceKeys(card = {}) {
+  const cardId = String(card.id || card.apiId || card.card_id || '').trim();
+  const collectorNumber = String(card.collector_number || card.number || '').trim();
+  const tcgplayerId = String(card.tcgplayer_id || card.tcgplayerId || '').trim();
+  return Array.from(new Set([cardId, collectorNumber, tcgplayerId].filter(Boolean)));
+}
+
+async function fetchRiftboundSetCards(setCode) {
+  const cards = [];
+  let page = 1;
+
+  while (true) {
+    const url = `https://api.riftcodex.com/cards?set_id=${encodeURIComponent(setCode)}&page=${page}`;
+    const payload = await fetchJson(url, 2);
+    const items = Array.isArray(payload?.items)
+      ? payload.items
+      : (Array.isArray(payload?.data) ? payload.data : []);
+
+    if (!items.length) break;
+    cards.push(...items);
+
+    if (payload?.page && payload?.pages && Number(payload.page) >= Number(payload.pages)) break;
+    page += 1;
+
+    // Safety cap in case upstream pagination metadata is missing.
+    if (page > 100) break;
+  }
+
+  return cards;
+}
+
+function ingestRiftboundCardsIntoPriceMap(cards, priceMap) {
+  let ingested = 0;
+
+  for (const card of cards) {
+    const marketPrice = parsePositiveNumber(card.market_price ?? card.marketPrice);
+    const listPrice = parsePositiveNumber(card.price);
+    const market = marketPrice || listPrice;
+    if (!market) continue;
+
+    const currency = String(card.currency || card.market_price_currency || card.marketPriceCurrency || 'USD').trim().toUpperCase();
+    const result = {
+      source: 'riftcodex',
+      currency,
+      market,
+      details: compactObject({ marketPrice, price: listPrice }),
+    };
+
+    for (const key of getRiftboundPriceKeys(card)) {
+      if (!priceMap.has(key)) priceMap.set(key, result);
+    }
+    ingested += 1;
+  }
+
+  return ingested;
+}
+
+async function fetchTcgplayerPricingByProductIds(productIds = []) {
+  const ids = Array.from(new Set((Array.isArray(productIds) ? productIds : [])
+    .map((value) => String(value || '').trim())
+    .filter(Boolean)));
+  if (!ids.length) return new Map();
+
+  const token = await getOptionalTcgplayerToken();
+  if (!token) return new Map();
+
+  const out = new Map();
+  const chunks = chunkArray(ids, 80);
+
+  for (const chunk of chunks) {
+    const res = await fetch(`https://api.tcgplayer.com/pricing/product/${encodeURIComponent(chunk.join(','))}`, {
+      headers: { Authorization: `bearer ${token}` },
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`TCGplayer pricing request failed (${res.status}): ${text || res.statusText}`);
+    }
+
+    const payload = await res.json();
+    const rows = Array.isArray(payload?.results) ? payload.results : [];
+    const byProduct = new Map();
+
+    for (const row of rows) {
+      const productId = String(row?.productId || '').trim();
+      if (!productId) continue;
+      const market = parsePositiveNumber(row?.marketPrice ?? row?.midPrice ?? row?.lowPrice);
+      if (!market) continue;
+      const candidate = {
+        market,
+        lowPrice: parsePositiveNumber(row?.lowPrice),
+        midPrice: parsePositiveNumber(row?.midPrice),
+      };
+      const existing = byProduct.get(productId);
+      if (!existing || market > existing.market) byProduct.set(productId, candidate);
+    }
+
+    for (const [productId, pricing] of byProduct.entries()) {
+      out.set(productId, pricing);
+    }
+  }
+
+  return out;
+}
+
+async function ingestRiftboundTcgplayerFallback(cards, priceMap) {
+  const productIds = Array.from(new Set((Array.isArray(cards) ? cards : [])
+    .map((card) => String(card?.tcgplayer_id || '').trim())
+    .filter(Boolean)));
+  if (!productIds.length) return { priced: 0, fetched: 0 };
+
+  const pricingByProduct = await fetchTcgplayerPricingByProductIds(productIds);
+  let priced = 0;
+
+  for (const card of cards) {
+    const productId = String(card?.tcgplayer_id || '').trim();
+    if (!productId) continue;
+    const pricing = pricingByProduct.get(productId);
+    if (!pricing?.market) continue;
+
+    const result = {
+      source: 'tcgplayer',
+      currency: 'USD',
+      market: Number(pricing.market),
+      details: compactObject({
+        tcgplayerProductId: Number(productId),
+        marketPrice: pricing.market,
+        lowPrice: pricing.lowPrice,
+        midPrice: pricing.midPrice,
+      }),
+    };
+
+    let attached = false;
+    for (const key of getRiftboundPriceKeys(card)) {
+      if (!priceMap.has(key)) {
+        priceMap.set(key, result);
+        attached = true;
+      }
+    }
+    if (attached) priced += 1;
+  }
+
+  return { priced, fetched: pricingByProduct.size };
+}
+
+async function buildRiftboundPriceMap(printings, concurrency) {
+  const priceMap = new Map();
+  const setCodes = Array.from(new Set(printings.map(resolveRiftboundSetCode).filter(Boolean)));
+  const hasTcgKeys = Boolean(String(process.env.TCGPLAYER_PUBLIC_KEY || '').trim())
+    && Boolean(String(process.env.TCGPLAYER_PRIVATE_KEY || '').trim());
+  if (!hasTcgKeys) {
+    console.warn('[riftbound] TCGPLAYER_PUBLIC_KEY/TCGPLAYER_PRIVATE_KEY not configured; only direct Riftcodex prices will be used.');
+  }
+  let done = 0;
+  const progress = createProgressReporter('[riftbound] Fetching prices:', setCodes.length);
+  progress.render(0);
+
+  await processWithConcurrency(setCodes, Math.min(getConcurrency(concurrency, 8), 8), async (setCode) => {
+    try {
+      const cards = await fetchRiftboundSetCards(setCode);
+      const directCount = ingestRiftboundCardsIntoPriceMap(cards, priceMap);
+      if (directCount === 0 && hasTcgKeys) {
+        try {
+          await ingestRiftboundTcgplayerFallback(cards, priceMap);
+        } catch (err) {
+          console.warn(`[riftbound] TCGplayer fallback failed for ${setCode}: ${err.message}`);
+        }
+      }
+    } catch (err) {
+      console.warn(`[riftbound] Failed set ${setCode}: ${err.message}`);
+    }
+    done += 1;
+    progress.render(done);
+  });
+
+  progress.done();
+  console.log(`[riftbound] Price map: ${priceMap.size} keys across ${setCodes.length} sets`);
+  return priceMap;
+}
+
 // ── Core price sync ──────────────────────────────────────────────────────────
 async function syncGamePrices(db, game, priceMap, config, stats, options = {}) {
   const printingKeys = Array.isArray(options.printingKeys) ? options.printingKeys.filter(Boolean) : [];
   const printingFilter = printingKeys.length ? { game, printingKey: { $in: printingKeys } } : { game };
   const printings = await db.collection('catalog_printings')
-    .find(printingFilter, { projection: { printingKey: 1, providerPrintIds: 1, apiId: 1, externalId: 1 } })
+    .find(printingFilter, { projection: { printingKey: 1, providerPrintIds: 1, apiId: 1, externalId: 1, metadata: 1 } })
     .toArray();
 
   const apiIdByPrintingKey = new Map();
   for (const p of printings) {
     const apiId = resolvePrintingApiId(p, game);
-    if (apiId) apiIdByPrintingKey.set(p.printingKey, apiId);
+    const fallbackRiftboundId = game === 'riftbound'
+      ? String(p?.metadata?.cardSetId || p?.metadata?.localId || '').trim()
+      : '';
+    const matchId = apiId || fallbackRiftboundId;
+    if (matchId) apiIdByPrintingKey.set(p.printingKey, matchId);
   }
 
   const variantFilter = printingKeys.length ? { game, printingKey: { $in: printingKeys } } : { game };
@@ -738,6 +979,13 @@ async function runPriceSyncChunk(options = {}) {
         metadata: printing.metadata || {},
       }));
       priceMap = await buildOnePiecePriceMap(printings, config.concurrency);
+    } else if (game === 'riftbound') {
+      const printings = rows.map((printing) => ({
+        apiId: resolvePrintingApiId(printing, 'riftbound'),
+        printingKey: printing.printingKey,
+        metadata: printing.metadata || {},
+      }));
+      priceMap = await buildRiftboundPriceMap(printings, config.concurrency);
     }
 
     await syncGamePrices(db, game, priceMap, config, stats, {
@@ -821,6 +1069,18 @@ async function run() {
           metadata: p.metadata || {},
         }));
         priceMap = await buildOnePiecePriceMap(printings, config.concurrency);
+      }
+
+      if (game === 'riftbound' && !config.dryRun) {
+        const rows = await db.collection('catalog_printings')
+          .find({ game: 'riftbound' }, { projection: { printingKey: 1, providerPrintIds: 1, apiId: 1, externalId: 1, metadata: 1 } })
+          .toArray();
+        const printings = rows.map(p => ({
+          apiId: resolvePrintingApiId(p, 'riftbound'),
+          printingKey: p.printingKey,
+          metadata: p.metadata || {},
+        }));
+        priceMap = await buildRiftboundPriceMap(printings, config.concurrency);
       }
 
       if (!config.dryRun) {

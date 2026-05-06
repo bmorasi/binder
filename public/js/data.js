@@ -507,7 +507,7 @@ function cmLink(name, game='Pokémon', setCode='') {
     'MTG': 'Magic',
     'Pokémon': 'Pokemon',
     'Lorcana': 'Lorcana',
-    'Riftbound': 'riftbound',
+    'Riftbound': 'Riftbound',
     'One Piece': 'OnePiece'
   };
   const gamePath = gameMap[game] || 'Pokemon';

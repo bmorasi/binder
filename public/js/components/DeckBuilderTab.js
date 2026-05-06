@@ -52,6 +52,9 @@ function DeckBuilderTab({ showToast, lists = [], addCardToList, createList }) {
   const [browseDeckQuery, setBrowseDeckQuery] = useState('');
   const [sharedPreviewTab, setSharedPreviewTab] = useState('cards');
   const [stage, setStage] = useState('selector'); // 'selector' | 'builder'
+  const [deckPickLeaderActive, setDeckPickLeaderActive] = useState(false);
+  const [leaderPickSearchQuery, setLeaderPickSearchQuery] = useState('');
+  const [leaderPickAdding, setLeaderPickAdding] = useState(false);
   const [metaGame, setMetaGame] = useState('');
   const [metaFormat, setMetaFormat] = useState('');
   const [metaSinceDays, setMetaSinceDays] = useState('30');
@@ -78,6 +81,36 @@ function DeckBuilderTab({ showToast, lists = [], addCardToList, createList }) {
   function getKnownFormatsForGame(game) {
     const normalizedGame = String(game || '').trim();
     return KNOWN_FORMATS_BY_GAME[normalizedGame] || ['Standard', 'CUSTOM'];
+  }
+
+  function needsLeaderPick(game, format) {
+    const g = String(game || '').trim();
+    const f = String(format || '').trim();
+    if (g === 'One Piece') return true;
+    if (g === 'Riftbound') return true;
+    if (g === 'MTG' && f === 'Commander') return true;
+    return false;
+  }
+
+  function getLeaderPickLabel(game, format) {
+    const g = String(game || '').trim();
+    const f = String(format || '').trim();
+    if (g === 'One Piece') return 'Leader';
+    if (g === 'Riftbound') return 'Legend';
+    if (g === 'MTG' && f === 'Commander') return 'Commander';
+    return 'Leader';
+  }
+
+  function isLeaderTypeCard(card, game, format) {
+    const g = String(game || '').trim();
+    const f = String(format || '').trim();
+    const typeLine = String(card?.typeLine || '').toLowerCase();
+    if (g === 'One Piece') return typeLine.includes('leader');
+    if (g === 'Riftbound') return typeLine.includes('legend');
+    if (g === 'MTG' && f === 'Commander') {
+      return typeLine.includes('legendary') && (typeLine.includes('creature') || typeLine.includes('planeswalker'));
+    }
+    return false;
   }
 
   const createDeckGameOptions = useMemo(() => Object.keys(KNOWN_FORMATS_BY_GAME), []);
@@ -250,6 +283,7 @@ function DeckBuilderTab({ showToast, lists = [], addCardToList, createList }) {
   useEffect(() => {
     if (stage === 'builder' && !loading && !selectedDeck) {
       setStage('selector');
+      setDeckPickLeaderActive(false);
     }
   }, [stage, loading, selectedDeck]);
 
@@ -401,11 +435,26 @@ function DeckBuilderTab({ showToast, lists = [], addCardToList, createList }) {
       setSelectedDeckId(String(created?._id || ''));
       setDeckBrowserAction('');
       setStage('builder');
+      if (needsLeaderPick(newDeckGame, newDeckFormat)) {
+        setDeckPickLeaderActive(true);
+        setLeaderPickSearchQuery('');
+      }
       showToast && showToast('Deck created.');
     } catch (err) {
       showToast && showToast(err?.message || 'Could not create deck.', true);
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function addLeaderAndProceed(card) {
+    setLeaderPickAdding(true);
+    try {
+      await addCardToDeck(card, 1);
+    } finally {
+      setLeaderPickAdding(false);
+      setDeckPickLeaderActive(false);
+      setLeaderPickSearchQuery('');
     }
   }
 
@@ -642,8 +691,9 @@ function DeckBuilderTab({ showToast, lists = [], addCardToList, createList }) {
     let added = 0, failed = 0;
     for (const card of cards) {
       try {
-        await addCardToList(card, exportToListId, { quantity: Math.max(1, Number(card.quantity) || 1) });
-        added++;
+        const saved = await addCardToList(card, exportToListId, { quantity: Math.max(1, Number(card.quantity) || 1) });
+        if (saved) added++;
+        else failed++;
       } catch {
         failed++;
       }
@@ -681,8 +731,9 @@ function DeckBuilderTab({ showToast, lists = [], addCardToList, createList }) {
     let added = 0, failed = 0;
     for (const card of cards) {
       try {
-        await addCardToList(card, targetListId, { quantity: Math.max(1, Number(card.quantity) || 1) });
-        added++;
+        const saved = await addCardToList(card, targetListId, { quantity: Math.max(1, Number(card.quantity) || 1) });
+        if (saved) added++;
+        else failed++;
       } catch {
         failed++;
       }
@@ -870,9 +921,34 @@ function DeckBuilderTab({ showToast, lists = [], addCardToList, createList }) {
     );
   }
 
+  const selectedDeckGame = String(selectedDeck?.game || '').trim();
+  const selectedDeckFormat = String(selectedDeck?.format || 'Standard').trim() || 'Standard';
+  const selectedDeckLeaderCard = useMemo(() => getDeckLeaderCard(selectedDeck || {}), [selectedDeck]);
+  const selectedDeckAllowedAffinities = useMemo(() => {
+    if (!needsLeaderPick(selectedDeckGame, selectedDeckFormat)) return [];
+    if (!selectedDeckLeaderCard) return [];
+    return normalizeDeckAffinities(selectedDeckLeaderCard, selectedDeckGame);
+  }, [selectedDeckGame, selectedDeckFormat, selectedDeckLeaderCard]);
+  const selectedDeckAffinityFilterLabel = selectedDeckAllowedAffinities.join(' / ');
+
+  const colorFilteredAvailableCards = useMemo(() => {
+    if (!selectedDeckAllowedAffinities.length) return availableCards;
+
+    const allowed = new Set(selectedDeckAllowedAffinities.map((value) => String(value || '').toLowerCase()));
+    return availableCards.filter((card) => {
+      const type = classifyCardType(card, selectedDeckGame, selectedDeckFormat);
+      if (type === 'leader' || type === 'legend' || type === 'commander' || type === 'don') return true;
+
+      const affinities = normalizeDeckAffinities(card, selectedDeckGame);
+      if (!affinities.length) return true;
+
+      return affinities.every((affinity) => allowed.has(String(affinity || '').toLowerCase()));
+    });
+  }, [availableCards, selectedDeckAllowedAffinities, selectedDeckGame, selectedDeckFormat]);
+
   const q = String(searchQuery || '').trim().toLowerCase();
   const filteredCards = q.length >= 1
-    ? availableCards.filter((card) => {
+    ? colorFilteredAvailableCards.filter((card) => {
         return (
           String(card.name || '').toLowerCase().includes(q) ||
           String(card.setCode || card.set || '').toLowerCase().includes(q) ||
@@ -881,13 +957,12 @@ function DeckBuilderTab({ showToast, lists = [], addCardToList, createList }) {
           String(card.rarity || '').toLowerCase().includes(q)
         );
       })
-    : availableCards;
+    : colorFilteredAvailableCards;
 
   const validation = selectedDeck?.validation || null;
   const rules = validation?.rules || null;
   const stats = validation?.stats || null;
   const builderIsLegal = !validation?.issues?.length;
-  const selectedDeckGame = String(selectedDeck?.game || '').trim();
   const totalDeckCopies = (selectedDeck?.cards || []).reduce((sum, card) => sum + Math.max(1, Number(card?.quantity) || 1), 0);
   const leaderLabel = String(rules?.leaderLabel || (String(rules?.game || '') === 'MTG' ? 'Commander' : 'Leader'));
   const sectionCopyStats = useMemo(() => {
@@ -2433,11 +2508,114 @@ function DeckBuilderTab({ showToast, lists = [], addCardToList, createList }) {
     );
   }
 
+  // ── LEADER / LEGEND / COMMANDER PICK STAGE ──────────────────────────
+  if (stage === 'builder' && deckPickLeaderActive && selectedDeck) {
+    const pickGame = String(selectedDeck.game || '').trim();
+    const pickFormat = String(selectedDeck.format || '').trim();
+    const pickLabel = getLeaderPickLabel(pickGame, pickFormat);
+    const lq = String(leaderPickSearchQuery || '').trim().toLowerCase();
+
+    const leaderCards = availableCards.filter((card) => isLeaderTypeCard(card, pickGame, pickFormat));
+    const filteredLeaderCards = lq.length >= 1
+      ? leaderCards.filter((card) =>
+          String(card.name || '').toLowerCase().includes(lq) ||
+          String(card.setCode || card.set || '').toLowerCase().includes(lq) ||
+          String(card.number || '').toLowerCase().includes(lq)
+        )
+      : leaderCards;
+
+    return (
+      <div>
+        <div className="panel deckbuilder-builder-header">
+          <button className="btn-cancel" onClick={() => { setDeckPickLeaderActive(false); setLeaderPickSearchQuery(''); }} style={{ whiteSpace: 'nowrap' }}>
+            Skip →
+          </button>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontWeight: 700, fontSize: 15 }}>
+              {selectedDeck.name || 'New Deck'} — Pick a {pickLabel}
+            </div>
+            <div style={{ color: 'var(--text3)', fontSize: 12, marginTop: 3 }}>
+              {pickGame} • {pickFormat} • Choose your {pickLabel} to start building
+            </div>
+          </div>
+        </div>
+
+        <div className="panel" style={{ marginTop: 12 }}>
+          <div className="deckbuilder-section">
+            <div className="deckbuilder-section-header">
+              <h4>Choose Your {pickLabel}</h4>
+              <span>
+                {loadingAvailableCards
+                  ? `Loading ${pickGame} cards…`
+                  : `${filteredLeaderCards.length} ${pickLabel.toLowerCase()}${filteredLeaderCards.length !== 1 ? 's' : ''}`
+                }
+              </span>
+            </div>
+            <input
+              className="search-input"
+              placeholder={`Search ${pickLabel.toLowerCase()} cards…`}
+              value={leaderPickSearchQuery}
+              onChange={(event) => setLeaderPickSearchQuery(event.target.value)}
+              style={{ marginBottom: 10 }}
+            />
+            {loadingAvailableCards && leaderCards.length === 0 && (
+              <div className="loading-ring" style={{ marginTop: 8 }} />
+            )}
+            {!loadingAvailableCards && leaderCards.length === 0 && (
+              <div className="deckbuilder-empty">No {pickLabel.toLowerCase()} cards found. You can skip and add one manually.</div>
+            )}
+            {filteredLeaderCards.length > 0 && (
+              <div className="card-grid deckbuilder-card-grid">
+                {filteredLeaderCards.map((card, index) => {
+                  const key = `${card.apiId || card.cardId || card.name || 'card'}-${index}`;
+                  const meta = [card.setCode || card.set, card.number, card.rarity].filter(Boolean).join(' • ');
+                  return (
+                    <div key={key} className="card-item deckbuilder-card-item card-clickable" onClick={() => openCardDetail(card)}>
+                      <div className="card-img-wrap">
+                        {card.imageUrl ? (
+                          <img src={card.imageUrl} alt={card.name || 'Card image'} loading="lazy" />
+                        ) : (
+                          <div className="card-img-placeholder">
+                            <div className="ph-icon">🃏</div>
+                            <div className="ph-no-image">No image</div>
+                          </div>
+                        )}
+                        {card.rarity && <span className="rarity-ribbon rarity-default">{card.rarity}</span>}
+                      </div>
+                      <div className="card-body">
+                        <div className="card-name">{card.name || 'Unnamed card'}</div>
+                        <div className="card-set">{meta || 'No metadata available'}</div>
+                        <div className="search-action-row">
+                          <button
+                            className="add-btn deckbuilder-add-btn"
+                            disabled={leaderPickAdding}
+                            onClick={(event) => { event.stopPropagation(); addLeaderAndProceed(card); }}
+                          >
+                            {leaderPickAdding ? 'Adding…' : `Pick ${pickLabel}`}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {!loadingAvailableCards && leaderCards.length > 0 && filteredLeaderCards.length === 0 && (
+              <div className="deckbuilder-empty">No {pickLabel.toLowerCase()} cards match that search.</div>
+            )}
+          </div>
+        </div>
+
+        {renderDetailModal(false)}
+      </div>
+    );
+  }
+
   // ── BUILDER STAGE ───────────────────────────────────────────────────
   return (
     <div>
       <div className="panel deckbuilder-builder-header">
-        <button className="btn-cancel" onClick={() => setStage('selector')} style={{ whiteSpace: 'nowrap' }}>← Decks</button>
+        <button className="btn-cancel" onClick={() => { setStage('selector'); setDeckPickLeaderActive(false); }} style={{ whiteSpace: 'nowrap' }}>← Decks</button>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <strong style={{ fontSize: 15 }}>{selectedDeck?.name || 'Untitled deck'}</strong>
@@ -2577,10 +2755,15 @@ function DeckBuilderTab({ showToast, lists = [], addCardToList, createList }) {
               <span>
                 {loadingAvailableCards
                   ? (availableSetLabel || `Loading ${selectedDeck?.game} cards…`)
-                  : `${availableSetLabel || selectedDeck?.game}${q.length >= 1 ? ` — ${filteredCards.length} result${filteredCards.length !== 1 ? 's' : ''}` : ` (${availableCards.length})`}`
+                  : `${availableSetLabel || selectedDeck?.game}${q.length >= 1 ? ` — ${filteredCards.length} result${filteredCards.length !== 1 ? 's' : ''}` : ` (${colorFilteredAvailableCards.length})`}`
                 }
               </span>
             </div>
+            {selectedDeckAffinityFilterLabel && (
+              <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--text3)' }}>
+                Showing cards in {selectedDeckAffinityFilterLabel}
+              </div>
+            )}
             <input
               className="search-input"
               placeholder={`Filter ${selectedDeck?.game} cards…`}
@@ -2594,8 +2777,11 @@ function DeckBuilderTab({ showToast, lists = [], addCardToList, createList }) {
                 {filteredCards.map((card, index) => renderCardTile(card, index, 1))}
               </div>
             )}
-            {!loadingAvailableCards && availableCards.length > 0 && filteredCards.length === 0 && (
-              <div className="deckbuilder-empty">No cards match that filter.</div>
+            {!loadingAvailableCards && colorFilteredAvailableCards.length > 0 && filteredCards.length === 0 && (
+              <div className="deckbuilder-empty">No cards match that search.</div>
+            )}
+            {!loadingAvailableCards && availableCards.length > 0 && colorFilteredAvailableCards.length === 0 && (
+              <div className="deckbuilder-empty">No cards match this deck's color identity.</div>
             )}
             {!loadingAvailableCards && availableCards.length === 0 && (
               <div className="deckbuilder-empty">Could not load cards for this game yet.</div>
