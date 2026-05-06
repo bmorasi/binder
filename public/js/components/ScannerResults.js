@@ -1,4 +1,5 @@
 function ScannerResults({ detections, onSelectCard, onClose, targetList, lists, isInList, addCardToList, removeCardFromList }) {
+  const { useState } = React;
   if (!Array.isArray(detections) || !detections.length) return null;
 
   // Flatten all matches across detections, deduplicate, sort by confidence desc

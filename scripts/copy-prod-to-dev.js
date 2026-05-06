@@ -49,6 +49,10 @@ function assertNotSameCluster(src, dst, label) {
   }
 }
 
+function redactMongoUri(uri) {
+  return String(uri || "").replace(/:\/\/[^@]+@/, "://***@");
+}
+
 // ─── Copy one cluster ─────────────────────────────────────────────────────────
 async function copyCluster({ label, src, dst }) {
   if (!src) { console.warn(`⚠️  [${label}] Source URI not set - skipping.`); return; }
@@ -56,48 +60,54 @@ async function copyCluster({ label, src, dst }) {
 
   assertNotSameCluster(src, dst, label);
 
-  const srcConn = await mongoose.createConnection(src).asPromise();
-  const dstConn = await mongoose.createConnection(dst).asPromise();
+  let srcConn = null;
+  let dstConn = null;
+  try {
+    srcConn = await mongoose.createConnection(src).asPromise();
+    dstConn = await mongoose.createConnection(dst).asPromise();
 
-  const srcDb = srcConn.db;
-  const dstDb = dstConn.db;
+    const srcDb = srcConn.db;
+    const dstDb = dstConn.db;
 
-  const collections = await srcDb.listCollections().toArray();
-  const names = collections.map((c) => c.name).sort();
+    const collections = await srcDb.listCollections().toArray();
+    const names = collections.map((c) => c.name).sort();
 
-  console.log(`\n── ${label.toUpperCase()} (${names.length} collections) ${"─".repeat(Math.max(0, 50 - label.length))}`);
-  console.log(`   src: ${src.replace(/:\/\/[^@]+@/, "://***@")}`);
-  console.log(`   dst: ${dst.replace(/:\/\/[^@]+@/, "://***@")}\n`);
+    console.log(`\n── ${label.toUpperCase()} (${names.length} collections) ${"─".repeat(Math.max(0, 50 - label.length))}`);
+    console.log(`   src: ${redactMongoUri(src)}`);
+    console.log(`   dst: ${redactMongoUri(dst)}\n`);
 
-  let totalCopied = 0;
+    let totalCopied = 0;
 
-  for (const name of names) {
-    const docs = await srcDb.collection(name).find({}).toArray();
-    process.stdout.write(`   ${name.padEnd(24)} ${String(docs.length).padStart(6)} docs  `);
+    for (const name of names) {
+      const docs = await srcDb.collection(name).find({}).toArray();
+      process.stdout.write(`   ${name.padEnd(24)} ${String(docs.length).padStart(6)} docs  `);
 
-    if (DRY_RUN) {
-      console.log("(dry-run - skipped)");
-      continue;
-    }
+      if (DRY_RUN) {
+        console.log("(dry-run - skipped)");
+        continue;
+      }
 
-    if (docs.length === 0) {
-      // Still drop+recreate so the collection exists in dev.
+      if (docs.length === 0) {
+        // Still drop+recreate so the collection exists in dev.
+        await dstDb.collection(name).drop().catch(() => {});
+        console.log("cleared (was empty)");
+        continue;
+      }
+
+      // Wipe existing dev data for this collection, then bulk-insert.
       await dstDb.collection(name).drop().catch(() => {});
-      console.log("cleared (was empty)");
-      continue;
+      const result = await dstDb.collection(name).insertMany(docs, { ordered: false });
+      totalCopied += result.insertedCount;
+      console.log(`✔ copied`);
     }
 
-    // Wipe existing dev data for this collection, then bulk-insert.
-    await dstDb.collection(name).drop().catch(() => {});
-    const result = await dstDb.collection(name).insertMany(docs, { ordered: false });
-    totalCopied += result.insertedCount;
-    console.log(`✔ copied`);
+    if (!DRY_RUN) console.log(`\n   ✔ ${label} total: ${totalCopied} documents copied`);
+  } finally {
+    await Promise.allSettled([
+      srcConn ? srcConn.close() : Promise.resolve(),
+      dstConn ? dstConn.close() : Promise.resolve(),
+    ]);
   }
-
-  if (!DRY_RUN) console.log(`\n   ✔ ${label} total: ${totalCopied} documents copied`);
-
-  await srcConn.close();
-  await dstConn.close();
 }
 
 // ─── Main ─────────────────────────────────────────────────────────────────────

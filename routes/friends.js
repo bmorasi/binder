@@ -12,7 +12,8 @@ router.post("/api/friends/request", async (req, res) => {
   try {
     const fromUserId = resolveUserId(req);
     const toUserId   = String(req.body.toUserId   || "").trim();
-    if (!fromUserId || !toUserId) return res.status(400).json({ error: "Missing user ids" });
+    if (!fromUserId) return res.status(401).json({ error: "Authentication required" });
+    if (!toUserId) return res.status(400).json({ error: "Missing user ids" });
     if (fromUserId === toUserId)  return res.status(400).json({ error: "Cannot friend yourself" });
     if (await areFriends(fromUserId, toUserId)) return res.status(400).json({ error: "Already friends" });
 
@@ -45,7 +46,8 @@ router.post("/api/friends/respond", async (req, res) => {
     const requestId = String(req.body.requestId || "");
     const userId    = resolveUserId(req);
     const accept    = !!req.body.accept;
-    if (!requestId || !userId) return res.status(400).json({ error: "Missing parameters" });
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
+    if (!requestId) return res.status(400).json({ error: "Missing parameters" });
 
     // Atomically transition status from "pending" → accepted/declined.
     // The status:"pending" filter ensures only one concurrent response wins.
@@ -132,6 +134,7 @@ router.get("/api/friends/requests", async (req, res) => {
 router.delete("/api/friends/requests/:requestId", async (req, res) => {
   try {
     const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
     const doc    = await FriendRequest.findById(req.params.requestId);
     if (!doc) return res.status(404).json({ error: "Request not found" });
     if (doc.fromUserId !== userId && doc.toUserId !== userId) return res.status(403).json({ error: "Not allowed" });
@@ -146,7 +149,8 @@ router.delete("/api/friends/:friendId", async (req, res) => {
   try {
     const userId   = resolveUserId(req);
     const friendId = req.params.friendId;
-    if (!userId || !friendId) return res.status(400).json({ error: "Missing parameters" });
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
+    if (!friendId) return res.status(400).json({ error: "Missing parameters" });
     const [a, b] = sortPair(userId, friendId);
     await Friend.deleteOne({ userA: a, userB: b });
     await FriendRequest.deleteMany({
@@ -163,9 +167,10 @@ router.delete("/api/friends/:friendId", async (req, res) => {
 
 router.get("/api/friends/:friendId/lists", async (req, res) => {
   try {
-    const viewerId = String(req.query.viewerId || "");
+    const viewerId = resolveUserId(req);
     const friendId = req.params.friendId;
-    if (!viewerId || !friendId) return res.status(400).json({ error: "Missing parameters" });
+    if (!viewerId) return res.status(401).json({ error: "Authentication required" });
+    if (!friendId) return res.status(400).json({ error: "Missing parameters" });
     if (!(await areFriends(viewerId, friendId))) return res.status(403).json({ error: "Not friends" });
 
     const [user, lists, cards] = await Promise.all([

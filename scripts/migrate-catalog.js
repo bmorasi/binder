@@ -24,6 +24,10 @@ function compactUpdate(value) {
   return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined));
 }
 
+function redactMongoUri(uri) {
+  return String(uri || "").replace(/:\/\/.*@/, "://***@");
+}
+
 function buildSetDoc(card, keys) {
   return compactObject({
     game: keys.game,
@@ -110,28 +114,31 @@ function buildVariantDoc(card, keys) {
 
 async function migrate() {
   console.log("\n── Catalog Migration (dev) ───────────────────────────────");
-  console.log("  Source :", SOURCE_URI.replace(/:\/\/.*@/, "://***@"));
-  console.log("  Target :", TARGET_URI.replace(/:\/\/.*@/, "://***@"));
+  console.log("  Source :", redactMongoUri(SOURCE_URI));
+  console.log("  Target :", redactMongoUri(TARGET_URI));
   console.log("  Mode   :", DRY_RUN ? "dry-run" : "write");
   console.log("──────────────────────────────────────────────────────────\n");
 
-  const sourceConn = await mongoose.createConnection(SOURCE_URI).asPromise();
-  const targetConn = await mongoose.createConnection(TARGET_URI).asPromise();
+  let sourceConn = null;
+  let targetConn = null;
+  try {
+    sourceConn = await mongoose.createConnection(SOURCE_URI).asPromise();
+    targetConn = await mongoose.createConnection(TARGET_URI).asPromise();
 
-  const sourceCards = await sourceConn.db.collection("cards").find({}).toArray();
-  console.log(`  Found ${sourceCards.length} legacy cards in source.\n`);
+    const sourceCards = await sourceConn.db.collection("cards").find({}).toArray();
+    console.log(`  Found ${sourceCards.length} legacy cards in source.\n`);
 
-  const seenSets = new Set();
-  const seenCards = new Set();
-  const seenPrintings = new Set();
-  const seenVariants = new Set();
+    const seenSets = new Set();
+    const seenCards = new Set();
+    const seenPrintings = new Set();
+    const seenVariants = new Set();
 
-  let writtenSets = 0;
-  let writtenCards = 0;
-  let writtenPrintings = 0;
-  let writtenVariants = 0;
+    let writtenSets = 0;
+    let writtenCards = 0;
+    let writtenPrintings = 0;
+    let writtenVariants = 0;
 
-  for (const card of sourceCards) {
+    for (const card of sourceCards) {
     const keys = buildCatalogKeysFromLegacyCard(card);
     const setDoc = buildSetDoc(card, keys);
     const cardDoc = buildCardDoc(card, keys);
@@ -249,17 +256,20 @@ async function migrate() {
     }
     if (!seenVariants.has(variantDoc.variantKey)) writtenVariants += 1;
     seenVariants.add(variantDoc.variantKey);
+    }
+
+    console.log("  Summary");
+    console.log(`    sets      : ${writtenSets}`);
+    console.log(`    cards     : ${writtenCards}`);
+    console.log(`    printings : ${writtenPrintings}`);
+    console.log(`    variants  : ${writtenVariants}`);
+    console.log("\n  ✔ Migration complete.\n");
+  } finally {
+    await Promise.allSettled([
+      sourceConn ? sourceConn.close() : Promise.resolve(),
+      targetConn ? targetConn.close() : Promise.resolve(),
+    ]);
   }
-
-  console.log("  Summary");
-  console.log(`    sets      : ${writtenSets}`);
-  console.log(`    cards     : ${writtenCards}`);
-  console.log(`    printings : ${writtenPrintings}`);
-  console.log(`    variants  : ${writtenVariants}`);
-
-  await sourceConn.close();
-  await targetConn.close();
-  console.log("\n  ✔ Migration complete.\n");
 }
 
 migrate().catch((err) => {

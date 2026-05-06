@@ -68,37 +68,39 @@ async function run() {
   const mongoUri = process.env.MONGODB_URI || 'mongodb://localhost:27017/tcg-vault';
   await mongoose.connect(mongoUri);
 
-  const doc = await AppUpdate.create({ version, title, body, notify });
+  try {
+    const doc = await AppUpdate.create({ version, title, body, notify });
 
-  console.log('\n  ✔ Announcement created');
-  console.log('  Version :', version);
-  console.log('  Title   :', title);
-  if (body) console.log('  Body    :', body);
-  console.log('  Notify  :', notify);
+    console.log('\n  ✔ Announcement created');
+    console.log('  Version :', version);
+    console.log('  Title   :', title);
+    if (body) console.log('  Body    :', body);
+    console.log('  Notify  :', notify);
 
-  if (notify) {
-    const optedOut = await NotifPrefs.find({ appUpdate: false }).distinct('userId');
-    const allUsers = await User.find({ userId: { $nin: optedOut } }).distinct('userId');
+    if (notify) {
+      const optedOut = await NotifPrefs.find({ appUpdate: false }).distinct('userId');
+      const allUsers = await User.find({ userId: { $nin: optedOut } }).distinct('userId');
 
-    if (allUsers.length === 0) {
-      console.log('\n  No users to notify (database may be empty).\n');
+      if (allUsers.length === 0) {
+        console.log('\n  No users to notify (database may be empty).\n');
+      } else {
+        const notifs = allUsers.map((uid) => ({
+          userId: uid,
+          type: 'app_update',
+          data: { version, title, body, updateId: String(doc._id) },
+        }));
+        await Notification.insertMany(notifs, { ordered: false });
+        console.log(`\n  ✔ Pushed notification to ${allUsers.length} user${allUsers.length === 1 ? '' : 's'}.\n`);
+      }
     } else {
-      const notifs = allUsers.map(uid => ({
-        userId: uid,
-        type:   'app_update',
-        data:   { version, title, body, updateId: String(doc._id) },
-      }));
-      await Notification.insertMany(notifs, { ordered: false });
-      console.log(`\n  ✔ Pushed notification to ${allUsers.length} user${allUsers.length === 1 ? '' : 's'}.\n`);
+      console.log('\n  Notifications skipped (--no-notify).\n');
     }
-  } else {
-    console.log('\n  Notifications skipped (--no-notify).\n');
+  } finally {
+    await mongoose.disconnect();
   }
-
-  await mongoose.disconnect();
 }
 
-run().catch(err => {
+run().catch((err) => {
   console.error('Error:', err.message);
   process.exit(1);
 });

@@ -12,19 +12,20 @@ const clearStatus = process.argv.includes("--clear-status");
 
 (async () => {
   const conn = await mongoose.createConnection(uri).asPromise();
-  const db = conn.db;
+  try {
+    const db = conn.db;
 
-  const update = clearStatus
-    ? { $set: { priceHistory: [], priceStatus: { status: "pending" } } }
-    : { $set: { priceHistory: [] } };
+    const update = clearStatus
+      ? { $set: { priceHistory: [], priceStatus: { status: "pending" } } }
+      : { $set: { priceHistory: [] } };
 
-  const result = await db.collection("catalog_variants").updateMany({}, update);
-  console.log(`Cleared priceHistory for ${result.modifiedCount} variants.`);
-  if (clearStatus) console.log("Also reset priceStatus to pending.");
-
-  await conn.close();
-  process.exit(0);
-})().catch(err => {
+    const result = await db.collection("catalog_variants").updateMany({}, update);
+    console.log(`Cleared priceHistory for ${result.modifiedCount} variants.`);
+    if (clearStatus) console.log("Also reset priceStatus to pending.");
+  } finally {
+    await conn.close();
+  }
+})().catch((err) => {
   console.error(err);
   process.exit(1);
 });

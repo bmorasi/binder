@@ -36,6 +36,11 @@ function fetchJson(url) {
         body += chunk;
       });
       res.on("end", () => {
+        if ((res.statusCode || 0) < 200 || (res.statusCode || 0) >= 300) {
+          const snippet = String(body || "").slice(0, 200);
+          reject(new Error(`HTTP ${res.statusCode || "unknown"} from ${url}${snippet ? `: ${snippet}` : ""}`));
+          return;
+        }
         try {
           resolve(JSON.parse(body));
         } catch (err) {
@@ -92,8 +97,9 @@ async function run() {
   await connectDB();
   const candidate = await findGroupingCandidate();
 
-  const server = await new Promise((resolve) => {
+  const server = await new Promise((resolve, reject) => {
     const instance = app.listen(PORT, () => resolve(instance));
+    instance.on("error", reject);
   });
 
   try {

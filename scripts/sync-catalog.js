@@ -877,7 +877,7 @@ async function run() {
         stats.fetched += cards.length;
         console.log(`  -> fetched ${cards.length} records for ${game}, ${enCount} EN + ${nonEnCount} non‑EN`);
         if (cardsToProcessRaw.length !== cards.length) {
-          console.warn(`  -> skipped ${cards.length - cardsToProcessRaw.length} duplicate input rows for ${game}`);
+          console.warn(`  -> skipped ${cardsToProcessRaw.length - cards.length} duplicate input rows for ${game}`);
         }
         if (cardsToProcess.length !== cardsToProcessRaw.length) {
           console.warn(`  -> skipped ${cardsToProcessRaw.length - cardsToProcess.length} Pocket set rows for ${game}`);

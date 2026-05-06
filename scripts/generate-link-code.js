@@ -36,27 +36,37 @@ async function generateCode() {
   const mongoUri = process.env.MONGODB_URI || 'mongodb://localhost:27017/tcg-vault';
   await mongoose.connect(mongoUri);
 
-  let code;
-  for (let attempt = 0; attempt < 10; attempt++) {
-    code = Array.from(
-      { length: 8 },
-      () => LINK_CODE_CHARS[Math.floor(Math.random() * LINK_CODE_CHARS.length)]
-    ).join('');
-    const exists = await LinkCode.findOne({ code });
-    if (!exists) break;
+  try {
+    let code = '';
+    let foundUnique = false;
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      code = Array.from(
+        { length: 8 },
+        () => LINK_CODE_CHARS[Math.floor(Math.random() * LINK_CODE_CHARS.length)]
+      ).join('');
+      const exists = await LinkCode.findOne({ code });
+      if (!exists) {
+        foundUnique = true;
+        break;
+      }
+    }
+
+    if (!foundUnique) {
+      throw new Error('Failed to generate a unique link code after 10 attempts');
+    }
+
+    const expiresAt = new Date(Date.now() + EXPIRY_MINUTES * 60 * 1000);
+    await LinkCode.create({ code, userId, expiresAt });
+
+    console.log('\n  User ID   :', userId);
+    console.log('  Link Code :', code);
+    console.log('  Expires   :', expiresAt.toLocaleTimeString(), `(${EXPIRY_MINUTES} min)\n`);
+  } finally {
+    await mongoose.disconnect();
   }
-
-  const expiresAt = new Date(Date.now() + EXPIRY_MINUTES * 60 * 1000);
-  await LinkCode.create({ code, userId, expiresAt });
-
-  console.log('\n  User ID   :', userId);
-  console.log('  Link Code :', code);
-  console.log('  Expires   :', expiresAt.toLocaleTimeString(), `(${EXPIRY_MINUTES} min)\n`);
-
-  await mongoose.disconnect();
 }
 
-generateCode().catch(err => {
+generateCode().catch((err) => {
   console.error('Error:', err.message);
   process.exit(1);
 });

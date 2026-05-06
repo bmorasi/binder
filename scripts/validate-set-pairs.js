@@ -71,5 +71,8 @@ async function runPool(items, concurrency, fn) {
 
   console.log(`\n[validate-set-pairs] ${ok.length}/${results.length} EN sets valid`);
   process.exit(failed.length ? 1 : 0);
-})();
+})().catch((err) => {
+  console.error("[validate-set-pairs] fatal:", err?.message || err);
+  process.exit(1);
+});
 

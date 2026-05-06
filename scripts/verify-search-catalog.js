@@ -22,6 +22,11 @@ function fetchJson(url) {
           body += chunk;
         });
         res.on("end", () => {
+          if ((res.statusCode || 0) < 200 || (res.statusCode || 0) >= 300) {
+            const snippet = String(body || "").slice(0, 200);
+            reject(new Error(`HTTP ${res.statusCode || "unknown"} from ${url}${snippet ? `: ${snippet}` : ""}`));
+            return;
+          }
           try {
             resolve(JSON.parse(body));
           } catch (err) {
@@ -74,10 +79,13 @@ async function run() {
   app.use(express.json());
   app.use("/", searchRoutes);
 
+  let server;
+
   await connectDB();
 
-  const server = await new Promise((resolve) => {
+  server = await new Promise((resolve, reject) => {
     const s = app.listen(PORT, () => resolve(s));
+    s.on("error", reject);
   });
 
   const checks = [
@@ -125,9 +133,11 @@ async function run() {
       }
     }
   } finally {
-    await new Promise((resolve, reject) => {
-      server.close((err) => (err ? reject(err) : resolve()));
-    });
+    if (server) {
+      await new Promise((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
     await closeConnections();
   }
 

@@ -1,3 +1,5 @@
+#!/usr/bin/env node
+
 const fs = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
@@ -6,8 +8,19 @@ const ROOT = process.cwd();
 const INPUT_FILE = path.join(ROOT, 'scan-feedback.jsonl');
 const OUT_DIR = path.join(ROOT, 'data', 'scanner-dataset');
 
-const API_BASE_ARG = process.argv.find((arg) => arg.startsWith('--api-base='));
-const API_BASE = API_BASE_ARG ? API_BASE_ARG.replace('--api-base=', '').replace(/\/$/, '') : '';
+function parseApiBaseArg(argv) {
+  const withEquals = argv.find((arg) => arg.startsWith('--api-base='));
+  if (withEquals) return withEquals.replace('--api-base=', '').replace(/\/$/, '');
+
+  const idx = argv.indexOf('--api-base');
+  if (idx !== -1 && argv[idx + 1]) {
+    return String(argv[idx + 1]).replace(/\/$/, '');
+  }
+
+  return '';
+}
+
+const API_BASE = parseApiBaseArg(process.argv);
 
 function hashToUnit(value) {
   const hash = crypto.createHash('sha1').update(String(value)).digest('hex').slice(0, 8);

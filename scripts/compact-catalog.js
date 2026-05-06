@@ -64,7 +64,7 @@ function parseArgs(argv) {
   return args;
 }
 
-function hideSecret(uri) {
+function redactMongoUri(uri) {
   return String(uri || '').replace(/:\/\/.*@/, '://***@');
 }
 
@@ -165,7 +165,7 @@ async function run() {
   }
 
   console.log('\n── Compact Catalog Storage ──────────────────────────────');
-  console.log('  Target      :', hideSecret(config.uri));
+  console.log('  Target      :', redactMongoUri(config.uri));
   console.log('  Games       :', selectedGames.join(', '));
   console.log('  History cap :', config.priceHistoryLimit);
   console.log('  Scope       :', config.prod ? 'PRODUCTION' : 'DEV');

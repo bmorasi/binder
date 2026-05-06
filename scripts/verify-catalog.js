@@ -72,6 +72,10 @@ async function getDuplicateKeyCount(collection, keyField) {
   return rows[0]?.duplicates || 0;
 }
 
+function redactMongoUri(uri) {
+  return String(uri || "").replace(/:\/\/.*@/, "://***@");
+}
+
 async function run() {
   if (!TARGET_URI) {
     console.error("\nError: no MongoDB URI. Set MONGODB_URI_DEV_CATALOG (dev) or MONGODB_URI_CATALOG (prod), or pass --prod.\n");
@@ -79,9 +83,8 @@ async function run() {
   }
 
   console.log("\n-- Verify Catalog -------------------------------------------");
-  console.log("  Target :", TARGET_URI.replace(/:(\/\/.*@)/, "://***@"));
+  console.log("  Target :", redactMongoUri(TARGET_URI));
   console.log("  Mode   :", ARGS.isProd ? "production" : "dev");
-  console.log("  Target :", TARGET_URI.replace(/:\/\/.*@/, "://***@"));
   console.log("  Limit  :", LIMIT);
   console.log("  Games  :", ARGS.requireGames.join(", "));
   console.log("──────────────────────────────────────────────────────────\n");

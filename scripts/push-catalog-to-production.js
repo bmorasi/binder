@@ -360,16 +360,18 @@ async function run() {
   console.log("  Collections:", selectedCollections.map((entry) => entry.name).join(", "));
   console.log("──────────────────────────────────────────────────────────\n");
 
-  const sourceConn = await withRetry(
-    () => mongoose.createConnection(SOURCE_URI).asPromise(),
-    { label: "connect source", attempts: 6, baseDelayMs: 1000 },
-  );
-  const targetConn = await withRetry(
-    () => mongoose.createConnection(TARGET_URI).asPromise(),
-    { label: "connect target", attempts: 6, baseDelayMs: 1000 },
-  );
-
+  let sourceConn = null;
+  let targetConn = null;
   try {
+    sourceConn = await withRetry(
+      () => mongoose.createConnection(SOURCE_URI).asPromise(),
+      { label: "connect source", attempts: 6, baseDelayMs: 1000 },
+    );
+    targetConn = await withRetry(
+      () => mongoose.createConnection(TARGET_URI).asPromise(),
+      { label: "connect target", attempts: 6, baseDelayMs: 1000 },
+    );
+
     const sourceDb = sourceConn.db;
     const targetDb = targetConn.db;
 
@@ -436,8 +438,10 @@ async function run() {
     console.log(`    updated   ${totals.updated}`);
     console.log(config.dryRun ? "\n  Dry run complete.\n" : "\n  Push complete.\n");
   } finally {
-    await sourceConn.close();
-    await targetConn.close();
+    await Promise.allSettled([
+      sourceConn ? sourceConn.close() : Promise.resolve(),
+      targetConn ? targetConn.close() : Promise.resolve(),
+    ]);
   }
 }
 

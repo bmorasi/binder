@@ -14,7 +14,7 @@
 
 require("dotenv").config();
 const mongoose = require("mongoose");
-const { dhash, hammingDistance, THRESHOLD } = require("../lib/phash");
+const { dhash } = require("../lib/phash");
 
 // ─── CLI args ────────────────────────────────────────────────────────────────
 const args = process.argv.slice(2);
@@ -142,4 +142,10 @@ async function runPool(items, concurrency, fn) {
   console.log("[enrich-phash] done:", counts);
 
   await mongoose.disconnect();
-})();
+})().catch(async (err) => {
+  console.error("[enrich-phash] fatal:", err?.message || err);
+  try {
+    await mongoose.disconnect();
+  } catch {}
+  process.exit(1);
+});
