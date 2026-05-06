@@ -333,9 +333,19 @@ function App() {
     if (!list?.id || !list?.name) return;
     listMap.set(list.id, { id: list.id, name: list.name, isWishlist: !!list.isWishlist, isPrivate: !!list.isPrivate, logoUrl: list.logoUrl || '' });
   });
+  const listCountMetricsById = cards.reduce((acc, card) => {
+    const listId = getCardListId(card);
+    if (!listId) return acc;
+    if (!acc[listId]) acc[listId] = { unique: 0, total: 0 };
+    acc[listId].unique += 1;
+    acc[listId].total += Math.max(1, Number(card?.quantity) || 1);
+    return acc;
+  }, {});
   const lists = [...listMap.values()].map(list => ({
     ...list,
-    cardCount: cards.filter(c => getCardListId(c) === list.id).length
+    cardCount: listCountMetricsById[list.id]?.unique || 0,
+    uniqueCardCount: listCountMetricsById[list.id]?.unique || 0,
+    totalCopyCount: listCountMetricsById[list.id]?.total || 0,
   })).sort((a,b) => a.name.localeCompare(b.name));
   const wishlistListIds = new Set(lists.filter(list => list.isWishlist).map(list => list.id));
 
@@ -663,7 +673,8 @@ function App() {
       gradingCompany: (!list.isWishlist && options?.graded) ? String(options?.gradingCompany || '') : '',
     };
     try {
-      const existingId = card._id || findExistingCard(card, listId)?._id;
+      const existingMatch = findExistingCard(card, listId);
+      const existingId = existingMatch?._id;
       let saved;
       if (existingId) {
         const { _id, ...updateData } = payload;

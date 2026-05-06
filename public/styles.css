@@ -127,7 +127,7 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 .card-item.new-flash{animation:flashIn .5s ease}
 @keyframes flashIn{0%{border-color:var(--gold)}100%{border-color:var(--border)}}
 .card-img-wrap{position:relative;width:100%;aspect-ratio:3/4.2;background:var(--bg3);overflow:hidden;flex-shrink:0}
-.card-img-wrap img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .3s}
+.card-img-wrap img{width:100%;height:100%;object-fit:contain;display:block;transition:transform .3s}
 .card-item:hover .card-img-wrap img{transform:scale(1.03)}
 .card-img-placeholder{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--text3)}
 .card-img-placeholder .ph-icon{font-size:32px;opacity:.3}

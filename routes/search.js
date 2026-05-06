@@ -1070,6 +1070,7 @@ const cmSlug = (s) =>
 const CM_GAME_PATH = {
   MTG: "Magic", "Pokémon": "Pokemon",
   Lorcana: "Lorcana", Riftbound: "Riftbound", "One Piece": "OnePiece",
+  mtg: "Magic", pokemon: "Pokemon", lorcana: "Lorcana", riftbound: "Riftbound", onepiece: "OnePiece",
 };
 
 const buildCardmarketUrl = (game, setName, cardName) => {

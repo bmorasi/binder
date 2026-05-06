@@ -184,6 +184,12 @@ function normalizeCatalogCardColor(value = "") {
   return String(value || "").trim().replace(/\s+/g, " ");
 }
 
+function toPositiveNumber(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return parsed;
+}
+
 function splitOnePieceCardColors(value = "") {
   const tokens = String(value || "")
     .toUpperCase()
@@ -217,6 +223,8 @@ function normalizeCatalogCard(rawCard) {
     cardImageId: rawCard.cardImageId || rawCard.card_image_id || "",
     inventoryPrice: rawCard.inventoryPrice || rawCard.inventory_price || null,
     marketPrice: rawCard.marketPrice || rawCard.market_price || null,
+    marketPriceCurrency: rawCard.marketPriceCurrency || rawCard.market_price_currency || null,
+    marketPriceSource: rawCard.marketPriceSource || rawCard.market_price_source || null,
     releaseDate: rawCard.releaseDate,
     artVariant: rawCard.artVariant || '',
     setLogo: rawCard.setLogo || '',
@@ -402,6 +410,9 @@ function buildVariantDoc(card, keys) {
     ? card.artVariant.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
     : "v1";
   const imageOverride = card.imageUrl ? { normal: String(card.imageUrl).trim() } : undefined;
+  const initialMarket = toPositiveNumber(card.marketPrice);
+  const initialCurrency = String(card.marketPriceCurrency || '').trim().toUpperCase();
+  const initialSource = String(card.marketPriceSource || (keys.game === 'riftbound' ? 'riftcodex' : 'catalog')).trim().toLowerCase();
   return compactObject({
     game: keys.game,
     variantKey: keys.variantKey,
@@ -415,6 +426,20 @@ function buildVariantDoc(card, keys) {
     variantLabel: [langUpper, card.foil ? "Foil" : "Normal", card.artVariant || ""].filter(Boolean).join(" "),
     displayOrder: 10,
     imageOverride,
+    price: initialMarket ? {
+      sources: {
+        [initialSource]: compactObject({
+          market: initialMarket,
+          currency: initialCurrency,
+        }),
+      },
+    } : undefined,
+    priceStatus: initialMarket ? compactObject({
+      status: 'available',
+      source: initialSource,
+      currency: initialCurrency,
+      market: initialMarket,
+    }) : undefined,
   });
 }
 
