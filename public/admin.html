@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Moderation</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; background: #111; color: #eee; }
+  main { max-width: 760px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  input, select, button { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid #444; background: #1c1c1c; color: #eee; }
+  input { flex: 1; min-width: 160px; }
+  button { cursor: pointer; }
+  button.danger { background: #5a1d1d; border-color: #8a2d2d; }
+  button.ok { background: #1d4a2a; border-color: #2d7a43; }
+  button:disabled { opacity: .5; cursor: default; }
+  .card { background: #1c1c1c; border: 1px solid #333; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+  .meta { color: #9a9a9a; font-size: 13px; margin-bottom: 6px; word-break: break-all; }
+  .text { white-space: pre-wrap; word-break: break-word; margin: 6px 0; }
+  .card img { max-width: 100%; max-height: 260px; border-radius: 8px; display: block; margin: 6px 0; }
+  .tag { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #333; margin-right: 6px; }
+  .tag.hidden { background: #5a3d1d; }
+  ul { margin: 6px 0; padding-left: 18px; color: #c8c8c8; font-size: 13px; }
+  #msg { min-height: 20px; margin: 8px 0; color: #9fd; }
+  #msg.err { color: #f99; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Moderation</h1>
+  <div class="row">
+    <input id="key" type="password" placeholder="Admin key" autocomplete="off">
+    <button id="load">Load reports</button>
+  </div>
+  <div class="row">
+    <label><input id="onlyHidden" type="checkbox" style="flex:none;min-width:0"> Only auto-hidden</label>
+    <select id="min">
+      <option value="1">1+ reports</option>
+      <option value="2">2+ reports</option>
+      <option value="3">3+ reports</option>
+    </select>
+  </div>
+  <div id="msg"></div>
+  <div id="list"></div>
+
+  <h1 style="margin-top:28px">Suspend a user</h1>
+  <div class="row">
+    <input id="uid" placeholder="User id">
+    <input id="reason" placeholder="Reason (optional)">
+  </div>
+  <div class="row">
+    <button id="suspend" class="danger">Suspend</button>
+    <button id="unsuspend" class="ok">Unsuspend</button>
+  </div>
+</main>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var keyInput = $('key');
+  keyInput.value = sessionStorage.getItem('adminKey') || '';
+
+  function say(text, isErr) { var m = $('msg'); m.textContent = text || ''; m.className = isErr ? 'err' : ''; }
+
+  async function api(method, path, body) {
+    var key = keyInput.value.trim();
+    if (!key) throw new Error('Enter the admin key first.');
+    sessionStorage.setItem('adminKey', key);
+    var res = await fetch(path, {
+      method: method,
+      headers: { 'Content-Type': 'application/json', 'x-admin-key': key },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    var data = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(res.status === 403 ? 'Wrong admin key (or ADMIN_KEY is not set on the server).' : (data.error || ('Request failed: ' + res.status)));
+    return data;
+  }
+
+  function el(tag, props, children) {
+    var node = document.createElement(tag);
+    Object.keys(props || {}).forEach(function (k) {
+      if (k === 'text') node.textContent = props[k];
+      else if (k === 'class') node.className = props[k];
+      else node.setAttribute(k, props[k]);
+    });
+    (children || []).forEach(function (c) { if (c) node.appendChild(c); });
+    return node;
+  }
+
+  function button(label, cls, handler) {
+    var b = el('button', { type: 'button', text: label, class: cls || '' });
+    b.addEventListener('click', async function () {
+      b.disabled = true;
+      try { await handler(); } catch (e) { say(e.message, true); b.disabled = false; }
+    });
+    return b;
+  }
+
+  function renderPost(p) {
+    var card = el('div', { class: 'card' });
+    var head = el('div', { class: 'meta' });
+    head.appendChild(el('span', { class: 'tag' + (p.hidden ? ' hidden' : ''), text: p.hidden ? 'hidden' : 'visible' }));
+    head.appendChild(el('span', { class: 'tag', text: p.reportCount + ' report' + (p.reportCount === 1 ? '' : 's') }));
+    head.appendChild(document.createTextNode(' author ' + p.authorId + ' - ' + new Date(p.createdAt).toLocaleString()));
+    card.appendChild(head);
+    if (p.text) card.appendChild(el('div', { class: 'text', text: p.text }));
+    if (p.imageUrl && /^https:\/\//.test(p.imageUrl)) card.appendChild(el('img', { src: p.imageUrl, alt: '', loading: 'lazy' }));
+    if (p.reports.length) {
+      var ul = el('ul');
+      p.reports.forEach(function (r) {
+        ul.appendChild(el('li', { text: (r.reason || 'no reason') + (r.notes ? ': ' + r.notes : '') + ' (by ' + r.by + ')' }));
+      });
+      card.appendChild(ul);
+    }
+    var actions = el('div', { class: 'row' });
+    var done = function (m) { return function () { card.remove(); say(m); }; };
+    actions.appendChild(button('Dismiss reports', 'ok', async function () {
+      await api('POST', '/api/admin/posts/' + encodeURIComponent(p.id) + '/dismiss'); done('Reports dismissed.')();
+    }));
+    actions.appendChild(button('Remove post', 'danger', async function () {
+      if (!confirm('Delete this post permanently?')) throw new Error('Cancelled.');
+      await api('POST', '/api/admin/posts/' + encodeURIComponent(p.id) + '/remove', {}); done('Post removed.')();
+    }));
+    actions.appendChild(button('Remove + suspend author', 'danger', async function () {
+      if (!confirm('Delete this post and suspend its author?')) throw new Error('Cancelled.');
+      await api('POST', '/api/admin/posts/' + encodeURIComponent(p.id) + '/remove', { suspendAuthor: true, reason: 'Removed after reports' });
+      done('Post removed and author suspended.')();
+    }));
+    card.appendChild(actions);
+    return card;
+  }
+
+  $('load').addEventListener('click', async function () {
+    say('Loading...');
+    $('list').textContent = '';
+    try {
+      var q = '?min=' + encodeURIComponent($('min').value) + ($('onlyHidden').checked ? '&hidden=1' : '');
+      var data = await api('GET', '/api/admin/reports' + q);
+      say(data.posts.length ? (data.posts.length + ' reported post(s). Auto-hide at ' + data.hideThreshold + ' reports.') : 'No reported posts.');
+      data.posts.forEach(function (p) { $('list').appendChild(renderPost(p)); });
+    } catch (e) { say(e.message, true); }
+  });
+
+  async function setSuspended(path, okMsg) {
+    var uid = $('uid').value.trim();
+    if (!uid) { say('Enter a user id.', true); return; }
+    try {
+      await api('POST', '/api/admin/users/' + encodeURIComponent(uid) + path, { reason: $('reason').value.trim() });
+      say(okMsg + ' ' + uid);
+    } catch (e) { say(e.message, true); }
+  }
+  $('suspend').addEventListener('click', function () { setSuspended('/suspend', 'Suspended'); });
+  $('unsuspend').addEventListener('click', function () { setSuspended('/unsuspend', 'Unsuspended'); });
+})();
+</script>
+</body>
+</html>
