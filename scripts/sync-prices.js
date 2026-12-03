@@ -252,12 +252,14 @@ function parseArgs(argv) {
   return args;
 }
 
+const HTTP_HEADERS = { 'User-Agent': 'BinderSync/1.0 (+https://github.com/bmorasi/binder)', Accept: 'application/json;q=0.9,*/*;q=0.8' };
+
 // ── HTTP fetch with retry ─────────────────────────────────────────────────────
 async function fetchJson(url, retries = 3) {
   let lastErr;
   for (let i = 0; i <= retries; i++) {
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { headers: HTTP_HEADERS });
       if (!res.ok) {
         if (res.status === 429 && i < retries) {
           const wait = (Number(res.headers.get('retry-after')) || 0) * 1000 || 1000 * (i + 1);
@@ -285,7 +287,7 @@ async function buildMtgPriceMap() {
 
   const tmpFile = path.join(__dirname, '../data/scryfall-prices-bulk.json');
   console.log(`[mtg] Downloading bulk card file to ${tmpFile}...`);
-  const res = await fetch(entry.download_uri);
+  const res = await fetch(entry.download_uri, { headers: HTTP_HEADERS });
   if (!res.ok) throw new Error(`[mtg] Bulk download failed: HTTP ${res.status}`);
 
   const writeStream = createWriteStream(tmpFile);
@@ -382,7 +384,7 @@ async function buildPokemonPriceMap(printings, concurrency) {
     const normalizedApiId = normalizePokemonApiId(apiId);
     if (!normalizedApiId) return;
     try {
-      const res = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(normalizedApiId)}`);
+      const res = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(normalizedApiId)}`, { headers: HTTP_HEADERS });
       if (res.ok) {
         const payload = await res.json();
         const cm  = payload?.pricing?.cardmarket || {};
