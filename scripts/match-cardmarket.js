@@ -21,6 +21,7 @@ async function main() {
   const game = arg('game');
   const prod = process.argv.includes('--prod');
   const write = process.argv.includes('--write');
+  const lenient = process.argv.includes('--lenient');
   const reportLimit = Number(arg('limit-report', '25'));
   if (!STRATEGY[game]) throw new Error(`--game must be one of: ${Object.keys(STRATEGY).join(', ')}`);
 
@@ -54,7 +55,12 @@ async function main() {
       variants: variantsByPrinting.get(p.printingKey) || [],
     })).filter((e) => e.variants.length);
 
-    const result = STRATEGY[game] === 'number' ? matchByNumber(entries, products) : matchByNameAndSet(entries, products);
+    const matchFn = (opts) => (STRATEGY[game] === 'number' ? matchByNumber(entries, products, opts) : matchByNameAndSet(entries, products));
+    const strict = matchFn({ lenient: false });
+    const result = lenient ? matchFn({ lenient: true }) : strict;
+    if (!lenient && STRATEGY[game] === 'number') {
+      console.log(`[${game}] --lenient would add ${matchFn({ lenient: true }).matches.length - strict.matches.length} more variants (base art only)`);
+    }
     const totalVariants = entries.reduce((n, e) => n + e.variants.length, 0);
     console.log(`[${game}] strategy=${STRATEGY[game]}: matched ${result.matches.length} of ${totalVariants} variants (${(100 * result.matches.length / Math.max(1, totalVariants)).toFixed(1)}%)`);
     const reasons = new Map();

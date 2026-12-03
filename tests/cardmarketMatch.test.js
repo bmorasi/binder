@@ -67,3 +67,12 @@ test('matchByNumber ignores reprint listings in other expansions', () => {
   const { matches } = m.matchByNumber(cards, products);
   assert.deepStrictEqual(matches, [{ variantKey: 'a', idProduct: '1' }]);
 });
+
+test('matchByNumber lenient assigns only the base art when counts differ', () => {
+  const products = [{ idProduct: 5, idExpansion: 1, name: 'A (OP01-001)' }, { idProduct: 4, idExpansion: 1, name: 'A (OP01-001)' }];
+  const cards = [{ number: 'OP01-001', name: 'A', variants: [{ variantKey: 'a', artVersion: 'v1' }] }];
+  assert.strictEqual(m.matchByNumber(cards, products).matches.length, 0);
+  assert.deepStrictEqual(m.matchByNumber(cards, products, { lenient: true }).matches, [{ variantKey: 'a', idProduct: '4' }]);
+  const many = [{ number: 'OP01-001', name: 'A', variants: [{ variantKey: 'a', artVersion: 'v1' }, { variantKey: 'b', artVersion: 'p1' }, { variantKey: 'c', artVersion: 'p2' }] }];
+  assert.strictEqual(m.matchByNumber(many, products.slice(0, 1), { lenient: true }).matches.length, 1);
+});
