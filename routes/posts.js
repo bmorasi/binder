@@ -6,6 +6,7 @@ const { uploadToR2, deleteFromR2, postImageUpload } = require("../lib/r2");
 const { pushNotification, listFriendIds, attachAuthors } = require("../lib/social");
 const { publishRealtime } = require("../lib/realtimeBridge");
 const { resolveUserId } = require("../lib/auth");
+const { requireAccount, getBlockedIds, isBlockedEitherWay, REPORT_HIDE_THRESHOLD } = require("../lib/moderation");
 const {
   logFeedEvent,
   getUserWeights,
@@ -19,7 +20,7 @@ const router = Router();
 
 // ── Image upload ───────────────────────────────────────────────────────────────
 
-router.post("/api/posts/image", postImageUpload.single("image"), async (req, res) => {
+router.post("/api/posts/image", requireAccount, postImageUpload.single("image"), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
     const userId = resolveUserId(req);
@@ -34,7 +35,7 @@ router.post("/api/posts/image", postImageUpload.single("image"), async (req, res
 
 // ── Create post ────────────────────────────────────────────────────────────────
 
-router.post("/api/posts", async (req, res) => {
+router.post("/api/posts", requireAccount, async (req, res) => {
   try {
     const userId   = resolveUserId(req);
     const text     = String(req.body?.text     || "").trim();
@@ -110,7 +111,9 @@ router.get("/api/posts/feed", async (req, res) => {
 
     if (scope === "global" && ranked) {
       const fetchWindow = 500;
-      const query = {};
+      const blockedIds = await getBlockedIds(userId);
+      const query = { hidden: { $ne: true } };
+      if (blockedIds.length)           query.userId = { $nin: blockedIds };
       if (before && !isNaN(+before))  query.createdAt = { $lt: before };
       if (excludeIds.length)           query._id = { $nin: excludeIds };
 
@@ -205,7 +208,10 @@ router.get("/api/posts/feed", async (req, res) => {
       const friendIds = await listFriendIds(userId);
       authorIds = Array.from(new Set([userId, ...friendIds]));
     }
-    const query = authorIds ? { userId: { $in: authorIds } } : {};
+    const blockedIds = await getBlockedIds(userId);
+    const query = { hidden: { $ne: true } };
+    if (authorIds) query.userId = { $in: authorIds.filter((id) => !blockedIds.includes(id)) };
+    else if (blockedIds.length) query.userId = { $nin: blockedIds };
     if (before && !isNaN(+before)) query.createdAt = { $lt: before };
     if (excludeIds.length)          query._id = { $nin: excludeIds };
     const rows = await Post.find(query).sort({ createdAt: -1 }).limit(limit).lean();
@@ -267,7 +273,10 @@ router.get("/api/posts/user/:userId", async (req, res) => {
   try {
     const authorId = req.params.userId;
     if (!authorId) return res.status(400).json({ error: "Missing userId" });
-    const rows = await Post.find({ userId: authorId }).sort({ createdAt: -1 }).limit(100).lean();
+    const viewerId = resolveUserId(req);
+    if (viewerId && viewerId !== authorId && await isBlockedEitherWay(viewerId, authorId)) return res.json([]);
+    const filter = viewerId === authorId ? { userId: authorId } : { userId: authorId, hidden: { $ne: true } };
+    const rows = await Post.find(filter).sort({ createdAt: -1 }).limit(100).lean();
     res.json(await attachAuthors(rows));
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -278,7 +287,7 @@ router.get("/api/posts/user/:userId/replies", async (req, res) => {
   try {
     const authorId = req.params.userId;
     if (!authorId) return res.status(400).json({ error: "Missing userId" });
-    const rows = await Post.find({ "comments.userId": authorId }).sort({ createdAt: -1 }).limit(100).lean();
+    const rows = await Post.find({ "comments.userId": authorId, hidden: { $ne: true } }).sort({ createdAt: -1 }).limit(100).lean();
     res.json(await attachAuthors(rows));
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -287,7 +296,7 @@ router.get("/api/posts/user/:userId/replies", async (req, res) => {
 
 // ── Likes ──────────────────────────────────────────────────────────────────────
 
-router.post("/api/posts/:postId/like", async (req, res) => {
+router.post("/api/posts/:postId/like", requireAccount, async (req, res) => {
   try {
     const postId = req.params.postId;
     const userId = resolveUserId(req);
@@ -319,7 +328,7 @@ router.post("/api/posts/:postId/like", async (req, res) => {
 
 // ── Reports ────────────────────────────────────────────────────────────────────
 
-router.post("/api/posts/:postId/report", async (req, res) => {
+router.post("/api/posts/:postId/report", requireAccount, async (req, res) => {
   try {
     const postId = req.params.postId;
     const userId = resolveUserId(req);
@@ -338,6 +347,7 @@ router.post("/api/posts/:postId/report", async (req, res) => {
     } else {
       post.reportDetails.push({ userId, reason, notes });
     }
+    if (post.reports.length >= REPORT_HIDE_THRESHOLD) post.hidden = true;
     await post.save();
     res.json({ reported: true, reports: post.reports.length });
   } catch (err) {
@@ -345,7 +355,7 @@ router.post("/api/posts/:postId/report", async (req, res) => {
   }
 });
 
-router.delete("/api/posts/:postId/report", async (req, res) => {
+router.delete("/api/posts/:postId/report", requireAccount, async (req, res) => {
   try {
     const postId = req.params.postId;
     const userId = resolveUserId(req);
@@ -353,6 +363,7 @@ router.delete("/api/posts/:postId/report", async (req, res) => {
     const post = await Post.findById(postId);
     if (!post) return res.status(404).json({ error: "Post not found" });
     post.reports       = post.reports.filter(id => id !== userId);
+    if (post.reports.length < REPORT_HIDE_THRESHOLD) post.hidden = false;
     post.reportDetails = (post.reportDetails || []).filter(r => r.userId !== userId);
     await post.save();
     res.json({ reported: false, reports: post.reports.length });
@@ -363,7 +374,7 @@ router.delete("/api/posts/:postId/report", async (req, res) => {
 
 // ── Comments ───────────────────────────────────────────────────────────────────
 
-router.post("/api/posts/:postId/comments", async (req, res) => {
+router.post("/api/posts/:postId/comments", requireAccount, async (req, res) => {
   try {
     const postId = req.params.postId;
     const userId = resolveUserId(req);
@@ -372,7 +383,10 @@ router.post("/api/posts/:postId/comments", async (req, res) => {
     if (!text)   return res.status(400).json({ error: "Missing text" });
     if (text.length > 1000) return res.status(400).json({ error: "Comment too long" });
     const post = await Post.findById(postId);
-    if (!post) return res.status(404).json({ error: "Post not found" });
+    if (!post || post.hidden) return res.status(404).json({ error: "Post not found" });
+    if (post.userId !== userId && await isBlockedEitherWay(userId, post.userId)) {
+      return res.status(403).json({ error: "You can't comment on this post" });
+    }
     post.comments.push({ userId, text });
     await post.save();
     logFeedEvent(userId, post, "comment").catch(() => {});
@@ -393,7 +407,7 @@ router.post("/api/posts/:postId/comments", async (req, res) => {
   }
 });
 
-router.delete("/api/posts/:postId/comments/:commentId", async (req, res) => {
+router.delete("/api/posts/:postId/comments/:commentId", requireAccount, async (req, res) => {
   try {
     const { postId, commentId } = req.params;
     const userId = resolveUserId(req);
@@ -423,7 +437,7 @@ router.delete("/api/posts/:postId/comments/:commentId", async (req, res) => {
   }
 });
 
-router.post("/api/posts/:postId/comments/:commentId/restore", async (req, res) => {
+router.post("/api/posts/:postId/comments/:commentId/restore", requireAccount, async (req, res) => {
   try {
     const { postId, commentId } = req.params;
     const userId = resolveUserId(req);
@@ -454,7 +468,7 @@ router.post("/api/posts/:postId/comments/:commentId/restore", async (req, res) =
 
 // ── Delete post ────────────────────────────────────────────────────────────────
 
-router.delete("/api/posts/:postId", async (req, res) => {
+router.delete("/api/posts/:postId", requireAccount, async (req, res) => {
   try {
     const postId = req.params.postId;
     const userId = resolveUserId(req);
