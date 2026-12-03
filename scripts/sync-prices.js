@@ -14,6 +14,7 @@
 
 require('dotenv').config();
 const { encodeEntry, decodeEntry } = require('../lib/priceHistory');
+const { fetchPriceGuide, buildCardmarketSource } = require('../lib/cardmarket');
 const mongoose = require('mongoose');
 const { createWriteStream, createReadStream } = require('fs');
 const path = require('path');
@@ -319,6 +320,7 @@ async function buildMtgPriceMap() {
         currency: (usd || usdFoil) ? 'USD' : 'EUR',
         market,
         details: compactObject({ usd, usdFoil, eur, tix }),
+        cardmarketId: card.cardmarket_id ? String(card.cardmarket_id) : '',
       });
       priced++;
     });
@@ -331,6 +333,30 @@ async function buildMtgPriceMap() {
   });
 
   await require('fs/promises').unlink(tmpFile).catch(() => {});
+  return enrichWithCardmarket('mtg', priceMap);
+}
+
+// Attach Cardmarket's official price guide (trend/avg/low, EUR) to MTG entries that
+// carry a Cardmarket product id. Failures are non-fatal: Scryfall prices remain.
+async function enrichWithCardmarket(game, priceMap) {
+  try {
+    const guide = await fetchPriceGuide(game, { headers: HTTP_HEADERS });
+    let matched = 0;
+    for (const result of priceMap.values()) {
+      if (!result.cardmarketId) continue;
+      const source = buildCardmarketSource(guide.get(result.cardmarketId));
+      if (!source) continue;
+      result.extraSources = { cardmarket: source };
+      if (result.source === 'cardmarket') {
+        result.market = source.market;
+        result.currency = 'EUR';
+      }
+      matched++;
+    }
+    console.log(`[${game}] Cardmarket price guide: ${guide.size} rows, ${matched} cards matched`);
+  } catch (err) {
+    console.warn(`[${game}] Cardmarket price guide skipped: ${err.message}`);
+  }
   return priceMap;
 }
 
@@ -362,6 +388,7 @@ async function buildMtgPriceMapForPrintings(printings, concurrency) {
           currency: (usd || usdFoil) ? 'USD' : 'EUR',
           market,
           details: compactObject({ usd, usdFoil, eur, tix }),
+          cardmarketId: payload?.cardmarket_id ? String(payload.cardmarket_id) : '',
         });
       }
     } catch {}
@@ -372,7 +399,7 @@ async function buildMtgPriceMapForPrintings(printings, concurrency) {
 
   progress.done();
   console.log(`[mtg] Price map: ${priceMap.size} / ${printings.length} cards have prices`);
-  return priceMap;
+  return enrichWithCardmarket('mtg', priceMap);
 }
 
 async function buildPokemonPriceMap(printings, concurrency) {
@@ -848,6 +875,9 @@ async function syncGamePrices(db, game, priceMap, config, stats, options = {}) {
               ...result.details,
               updatedAt: now,
             }),
+            ...Object.fromEntries(Object.entries(result.extraSources || {})
+              .filter(([name]) => name !== resultSource)
+              .map(([name, src]) => [name, compactObject({ ...src, updatedAt: now })])),
           },
           updatedAt: now,
         },
