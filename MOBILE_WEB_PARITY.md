@@ -2,6 +2,10 @@
 
 This document defines how Babel web and Babel mobile should behave when a feature exists in both clients.
 
+## Identity (changed)
+
+The server no longer trusts `X-Client-Id`. Clients must authenticate with a Supabase session (anonymous or email) and send `Authorization: Bearer <access token>`. The web app does this. **The mobile app still uses the old vault key and is broken until it moves to Supabase anonymous sign-in** (with hCaptcha token) or `ALLOW_LEGACY_CLIENT_ID=1` is set temporarily.
+
 ## Shared Behavior Rules
 
 1. Data source
@@ -116,14 +120,14 @@ When adding or changing any shared feature:
 6. **Price trend chart** â€” port `/api/card-prices` fetch + Victory Native or react-native-chart-kit chart
 7. **List logo** â€” upload or pick from card images
 8. **Profile picture upload** â€” replace URL text input with expo-image-picker â†’ R2 upload
-9. **Scanner** â€” once web scanner exits mock/WIP mode, wire up Gemini-backed scan with Expo Camera
+9. **Scanner** â€” wire up the Claude-backed scan (`POST /api/scan-card`, needs a signed-in account) with Expo Camera
 
 ### Scanner roadmap (web)
 1. ~~Mock mode for UI testing~~ âœ…
 2. ~~Camera capture (getUserMedia)~~ âœ…
 3. ~~Confidence-ranked results list~~ âœ…
 4. ~~CardDetailsModal integration~~ âœ…
-5. Re-enable Gemini scanning (remove mock block in `server.js`)
+5. ~~Re-enable real scanning~~ done: the scanner uses Anthropic vision
 6. Multi-card detection UI (currently flattened to single list)
 
 ### Pricing data sources (per game)

@@ -13,6 +13,7 @@
 //   node scripts/sync-prices-dev.js --concurrency=32 --bulk-batch-size=500
 
 require('dotenv').config();
+const { encodeEntry, decodeEntry } = require('../lib/priceHistory');
 const mongoose = require('mongoose');
 const { createWriteStream, createReadStream } = require('fs');
 const path = require('path');
@@ -123,7 +124,7 @@ function getHistoryLimit(value, fallback = 30) {
 function shouldStoreDailySnapshot(variant, todayDate) {
   const history = Array.isArray(variant.priceHistory) ? variant.priceHistory : [];
   if (!history.length) return true;
-  const lastEntry = history[history.length - 1];
+  const lastEntry = decodeEntry(history[history.length - 1]) || {};
   const lastDate = lastEntry.recordedAt ? new Date(lastEntry.recordedAt) : null;
   if (!lastDate || isNaN(lastDate)) return true;
   const lastDateStr = lastDate.toISOString().slice(0, 10);
@@ -810,6 +811,7 @@ async function syncGamePrices(db, game, priceMap, config, stats, options = {}) {
       const existing = Array.isArray(variant.priceHistory) ? variant.priceHistory : [];
       const existingSignatures = new Set(
         existing
+          .map(decodeEntry)
           .map((entry) => {
             const parsedDate = parseRecordedAt(entry?.recordedAt);
             const market = parsePositiveNumber(entry?.market);
@@ -860,7 +862,12 @@ async function syncGamePrices(db, game, priceMap, config, stats, options = {}) {
     };
 
     if (historyEntriesToPush.length) {
-      update.$push = { priceHistory: { $each: historyEntriesToPush, $slice: -config.priceHistoryLimit } };
+      update.$push = {
+        priceHistory: {
+          $each: historyEntriesToPush.map(encodeEntry).filter(Boolean),
+          $slice: -config.priceHistoryLimit,
+        },
+      };
     }
 
     ops.push({ updateOne: { filter: { variantKey: variant.variantKey }, update } });

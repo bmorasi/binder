@@ -20,5 +20,7 @@ jobs:
           for f in server.js lib/*.js routes/*.js; do node --check "$f"; done
       - name: App boots
         run: node -e "require('./lib/createApp').createApp()"
+      - name: Tests
+        run: npm test
       - name: Audit production dependencies (high and above)
         run: npm audit --omit=dev --audit-level=high

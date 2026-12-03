@@ -7,6 +7,7 @@ const { upload, uploadToR2 } = require("../lib/r2");
 const { parseCard: parseOnePieceCard, slugifyVariant } = require("../lib/onePieceVariants");
 const { getOnePieceReleaseDate, normalizeOnePieceSetCode } = require("../lib/onePieceSets");
 const { CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = require("../lib/db");
+const { decodeHistory } = require("../lib/priceHistory");
 const { toCatalogGameKey, getLocalizedText } = require("../lib/catalogKeys");
 
 const router = Router();
@@ -1192,7 +1193,7 @@ function buildCardPriceHistorySource(variants = []) {
   const history = { variants: {}, currency: "", updatedAt: null, source: "" };
 
   for (const variant of variants) {
-    const rawHistory = Array.isArray(variant.priceHistory) ? variant.priceHistory : [];
+    const rawHistory = decodeHistory(variant.priceHistory);
     const points = rawHistory
       .map((entry) => {
         const market = toFiniteNumber(entry?.market);

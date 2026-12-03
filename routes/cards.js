@@ -2,6 +2,7 @@
 
 const { Router } = require("express");
 const { Card, ListModel, CardImageHash, CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = require("../lib/db");
+const { decodeHistory } = require("../lib/priceHistory");
 const { dhash: computeDhash, hammingDistance, THRESHOLD } = require("../lib/phash");
 const { toCatalogGameKey, getLocalizedText } = require("../lib/catalogKeys");
 const { resolveUserId } = require("../lib/auth");
@@ -86,7 +87,7 @@ function buildEnrichedVariant({ variant, printing, catalogCard, setDoc, language
       artVariantLabel: String(variant.artVariantLabel || ""),
       variantType: String(variant.artVersion || ""),
       price: variant.price,
-      priceHistory: variant.priceHistory,
+      priceHistory: decodeHistory(variant.priceHistory),
       marketPrice: variant.priceStatus?.market ?? null,
       marketPriceCurrency: variant.priceStatus?.currency ?? "",
       marketPriceSource: variant.priceStatus?.source ?? "",

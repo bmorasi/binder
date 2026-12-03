@@ -1,0 +1,40 @@
+name: Catalog Storage
+
+# Read-only: prints where catalog storage goes. Use "apply" only after reviewing a dry run.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: report | compact-dry-run | compact-apply
+        required: true
+        default: report
+        type: choice
+        options: [report, compact-dry-run, compact-apply]
+      limit:
+        description: Max price history entries per variant
+        required: true
+        default: "30"
+        type: string
+
+jobs:
+  storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MONGODB_URI_CATALOG: ${{ secrets.MONGODB_URI_CATALOG }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - run: npm ci
+      - name: Report
+        if: inputs.action == 'report'
+        run: node scripts/storage-report.js --prod
+      - name: Compact (dry run)
+        if: inputs.action == 'compact-dry-run'
+        run: node scripts/compact-price-history.js --prod --limit="${{ inputs.limit }}"
+      - name: Compact (apply)
+        if: inputs.action == 'compact-apply'
+        run: node scripts/compact-price-history.js --prod --write --limit="${{ inputs.limit }}"
