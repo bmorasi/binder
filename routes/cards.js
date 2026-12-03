@@ -317,7 +317,8 @@ router.delete("/api/cards/:id", async (req, res) => {
 
 router.get("/api/stats", async (req, res) => {
   try {
-    const userId = req.query.userId;
+    const userId = resolveUserId(req);
+    if (!userId) return res.status(401).json({ error: "Authentication required" });
     const filter = { userId };
     const [totalCards, totalCopiesResult, foilCount, collectionCount, wishlistCount, listCountsAgg] = await Promise.all([
       Card.countDocuments(filter),

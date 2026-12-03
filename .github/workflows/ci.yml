@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - run: npm ci
+      - name: Syntax check server files
+        run: |
+          for f in server.js lib/*.js routes/*.js; do node --check "$f"; done
+      - name: App boots
+        run: node -e "require('./lib/createApp').createApp()"
+      - name: Audit production dependencies (high and above)
+        run: npm audit --omit=dev --audit-level=high

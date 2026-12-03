@@ -38,7 +38,13 @@ function AuthModal({ onClose, onAuth, initialMode = 'login' }) {
     if (!supabase) { setError('Auth not configured'); return; }
     setBusy(true);
     try {
-      if (mode === 'signup') {
+      const { data: { session: currentSession } } = await supabase.auth.getSession();
+      if (mode === 'signup' && currentSession?.user?.is_anonymous) {
+        // Attach the email to the existing anonymous account so the collection is kept.
+        const { error: err } = await supabase.auth.updateUser({ email, password });
+        if (err) throw err;
+        setInfo('Check your email to confirm. Your collection stays on this account.');
+      } else if (mode === 'signup') {
         const { data, error: err } = await supabase.auth.signUp({ email, password });
         if (err) throw err;
         if (data.session) {

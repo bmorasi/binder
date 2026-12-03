@@ -72,13 +72,67 @@ function appendQuery(url, params = {}) {
   return q.toString() ? `${url}?${q.toString()}` : url;
 }
 
+// ── Identity bootstrap ───────────────────────────────────────────────────────
+// Every browser gets a real Supabase session (anonymous until the user signs in
+// with an email). The server no longer trusts the old random X-Client-Id.
+// Data created under the old random id is moved onto the verified account once.
+const LEGACY_CLAIMED_KEY = 'mimix-legacy-claimed';
+let _sessionPromise = null;
+
+function ensureSession() {
+  if (_sessionPromise) return _sessionPromise;
+  _sessionPromise = (async () => {
+    const supabase = window.__supabaseClient;
+    if (!supabase) return null;
+    try {
+      let { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        const res = await supabase.auth.signInAnonymously();
+        if (res.error) { console.warn('[auth] anonymous sign-in failed:', res.error.message); return null; }
+        session = res.data.session;
+      }
+      const verifiedId = session?.user?.id;
+      if (verifiedId && verifiedId !== CLIENT_ID) {
+        if (!localStorage.getItem(LEGACY_CLAIMED_KEY)) {
+          try {
+            await fetch('/api/account/claim-legacy', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+              body: JSON.stringify({ legacyId: CLIENT_ID }),
+            });
+          } catch {}
+          localStorage.setItem(LEGACY_CLAIMED_KEY, '1');
+        }
+        adoptUserId(verifiedId); // reloads once so CLIENT_ID matches the verified id
+        return new Promise(() => {});
+      }
+      return session;
+    } catch (err) {
+      console.warn('[auth] session bootstrap failed:', err?.message || err);
+      return null;
+    }
+  })();
+  return _sessionPromise;
+}
+
+async function getAccessToken() {
+  await ensureSession();
+  try {
+    const { data: { session } } = await window.__supabaseClient.auth.getSession();
+    return session?.access_token || '';
+  } catch { return ''; }
+}
+
+// socket.io `auth` callback: sends the verified token on every (re)connect.
+window.getSocketAuth = (cb) => { getAccessToken().then((token) => cb({ token })); };
+
 async function requestJson(url, options = {}) {
+  await ensureSession();
   const opts = { ...options };
   // Always attach the client id via header so it stops leaking through query
   // strings (access logs, Referer). FormData bodies keep their auto headers;
   // JSON bodies keep whatever the caller set.
   const headers = new Headers(opts.headers || {});
-  if (!headers.has('X-Client-Id') && CLIENT_ID) headers.set('X-Client-Id', CLIENT_ID);
   // Attach Bearer token when available so auth works even when the HttpOnly
   // session cookie is not sent (e.g. SameSite=Strict on mobile browsers).
   if (!headers.has('Authorization') && window.__supabaseClient) {
@@ -209,7 +263,7 @@ const API = {
 
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/scan-card', true);
-    if (CLIENT_ID) xhr.setRequestHeader('X-Client-Id', CLIENT_ID);
+    await ensureSession();
     // Attach Bearer token for mobile browsers where SameSite=Strict cookies may not be sent.
     try {
       const { data: { session } } = await (window.__supabaseClient?.auth.getSession() || Promise.resolve({ data: {} }));

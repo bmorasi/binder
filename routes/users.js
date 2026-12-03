@@ -11,9 +11,15 @@ const {
   CollectionSnapshot,
   NotifPrefs,
   Notification,
+  Deck,
+  DeckShare,
+  Share,
+  Post,
+  Convention,
+  LegacyClaim,
 } = require("../lib/db");
 const { uploadToR2, listLogoUpload } = require("../lib/r2");
-const { resolveUserId } = require("../lib/auth");
+const { resolveUserId, requireAuth } = require("../lib/auth");
 
 const router = Router();
 
@@ -213,7 +219,7 @@ router.get("/api/users/:userId", async (req, res) => {
 
 router.get("/api/users/settings", async (req, res) => {
   try {
-    const userId = String(req.query.userId || req.clientId || "").trim();
+    const userId = resolveUserId(req);
     if (!userId) return res.status(400).json({ error: "Missing userId" });
 
     const user = await User.findOneAndUpdate(
@@ -241,7 +247,7 @@ router.get("/api/users/settings", async (req, res) => {
 
 router.put("/api/users/settings", async (req, res) => {
   try {
-    const userId = String(req.body.userId || req.clientId || "").trim();
+    const userId = resolveUserId(req);
     if (!userId) return res.status(400).json({ error: "Missing userId" });
 
     const settings = sanitizeUserSettings(req.body.settings || {});
@@ -277,7 +283,7 @@ router.put("/api/users/settings", async (req, res) => {
 
 router.post("/api/account/link-code", async (req, res) => {
   try {
-    const userId = String(req.body.userId || "").trim();
+    const userId = resolveUserId(req);
     if (!userId) return res.status(400).json({ error: "Missing userId" });
     let code;
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -295,10 +301,61 @@ router.post("/api/account/link-code", async (req, res) => {
   }
 });
 
+// Move data created under an old anonymous browser/device ID onto the verified
+// account making this request. One-time per legacy ID; refuses if the verified
+// account already holds data (use link-code merge for that case).
+router.post("/api/account/claim-legacy", requireAuth, async (req, res) => {
+  try {
+    const userId = req.principal.userId;
+    const legacyId = String(req.body?.legacyId || "").trim();
+    if (!legacyId || legacyId.length > 128 || legacyId === userId) {
+      return res.status(400).json({ error: "Invalid legacyId" });
+    }
+    if (await LegacyClaim.findOne({ legacyId }).lean()) {
+      return res.status(409).json({ error: "Legacy ID already claimed" });
+    }
+    const [cards, lists, decks] = await Promise.all([
+      Card.countDocuments({ userId }),
+      ListModel.countDocuments({ userId }),
+      Deck.countDocuments({ userId }),
+    ]);
+    if (cards || lists || decks) {
+      return res.status(409).json({ error: "Account already has data" });
+    }
+
+    // Reserve the claim first (unique index) so concurrent requests can't both run.
+    try {
+      await LegacyClaim.create({ legacyId, userId });
+    } catch (err) {
+      if (err?.code === 11000) return res.status(409).json({ error: "Legacy ID already claimed" });
+      throw err;
+    }
+
+    // The new account may have an auto-created empty profile row.
+    await User.deleteOne({ userId });
+
+    const targets = [
+      ["cards", Card], ["lists", ListModel], ["decks", Deck], ["deckShares", DeckShare],
+      ["shares", Share], ["users", User], ["snapshots", CollectionSnapshot],
+      ["posts", Post], ["notifications", Notification], ["conventions", Convention],
+    ];
+    const moved = {};
+    for (const [label, Model] of targets) {
+      const result = await Model.updateMany({ userId: legacyId }, { $set: { userId } });
+      moved[label] = result.modifiedCount || 0;
+    }
+    await LegacyClaim.updateOne({ legacyId }, { $set: { moved } });
+    res.json({ ok: true, userId, moved });
+  } catch (err) {
+    console.error("[claim-legacy]", err.message);
+    res.status(500).json({ error: "Could not claim legacy data" });
+  }
+});
+
 router.post("/api/account/adopt", async (req, res) => {
   try {
     const code = String(req.body.code || "").trim().toUpperCase();
-    const fromUserId = String(req.body.fromUserId || req.clientId || "").trim();
+    const fromUserId = resolveUserId(req);
     const keepListKeys = Array.isArray(req.body.keepListKeys) ? req.body.keepListKeys.map((v) => String(v || "").trim()) : null;
     if (!code) return res.status(400).json({ error: "Missing code" });
     const entry = await LinkCode.findOne({ code, used: false });
@@ -493,7 +550,7 @@ router.post("/api/account/adopt", async (req, res) => {
 
 router.put("/api/lists", async (req, res) => {
   try {
-    const userId = String(req.body.userId || "").trim();
+    const userId = resolveUserId(req);
     if (!userId) return res.status(400).json({ error: "Missing userId" });
     const lists   = Array.isArray(req.body.lists) ? req.body.lists : [];
     const ops     = [];
@@ -530,7 +587,7 @@ router.put("/api/lists", async (req, res) => {
 
 router.get("/api/lists", async (req, res) => {
   try {
-    const userId = String(req.query.userId || "").trim();
+    const userId = resolveUserId(req);
     if (!userId) return res.status(400).json({ error: "Missing userId" });
     const out = await ListModel.find({ userId }).lean();
     res.json(out);
@@ -542,7 +599,7 @@ router.get("/api/lists", async (req, res) => {
 router.post("/api/list-logo", listLogoUpload.single("logo"), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
-    const userId = req.body.userId || "unknown";
+    const userId = resolveUserId(req) || "unknown";
     const ext    = path.extname(req.file.originalname) || ".jpg";
     const key    = `listlogo-${userId}-${randomUUID()}${ext}`;
     const publicUrl = await uploadToR2(req.file.buffer, key, req.file.mimetype);

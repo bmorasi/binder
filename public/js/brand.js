@@ -15,9 +15,8 @@ function resolveRealtimeBridgeUrl() {
   const metaValue = String(document.querySelector('meta[name="realtime-bridge-url"]')?.content || "").trim();
   if (metaValue) return metaValue;
 
-  const isLocalhost = ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").trim().toLowerCase());
-  if (isLocalhost) return "http://localhost:4000";
-  return "https://binder-gpwk.onrender.com";
+  // Single-service deploy: Socket.io is served by the same origin as the app.
+  return window.location.origin;
 }
 
 window.APP_BRAND = {

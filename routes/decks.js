@@ -4,7 +4,7 @@ const { Deck, DeckShare } = require("../lib/db");
 const router = Router();
 
 function resolveUserId(req) {
-  return String(req.clientId || req.query.userId || req.body?.userId || "").trim();
+  return String(req.clientId || "").trim();
 }
 
 function sanitizeDeckCard(input = {}) {

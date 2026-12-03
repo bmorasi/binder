@@ -142,60 +142,21 @@ function ViewShared() {
     setAddSaving(false);
   }
 
-  // Real-time updates for live shares
+  // Real-time updates for live and profile shares. The server only tells us that
+  // something changed; we re-fetch through the normal, server-filtered endpoints.
   useEffect(() => {
-    if (!result || result.type !== 'live') return;
+    if (!result || (result.type !== 'live' && result.type !== 'profile')) return;
     const socket = io();
-    socket.on('card:created', (card) => {
-      if (card.userId === result.userId && card.list === result.list && (!result.listId || card.listId === result.listId)) {
-        setLiveCards(prev => [card, ...prev]);
-      }
+    let timer = null;
+    socket.on('connect', () => socket.emit('watch', result.code));
+    socket.on('share:changed', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (result.type === 'live') loadLiveCards(result.code);
+        else loadProfileCards(result.code);
+      }, 400);
     });
-    socket.on('card:updated', (card) => {
-      if (card.userId === result.userId && card.list === result.list && (!result.listId || card.listId === result.listId)) {
-        setLiveCards(prev => prev.map(c => c._id === card._id ? card : c));
-      }
-    });
-    socket.on('card:deleted', (card) => {
-      setLiveCards(prev => prev.filter(c => c._id !== card._id));
-    });
-    return () => socket.disconnect();
-  }, [result]);
-
-  // Real-time updates for profile shares
-  useEffect(() => {
-    if (!result || result.type !== 'profile') return;
-    const socket = io();
-    const normalizeToken = (value) => String(value || '').trim().toLowerCase();
-    const privateSet = new Set(
-      (Array.isArray(result.privateLists) ? result.privateLists : [])
-        .map(normalizeToken)
-        .filter(Boolean)
-    );
-    const isPrivate = (card) => {
-      const cardListId = normalizeToken(card.listId);
-      const cardListName = normalizeToken(card.list);
-      return (privateSet.size && (privateSet.has(cardListId) || privateSet.has(cardListName)));
-    };
-    
-    socket.on('card:created', (card) => {
-      if (card.userId === result.userId && !isPrivate(card)) {
-        setProfileCards(prev => [card, ...prev]);
-      }
-    });
-    socket.on('card:updated', (card) => {
-      if (card.userId === result.userId) {
-        if (isPrivate(card)) {
-          setProfileCards(prev => prev.filter(c => c._id !== card._id));
-        } else {
-          setProfileCards(prev => prev.map(c => c._id === card._id ? card : c));
-        }
-      }
-    });
-    socket.on('card:deleted', (card) => {
-      setProfileCards(prev => prev.filter(c => c._id !== card._id));
-    });
-    return () => socket.disconnect();
+    return () => { clearTimeout(timer); socket.disconnect(); };
   }, [result]);
 
   if (result) {

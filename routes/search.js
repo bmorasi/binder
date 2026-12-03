@@ -2711,7 +2711,10 @@ router.get("/api/search-card", async (req, res) => {
 router.post("/api/scan-card", upload.single("image"), async (req, res) => {
   // ── Daily scan limit check ──────────────────────────────────────────────
   const { enforceScanLimit, refundScanLimit } = require('../lib/scanLimit');
-  const scanCheck = await enforceScanLimit(req.clientId);
+  if (!req.principal || req.principal.isAnonymous) {
+    return res.status(401).json({ error: "Sign in to use the scanner" });
+  }
+  const scanCheck = await enforceScanLimit(req.principal.userId);
   if (!scanCheck.allowed) {
     return res.status(402).json({ error: scanCheck.reason });
   }
@@ -2803,7 +2806,7 @@ router.post("/api/scan-card", upload.single("image"), async (req, res) => {
       Array.isArray(d.matches) && d.matches.some((m) => (m.confidence || 0) >= 0.75)
     );
     if (!hasHighConfidence) {
-      refundScanLimit(req.clientId).catch(() => {});
+      refundScanLimit(req.principal.userId).catch(() => {});
     }
 
     res.json({

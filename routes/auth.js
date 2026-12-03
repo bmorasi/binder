@@ -73,8 +73,8 @@ router.delete("/api/auth/session", (_req, res) => {
 // Returns { userId, email, role } when a valid cookie is present, {} otherwise.
 router.get("/api/auth/session/check", optionalAuth, (req, res) => {
   if (req.principal) {
-    const { userId, email, role } = req.principal;
-    return res.json({ userId, email, role });
+    const { userId, email, role, isAnonymous } = req.principal;
+    return res.json({ userId, email, role, isAnonymous: !!isAnonymous });
   }
   return res.json({});
 });
