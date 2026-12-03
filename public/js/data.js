@@ -78,6 +78,46 @@ function appendQuery(url, params = {}) {
 // Data created under the old random id is moved onto the verified account once.
 const LEGACY_CLAIMED_KEY = 'mimix-legacy-claimed';
 let _sessionPromise = null;
+let _authError = '';
+
+// ── hCaptcha (invisible) ─────────────────────────────────────────────────────
+// Supabase rejects sign-ins without a token when captcha protection is on.
+// Tokens are single-use, so the widget is reset after every request.
+let _hcaptchaLoad = null;
+let _hcaptchaWidget = null;
+
+function loadHcaptcha() {
+  if (window.hcaptcha) return Promise.resolve();
+  if (_hcaptchaLoad) return _hcaptchaLoad;
+  _hcaptchaLoad = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://js.hcaptcha.com/1/api.js?render=explicit';
+    s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => { _hcaptchaLoad = null; reject(new Error('Could not load the captcha. Check your connection or ad blocker.')); };
+    document.head.appendChild(s);
+  });
+  return _hcaptchaLoad;
+}
+
+async function getCaptchaToken() {
+  const siteKey = String(window.__APP_CONFIG?.captchaSiteKey || '').trim();
+  if (!siteKey) return undefined; // captcha not configured
+  await loadHcaptcha();
+  if (_hcaptchaWidget === null) {
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;bottom:0;left:0;';
+    document.body.appendChild(host);
+    _hcaptchaWidget = window.hcaptcha.render(host, { sitekey: siteKey, size: 'invisible' });
+  }
+  try {
+    const { response } = await window.hcaptcha.execute(_hcaptchaWidget, { async: true });
+    return response;
+  } finally {
+    try { window.hcaptcha.reset(_hcaptchaWidget); } catch {}
+  }
+}
+window.getCaptchaToken = getCaptchaToken;
 
 function ensureSession() {
   if (_sessionPromise) return _sessionPromise;
@@ -87,8 +127,9 @@ function ensureSession() {
     try {
       let { data: { session } } = await supabase.auth.getSession();
       if (!session) {
-        const res = await supabase.auth.signInAnonymously();
-        if (res.error) { console.warn('[auth] anonymous sign-in failed:', res.error.message); return null; }
+        const captchaToken = await getCaptchaToken();
+        const res = await supabase.auth.signInAnonymously(captchaToken ? { options: { captchaToken } } : undefined);
+        if (res.error) { _authError = res.error.message; console.warn('[auth] anonymous sign-in failed:', res.error.message); return null; }
         session = res.data.session;
       }
       const verifiedId = session?.user?.id;
@@ -108,7 +149,8 @@ function ensureSession() {
       }
       return session;
     } catch (err) {
-      console.warn('[auth] session bootstrap failed:', err?.message || err);
+      _authError = err?.message || String(err);
+      console.warn('[auth] session bootstrap failed:', _authError);
       return null;
     }
   })();
@@ -153,7 +195,8 @@ async function requestJson(url, options = {}) {
   const res = await fetch(url, opts);
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    const err = data?.error || data?.message || res.statusText || 'Request failed';
+    let err = data?.error || data?.message || res.statusText || 'Request failed';
+    if (res.status === 401 && _authError) err = `Sign-in failed: ${_authError}`;
     const wrapped = new Error(err);
     wrapped.payload = data;
     throw wrapped;

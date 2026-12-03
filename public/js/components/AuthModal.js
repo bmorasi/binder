@@ -45,7 +45,8 @@ function AuthModal({ onClose, onAuth, initialMode = 'login' }) {
         if (err) throw err;
         setInfo('Check your email to confirm. Your collection stays on this account.');
       } else if (mode === 'signup') {
-        const { data, error: err } = await supabase.auth.signUp({ email, password });
+        const captchaToken = await window.getCaptchaToken();
+        const { data, error: err } = await supabase.auth.signUp({ email, password, options: captchaToken ? { captchaToken } : undefined });
         if (err) throw err;
         if (data.session) {
           await exchangeToken(data.session);
@@ -54,13 +55,16 @@ function AuthModal({ onClose, onAuth, initialMode = 'login' }) {
           setInfo('Check your email for a confirmation link.');
         }
       } else if (mode === 'login') {
-        const { data, error: err } = await supabase.auth.signInWithPassword({ email, password });
+        const captchaToken = await window.getCaptchaToken();
+        const { data, error: err } = await supabase.auth.signInWithPassword({ email, password, options: captchaToken ? { captchaToken } : undefined });
         if (err) throw err;
         await exchangeToken(data.session);
         onAuth(data.session, data.user);
       } else if (mode === 'reset') {
+        const captchaToken = await window.getCaptchaToken();
         const { error: err } = await supabase.auth.resetPasswordForEmail(email, {
           redirectTo: `${location.origin}/`,
+          ...(captchaToken ? { captchaToken } : {}),
         });
         if (err) throw err;
         setInfo('Password reset email sent. Check your inbox.');

@@ -86,4 +86,52 @@ router.get("/api/auth/session", requireAuth, (req, res) => {
   return res.json({ userId, email, role });
 });
 
+// ── GET /api/diag ──────────────────────────────────────────────────────────────
+// Configuration and token diagnostics for debugging login problems. Reports
+// booleans, hostnames and error names only; never secrets.
+router.get("/api/diag", async (req, res) => {
+  const { extractToken, legacyClientIdAllowed } = require("../lib/auth");
+  const out = {
+    supabaseUrlConfigured: !!process.env.SUPABASE_URL,
+    supabaseHost: (() => { try { return new URL(process.env.SUPABASE_URL).host; } catch { return ""; } })(),
+    anonKeyConfigured: !!process.env.SUPABASE_ANON_KEY,
+    jwtSecretConfigured: !!process.env.SUPABASE_JWT_SECRET,
+    legacyClientIdAllowed: legacyClientIdAllowed(),
+    nodeEnv: process.env.NODE_ENV || "",
+  };
+  try {
+    const db = require("../lib/db");
+    out.db = { core: db.coreConn.readyState, social: db.socialConn.readyState, catalog: db.catalogConn.readyState };
+  } catch (e) { out.db = String(e.message || e); }
+
+  if (process.env.SUPABASE_URL) {
+    try {
+      const r = await fetch(`${process.env.SUPABASE_URL}/auth/v1/.well-known/jwks.json`);
+      out.jwksStatus = r.status;
+    } catch (e) { out.jwksStatus = `fetch failed: ${e.message}`; }
+  }
+
+  const token = extractToken(req);
+  out.tokenPresent = !!token;
+  if (token) {
+    try {
+      const [h, p] = token.split(".");
+      const header = JSON.parse(Buffer.from(h, "base64url").toString());
+      const claims = JSON.parse(Buffer.from(p, "base64url").toString());
+      out.tokenAlg = header.alg;
+      out.tokenIssuerHost = (() => { try { return new URL(claims.iss).host; } catch { return String(claims.iss || ""); } })();
+      out.tokenIsAnonymous = claims.is_anonymous === true;
+      out.tokenExpired = Number(claims.exp || 0) * 1000 < Date.now();
+    } catch { out.tokenMalformed = true; }
+    try {
+      await verifyJwt(token);
+      out.tokenVerifies = true;
+    } catch (e) {
+      out.tokenVerifies = false;
+      out.tokenError = String(e?.code || e?.name || e?.message || "unknown").slice(0, 120);
+    }
+  }
+  res.json(out);
+});
+
 module.exports = router;
