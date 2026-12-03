@@ -26,7 +26,13 @@ test('buildCardmarketSource prefers trend and is EUR', () => {
 
 test('fetchPriceGuide throws on HTTP errors and ignores unsupported games', async () => {
   await assert.rejects(fetchPriceGuide('mtg', { fetchImpl: async () => ({ ok: false, status: 403 }) }), /403/);
-  assert.strictEqual((await fetchPriceGuide('lorcana')).size, 0);
+  assert.strictEqual((await fetchPriceGuide('sorcery')).size, 0);
   const ok = await fetchPriceGuide('mtg', { fetchImpl: async () => ({ ok: true, json: async () => sample }) });
   assert.strictEqual(ok.size, 1);
+});
+
+test('parsePriceGuide reads Pokemon "-holo" columns as foil fields', () => {
+  const map = parsePriceGuide({ priceGuides: [{ idProduct: 7, trend: 1, 'trend-holo': 3.5, 'avg7-holo': 3.2 }] });
+  assert.strictEqual(map.get('7').cardmarketTrendFoil, 3.5);
+  assert.strictEqual(map.get('7').cardmarketAvg7Foil, 3.2);
 });

@@ -1,0 +1,80 @@
+// Matches our catalog variants to Cardmarket listings and (optionally) stores the
+// Cardmarket product id on each variant as providerVariantIds.cardmarketId.
+//   node scripts/match-cardmarket.js --game=onepiece [--prod] [--write] [--limit-report=25]
+// Default is a dry run that only prints match rates and examples of what failed.
+require('dotenv').config();
+const mongoose = require('mongoose');
+const { GAME_IDS } = require('../lib/cardmarket');
+const { matchByNumber, matchByNameAndSet } = require('../lib/cardmarketMatch');
+
+const BASE = 'https://downloads.s3.cardmarket.com/productCatalog/productList';
+const HEADERS = { 'User-Agent': 'BinderSync/1.0 (+https://github.com/bmorasi/binder)', Accept: 'application/json' };
+const CM_GAME_IDS = GAME_IDS;
+const STRATEGY = { onepiece: 'number', lorcana: 'name', riftbound: 'name' };
+
+function arg(name, fallback = '') {
+  const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
+  return hit ? hit.slice(name.length + 3) : fallback;
+}
+
+async function main() {
+  const game = arg('game');
+  const prod = process.argv.includes('--prod');
+  const write = process.argv.includes('--write');
+  const reportLimit = Number(arg('limit-report', '25'));
+  if (!STRATEGY[game]) throw new Error(`--game must be one of: ${Object.keys(STRATEGY).join(', ')}`);
+
+  const uri = (prod ? process.env.MONGODB_URI_CATALOG : (process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG)) || '';
+  if (!uri) throw new Error('Missing catalog Mongo URI (MONGODB_URI_CATALOG / MONGODB_URI_DEV_CATALOG).');
+
+  const res = await fetch(`${BASE}/products_singles_${CM_GAME_IDS[game]}.json`, { headers: HEADERS });
+  if (!res.ok) throw new Error(`Cardmarket product list: HTTP ${res.status}`);
+  const products = (await res.json()).products || [];
+  console.log(`[${game}] ${products.length} Cardmarket listings`);
+
+  const conn = await mongoose.createConnection(uri).asPromise();
+  const db = conn.db;
+  try {
+    const [printings, variants, oracleCards] = await Promise.all([
+      db.collection('catalog_printings').find({ game }, { projection: { printingKey: 1, oracleKey: 1, setKey: 1, number: 1, providerPrintIds: 1, metadata: 1 } }).toArray(),
+      db.collection('catalog_variants').find({ game }, { projection: { variantKey: 1, printingKey: 1, artVersion: 1, providerVariantIds: 1 } }).toArray(),
+      db.collection('catalog_cards').find({ game }, { projection: { oracleKey: 1, canonicalName: 1, names: 1 } }).toArray(),
+    ]);
+    const nameByOracle = new Map(oracleCards.map((c) => [c.oracleKey, c.canonicalName || (c.names && (c.names.en || Object.values(c.names)[0])) || '']));
+    const variantsByPrinting = new Map();
+    for (const v of variants) {
+      if (!variantsByPrinting.has(v.printingKey)) variantsByPrinting.set(v.printingKey, []);
+      variantsByPrinting.get(v.printingKey).push({ variantKey: v.variantKey, artVersion: v.artVersion });
+    }
+    // One entry per printing; for number matching, fold printings that share a number.
+    const entries = printings.map((p) => ({
+      setKey: p.setKey,
+      number: String(p.metadata?.cardSetId || p.providerPrintIds?.externalId || p.number || '').trim(),
+      name: nameByOracle.get(p.oracleKey) || '',
+      variants: variantsByPrinting.get(p.printingKey) || [],
+    })).filter((e) => e.variants.length);
+
+    const result = STRATEGY[game] === 'number' ? matchByNumber(entries, products) : matchByNameAndSet(entries, products);
+    const totalVariants = entries.reduce((n, e) => n + e.variants.length, 0);
+    console.log(`[${game}] strategy=${STRATEGY[game]}: matched ${result.matches.length} of ${totalVariants} variants (${(100 * result.matches.length / Math.max(1, totalVariants)).toFixed(1)}%)`);
+    const reasons = new Map();
+    for (const u of result.unmatched) reasons.set(u.reason.replace(/\d+/g, 'N'), (reasons.get(u.reason.replace(/\d+/g, 'N')) || 0) + 1);
+    console.log(`[${game}] unmatched cards: ${result.unmatched.length}`, Object.fromEntries(reasons));
+    result.unmatched.slice(0, reportLimit).forEach((u) => console.log('  -', JSON.stringify(u)));
+
+    if (!write) { console.log('Dry run: nothing written. Add --write to store ids.'); return; }
+    const ops = result.matches.map((m) => ({
+      updateOne: { filter: { game, variantKey: m.variantKey }, update: { $set: { 'providerVariantIds.cardmarketId': m.idProduct } } },
+    }));
+    let modified = 0;
+    for (let i = 0; i < ops.length; i += 500) {
+      const out = await db.collection('catalog_variants').bulkWrite(ops.slice(i, i + 500), { ordered: false });
+      modified += out.modifiedCount;
+    }
+    console.log(`[${game}] wrote cardmarketId to ${modified} variants (${ops.length - modified} unchanged)`);
+  } finally {
+    await conn.close();
+  }
+}
+
+main().catch((err) => { console.error(err.message); process.exit(1); });

@@ -793,7 +793,7 @@ async function syncGamePrices(db, game, priceMap, config, stats, options = {}) {
 
   const variantFilter = printingKeys.length ? { game, printingKey: { $in: printingKeys } } : { game };
   const variants = await db.collection('catalog_variants')
-    .find(variantFilter, { projection: { variantKey: 1, printingKey: 1, priceStatus: 1, artVersion: 1, variantLabel: 1, priceHistory: 1 } })
+    .find(variantFilter, { projection: { variantKey: 1, printingKey: 1, priceStatus: 1, artVersion: 1, variantLabel: 1, priceHistory: 1, 'providerVariantIds.cardmarketId': 1 } })
     .toArray();
 
   function variantPriceLookupKey(apiId, variant) {
@@ -803,6 +803,18 @@ async function syncGamePrices(db, game, priceMap, config, stats, options = {}) {
     return slug ? `${apiId}|${slug}` : '';
   }
 
+  // Games without a Cardmarket id on the source API get ids from scripts/match-cardmarket.js,
+  // stored on each variant. Load the price guide once if any variant has one.
+  let cardmarketGuide = null;
+  if (['onepiece', 'lorcana', 'riftbound'].includes(game) && variants.some((v) => v.providerVariantIds?.cardmarketId)) {
+    try {
+      cardmarketGuide = await fetchPriceGuide(game, { headers: HTTP_HEADERS });
+      console.log(`[${game}] Cardmarket price guide: ${cardmarketGuide.size} rows`);
+    } catch (err) {
+      console.warn(`[${game}] Cardmarket price guide skipped: ${err.message}`);
+    }
+  }
+
   const nowDate = new Date();
   const now = nowDate.toISOString();
   const ops = [];
@@ -810,7 +822,8 @@ async function syncGamePrices(db, game, priceMap, config, stats, options = {}) {
 
   for (const variant of variants) {
     const apiId = apiIdByPrintingKey.get(variant.printingKey);
-    if (!apiId) { noPrice++; continue; }
+    const cardmarketId = String(variant.providerVariantIds?.cardmarketId || '');
+    if (!apiId && !(cardmarketGuide && cardmarketId)) { noPrice++; continue; }
 
     const specificKey = variantPriceLookupKey(apiId, variant);
     let result = null;
@@ -823,6 +836,13 @@ async function syncGamePrices(db, game, priceMap, config, stats, options = {}) {
       }
     } else {
       result = (specificKey && priceMap.get(specificKey)) || priceMap.get(apiId) || null;
+    }
+
+    const cardmarketSource = cardmarketGuide && cardmarketId ? buildCardmarketSource(cardmarketGuide.get(cardmarketId)) : null;
+    if (cardmarketSource) {
+      result = result
+        ? { ...result, extraSources: { ...(result.extraSources || {}), cardmarket: cardmarketSource } }
+        : { source: 'cardmarket', currency: 'EUR', market: cardmarketSource.market, details: { ...cardmarketSource } };
     }
 
     if (!result) { noPrice++; continue; }
