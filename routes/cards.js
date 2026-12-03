@@ -254,6 +254,32 @@ function ensureCardIdentity(input = {}) {
 
 // ── Card CRUD ─────────────────────────────────────────────────────────────────
 
+const CARD_WRITABLE_FIELDS = [
+  "name", "set", "setCode", "game", "quantity", "condition", "language", "foil", "notes",
+  "list", "listId", "imageUrl", "apiId", "cardId", "groupId", "oracleId", "typeLine", "rarity",
+  "description", "priority", "maxPrice", "graded", "grade", "gradingCompany",
+  "number", "localId", "cardSetId", "printKey", "variantGroupKey",
+];
+const MAX_QUANTITY = 9999;
+
+// Only known fields are accepted; ids, owner and timestamps are never client-controlled.
+function pickCardFields(body = {}) {
+  const out = {};
+  for (const key of CARD_WRITABLE_FIELDS) {
+    if (body[key] !== undefined) out[key] = body[key];
+  }
+  if (out.quantity !== undefined) {
+    const q = parseInt(String(out.quantity), 10);
+    out.quantity = Number.isFinite(q) ? Math.min(MAX_QUANTITY, Math.max(1, q)) : 1;
+  }
+  for (const key of ["notes", "description", "name"]) {
+    if (typeof out[key] === "string") out[key] = out[key].slice(0, key === "name" ? 200 : 2000);
+  }
+  return out;
+}
+
+const isDuplicateKey = (err) => err && (err.code === 11000 || /E11000/.test(String(err.message)));
+
 router.get("/api/cards", async (req, res) => {
   try {
     const userId = resolveUserId(req);
@@ -261,7 +287,7 @@ router.get("/api/cards", async (req, res) => {
     const filter = { userId };
     if (req.query.listId) filter.listId = req.query.listId;
     else if (req.query.list) filter.list = req.query.list;
-    const cards = await Card.find(filter).sort({ createdAt: -1 });
+    const cards = await Card.find(filter).sort({ createdAt: -1, _id: -1 }).lean();
     const enrichedCards = await enrichOwnedCards(cards);
     res.json(enrichedCards);
   } catch (err) {
@@ -270,14 +296,30 @@ router.get("/api/cards", async (req, res) => {
   }
 });
 
+// Adding a card that is already in the list adds to its quantity instead of failing
+// on the unique (user, list, card) index. `?mode=set` replaces the quantity instead.
 router.post("/api/cards", async (req, res) => {
   try {
     const userId = resolveUserId(req);
     if (!userId) return res.status(401).json({ error: "Authentication required" });
-    const payload = ensureCardIdentity({ ...req.body, userId });
-    const card = await Card.create(payload);
-    res.status(201).json(card);
+    const picked = pickCardFields(req.body);
+    const payload = ensureCardIdentity({ ...picked, userId });
+    const { quantity = 1, ...rest } = payload;
+    delete rest.userId; delete rest.listId; delete rest.cardId;
+    const filter = { userId, listId: payload.listId, cardId: payload.cardId };
+    const existing = await Card.exists(filter);
+    const card = await Card.findOneAndUpdate(
+      filter,
+      { $setOnInsert: { ...rest, userId }, $inc: { quantity } },
+      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+    );
+    if (card.quantity > MAX_QUANTITY) {
+      card.quantity = MAX_QUANTITY;
+      await card.save();
+    }
+    res.status(existing ? 200 : 201).json(card);
   } catch (err) {
+    if (isDuplicateKey(err)) return res.status(409).json({ error: "That card is already in this list." });
     console.error(`[cards] POST error:`, err.message);
     res.status(400).json({ error: err.message });
   }
@@ -287,15 +329,17 @@ router.put("/api/cards/:id", async (req, res) => {
   try {
     const userId = resolveUserId(req);
     if (!userId) return res.status(401).json({ error: "Authentication required" });
-    const payload = ensureCardIdentity({ ...req.body, userId });
+    const payload = ensureCardIdentity({ ...pickCardFields(req.body), userId });
+    delete payload.userId;
     const card = await Card.findOneAndUpdate(
       { _id: req.params.id, userId },
-      payload,
+      { $set: payload },
       { new: true, runValidators: true }
     );
     if (!card) return res.status(404).json({ error: "Card not found" });
     res.json(card);
   } catch (err) {
+    if (isDuplicateKey(err)) return res.status(409).json({ error: "Another copy with those details is already in this list." });
     console.error(`[cards] PUT error id=${req.params.id}:`, err.message);
     res.status(400).json({ error: err.message });
   }
@@ -422,3 +466,4 @@ router.post("/api/card-phash", async (req, res) => {
 });
 
 module.exports = router;
+module.exports.pickCardFields = pickCardFields;

@@ -675,19 +675,17 @@ function App() {
       gradingCompany: (!list.isWishlist && options?.graded) ? String(options?.gradingCompany || '') : '',
     };
     try {
-      const existingMatch = findExistingCard(card, listId);
-      const existingId = existingMatch?._id;
-      let saved;
-      if (existingId) {
-        const { _id, ...updateData } = payload;
-        saved = await API.updateCard(existingId, updateData);
-      } else {
-        const { _id, ...insertData } = payload;
-        saved = await API.addCard(insertData);
-      }
+      // The server adds to the quantity when the card is already in the list.
+      const { _id, ...insertData } = payload;
+      const saved = await API.addCard(insertData);
       if (!saved || saved.error) throw new Error(saved?.error || 'Could not add card.');
-      setCards(p => p.some(c => c._id === saved._id) ? p.map(c => c._id === saved._id ? saved : c) : [saved, ...p]);
-      showToast(`${card.name} added to ${list.name}.`);
+      // Keep enrichment (image, prices) the server attached earlier; the POST returns the raw document.
+      setCards(p => p.some(c => c._id === saved._id)
+        ? p.map(c => c._id === saved._id ? { ...c, ...saved } : c)
+        : [{ ...card, ...saved }, ...p]);
+      showToast(saved.quantity > quantity
+        ? `${card.name} now x${saved.quantity} in ${list.name}.`
+        : `${card.name} added to ${list.name}.`);
       return saved;
     } catch (err) {
       showToast(err.message || 'Could not add card.', true);
@@ -745,14 +743,14 @@ function App() {
     }
   }
 
-  async function loadAll() {
-    setLoading(true);
+  async function loadAll({ silent = false } = {}) {
+    if (!silent) setLoading(true);
     try {
       const [allCards, statsData] = await Promise.all([API.getCards(), API.getStats()]);
       setCards(Array.isArray(allCards) ? allCards : []);
       setStats(statsData || { totalCards: 0, totalCopies: 0, foilCount: 0, listCounts: {} });
     } catch (err) { showToast(`Could not connect to server${err?.message ? ` (${err.message})` : ''}`, true); }
-    setLoading(false);
+    if (!silent) setLoading(false);
   }
 
   useEffect(() => {
@@ -780,19 +778,28 @@ function App() {
     });
     socket.on('disconnect', () => setConnectionStatus('offline'));
     socket.on('connect_error', () => setConnectionStatus('offline'));
+    // Realtime events carry the raw document without catalog enrichment (prices, images),
+    // so merge into what we already have and refresh once things settle.
+    let refreshTimer = null;
+    const scheduleRefresh = () => {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => loadAll({ silent: true }), 1500);
+    };
     socket.on('card:created', (card) => {
       setCards(p => p.some(c => c._id === card._id) ? p : [card, ...p]);
       flashNew(card._id);
+      scheduleRefresh();
     });
     socket.on('card:updated', (card) => {
-      setCards(p => p.map(c => c._id === card._id ? card : c));
+      setCards(p => p.some(c => c._id === card._id) ? p.map(c => c._id === card._id ? { ...c, ...card } : c) : [card, ...p]);
     });
     socket.on('card:deleted', ({ _id }) => {
       setCards(p => p.filter(c => c._id !== _id));
-      loadAll();
+      scheduleRefresh();
     });
     return () => {
       clearTimeout(connectTimeout);
+      clearTimeout(refreshTimer);
       socket.disconnect();
     };
   }, []);
