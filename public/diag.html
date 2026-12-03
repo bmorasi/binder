@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Diagnostics</title>
+<style>body{font:14px/1.5 system-ui,sans-serif;margin:16px;background:#111;color:#eee}pre{white-space:pre-wrap;word-break:break-word;background:#1c1c1c;padding:12px;border-radius:8px}</style>
+</head><body>
+<h3>Login diagnostics</h3>
+<pre id="out">Running...</pre>
+<script>
+(async () => {
+  const out = document.getElementById('out');
+  const result = { page: location.origin };
+  try {
+    const keys = Object.keys(localStorage).filter(k => /^sb-.*-auth-token$/.test(k));
+    result.supabaseStorageKeys = keys;
+    let token = '';
+    for (const k of keys) {
+      try { const v = JSON.parse(localStorage.getItem(k)); token = v.access_token || v.currentSession?.access_token || token; } catch {}
+    }
+    result.browserHasSessionToken = !!token;
+    result.legacyId = !!localStorage.getItem('mimix-user-id');
+    result.legacyClaimedFlag = localStorage.getItem('mimix-legacy-claimed') || '';
+    const r = await fetch('/api/diag', { headers: token ? { Authorization: 'Bearer ' + token } : {} });
+    result.server = await r.json();
+  } catch (e) { result.error = String(e && e.message || e); }
+  out.textContent = JSON.stringify(result, null, 2);
+})();
+</script></body></html>
