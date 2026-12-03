@@ -453,6 +453,7 @@ async function buildPokemonPriceMap(printings, concurrency) {
               tcgplayerMarketUsd: tcgMkt,
             }),
             historyEntries,
+            cardmarketId: cm.idProduct ? String(cm.idProduct) : '',
           };
           priceMap.set(normalizedApiId, result);
           const originalApiId = String(apiId || '').trim();
@@ -468,7 +469,7 @@ async function buildPokemonPriceMap(printings, concurrency) {
 
   progress.done();
   console.log(`[pokemon] Price map: ${priceMap.size} / ${printings.length} cards have prices`);
-  return priceMap;
+  return enrichWithCardmarket('pokemon', priceMap);
 }
 
 // ── One Piece helpers ─────────────────────────────────────────────────────────
