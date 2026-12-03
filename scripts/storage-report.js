@@ -1,0 +1,63 @@
+#!/usr/bin/env node
+// Read-only report of where catalog storage goes. Safe to run on production.
+//
+//   node scripts/storage-report.js [--prod] [--uri=<mongo uri>]
+require('dotenv').config();
+const mongoose = require('mongoose');
+
+const prod = process.argv.includes('--prod');
+const uriArg = (process.argv.find((a) => a.startsWith('--uri=')) || '').slice(6);
+const uri = uriArg || (prod ? process.env.MONGODB_URI_CATALOG : (process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG)) || '';
+
+const mb = (n) => `${(Number(n || 0) / 1024 / 1024).toFixed(1)} MB`;
+const COLLECTIONS = ['catalog_sets', 'catalog_cards', 'catalog_printings', 'catalog_variants'];
+
+async function main() {
+  if (!uri) { console.error('No MongoDB URI (set MONGODB_URI_CATALOG or pass --uri=).'); process.exit(1); }
+  const conn = await mongoose.createConnection(uri).asPromise();
+  const db = conn.db;
+  try {
+    console.log(`\nCatalog storage report (${prod ? 'PRODUCTION' : 'dev'})`);
+    const dbStats = await db.command({ dbStats: 1 });
+    console.log(`Database: data ${mb(dbStats.dataSize)}, storage ${mb(dbStats.storageSize)}, indexes ${mb(dbStats.indexSize)}`);
+    console.log(`Free-tier counts storage + indexes: ~${mb(Number(dbStats.storageSize) + Number(dbStats.indexSize))} of 512 MB\n`);
+
+    const names = new Set((await db.listCollections().toArray()).map((c) => c.name));
+    const all = [...COLLECTIONS, ...[...names].filter((n) => !COLLECTIONS.includes(n))].filter((n) => names.has(n));
+    for (const name of all) {
+      const s = await db.command({ collStats: name });
+      console.log(`${name.padEnd(22)} docs=${String(s.count).padStart(8)} data=${mb(s.size).padStart(9)} storage=${mb(s.storageSize).padStart(9)} indexes=${mb(s.totalIndexSize).padStart(9)} avgDoc=${Math.round(s.avgObjSize || 0)}B`);
+      const idx = Object.entries(s.indexSizes || {}).sort((a, b) => b[1] - a[1]).slice(0, 5);
+      for (const [iname, size] of idx) console.log(`    index ${iname.padEnd(40)} ${mb(size)}`);
+    }
+
+    if (names.has('catalog_variants')) {
+      console.log('\nVariant field sizes (sample of up to 5000 documents)');
+      const [r] = await db.collection('catalog_variants').aggregate([
+        { $sample: { size: 5000 } },
+        { $project: {
+            doc: { $bsonSize: '$$ROOT' },
+            history: { $bsonSize: { h: { $ifNull: ['$priceHistory', []] } } },
+            historyLen: { $size: { $ifNull: ['$priceHistory', []] } },
+            legacyEntries: { $size: { $filter: { input: { $ifNull: ['$priceHistory', []] }, as: 'e', cond: { $eq: [{ $type: '$$e' }, 'object'] } } } },
+            price: { $bsonSize: { $ifNull: ['$price', {}] } },
+            links: { $bsonSize: { $ifNull: ['$links', {}] } },
+            providerVariantIds: { $bsonSize: { $ifNull: ['$providerVariantIds', {}] } },
+        } },
+        { $group: { _id: null, n: { $sum: 1 }, doc: { $avg: '$doc' }, history: { $avg: '$history' }, historyLen: { $avg: '$historyLen' },
+            legacy: { $sum: '$legacyEntries' }, price: { $avg: '$price' }, links: { $avg: '$links' }, ids: { $avg: '$providerVariantIds' } } },
+      ]).toArray();
+      if (r) {
+        const pct = (x) => `${Math.round((x / r.doc) * 100)}%`;
+        console.log(`  sampled ${r.n}; avg document ${Math.round(r.doc)}B`);
+        console.log(`  priceHistory   ${Math.round(r.history)}B avg (${pct(r.history)}), ${r.historyLen.toFixed(1)} entries avg, ${r.legacy} legacy object entries in sample`);
+        console.log(`  price          ${Math.round(r.price)}B (${pct(r.price)})`);
+        console.log(`  providerIds    ${Math.round(r.ids)}B (${pct(r.ids)})`);
+        console.log(`  links          ${Math.round(r.links)}B (${pct(r.links)})`);
+      }
+    }
+  } finally {
+    await conn.close();
+  }
+}
+main().catch((e) => { console.error('Fatal:', e.message || e); process.exit(1); });
