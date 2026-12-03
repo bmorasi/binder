@@ -45,14 +45,23 @@ function getBearerToken(req) {
   if (auth.toLowerCase().startsWith("bearer ")) {
     return auth.slice(7).trim();
   }
-  return String(req.query.token || "").trim();
+  return "";
 }
 
+function safeEqual(a, b) {
+  const crypto = require("crypto");
+  const ba = Buffer.from(String(a));
+  const bb = Buffer.from(String(b));
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+}
+
+// Fails closed: with no CRON_SECRET configured the endpoint is disabled.
+// The secret is accepted only in the Authorization header, never the URL.
 function requireCronAuth(req, res, next) {
   const expected = String(process.env.CRON_SECRET || "").trim();
-  if (!expected) return next();
+  if (!expected) return res.status(503).json({ error: "Cron endpoint disabled: CRON_SECRET is not set" });
   const received = getBearerToken(req);
-  if (received !== expected) {
+  if (!received || !safeEqual(received, expected)) {
     return res.status(401).json({ error: "Unauthorized" });
   }
   return next();

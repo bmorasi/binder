@@ -5,13 +5,14 @@ const http = require("http");
 const cors = require("cors");
 const { Server } = require("socket.io");
 
-const { connectDB, startChangeStream } = require("./lib/db");
+const { connectDB, startChangeStream, Share } = require("./lib/db");
+const { attachSocketAuth } = require("./lib/socketAuth");
 
 const app = express();
 const server = http.createServer(app);
 
 const io = new Server(server, {
-  cors: { origin: "*", methods: ["GET", "POST"] },
+  cors: { origin: true, credentials: true, methods: ["GET", "POST"] },
 });
 
 const BRIDGE_TOKEN = String(process.env.REALTIME_BRIDGE_TOKEN || "").trim();
@@ -40,12 +41,7 @@ app.post("/internal/publish", (req, res) => {
   return res.json({ ok: true });
 });
 
-io.on("connection", (socket) => {
-  socket.on("join", (userId) => {
-    const room = String(userId || "").trim();
-    if (room && room.length < 200) socket.join(room);
-  });
-});
+attachSocketAuth(io, { getShare: (code) => Share.findOne({ code }).select("type userId").lean() });
 
 const PORT = Number(process.env.PORT || 4000);
 

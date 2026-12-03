@@ -3,13 +3,15 @@
 const { Router } = require("express");
 const { Feedback } = require("../lib/db");
 
+const { resolveUserId } = require("../lib/auth");
+
 const router = Router();
 
 const VALID_CATEGORIES = ["general", "bug", "feature", "other"];
 
 router.post("/api/feedback", async (req, res) => {
   try {
-    const userId   = String(req.body.userId   || "").trim().slice(0, 128);
+    const userId   = resolveUserId(req).slice(0, 128);
     const message  = String(req.body.message  || "").trim();
     const category = VALID_CATEGORIES.includes(req.body.category)
       ? req.body.category

@@ -11,6 +11,8 @@ const {
 const { findTcgplayerMarketPrice } = require("../lib/tcgplayer");
 const { toCatalogGameKey } = require("../lib/catalogKeys");
 
+const { resolveUserId } = require("../lib/auth");
+
 const router = Router();
 
 // ── Concurrency helper ─────────────────────────────────────────────────────────
@@ -172,7 +174,7 @@ async function lookupCatalogVariantPrice(card) {
 
 router.get("/api/collection-value", async (req, res) => {
   try {
-    const userId = String(req.query.userId || req.clientId || "").trim();
+    const userId = resolveUserId(req);
     if (!userId) return res.status(400).json({ error: "Missing userId" });
 
     const reqListId   = String(req.query.listId   || "").trim();
@@ -262,7 +264,7 @@ router.get("/api/collection-value", async (req, res) => {
 
 router.post("/api/collection-value/snapshot", async (req, res) => {
   try {
-    const userId = String(req.body.userId || req.clientId || "").trim();
+    const userId = resolveUserId(req);
     if (!userId) return res.status(400).json({ error: "Missing userId" });
 
     const { totalUSD = 0, totalEUR = 0, perGame = {}, cardCount = 0, pricedCount = 0 } = req.body;
@@ -298,7 +300,7 @@ router.post("/api/collection-value/snapshot", async (req, res) => {
 
 router.get("/api/collection-value/history", async (req, res) => {
   try {
-    const userId = String(req.query.userId || req.clientId || "").trim();
+    const userId = resolveUserId(req);
     if (!userId) return res.status(400).json({ error: "Missing userId" });
 
     const reqListId = String(req.query.listId || "").trim();

@@ -2,7 +2,8 @@
 const http        = require("http");
 const { Server }  = require("socket.io");
 
-const { connectDB, startChangeStream } = require("./lib/db");
+const { connectDB, startChangeStream, Share } = require("./lib/db");
+const { attachSocketAuth } = require("./lib/socketAuth");
 const { setIo } = require("./lib/socketIo");
 const { createApp } = require("./lib/createApp");
 const APP_NAME = process.env.APP_NAME;
@@ -11,24 +12,14 @@ const APP_NAME = process.env.APP_NAME;
 const app    = createApp();
 const server = http.createServer(app);
 const io     = new Server(server, {
-  cors: { origin: "*", methods: ["GET", "POST", "PUT", "DELETE"] },
+  cors: { origin: true, credentials: true, methods: ["GET", "POST"] },
 });
 
 // ─── Socket.io ────────────────────────────────────────────────────────────────
 setIo(io);
 
-io.on("connection", (socket) => {
-  console.log(`  -> client connected  [${socket.id}]`);
-
-  // Clients emit 'join' with their userId so the server can target them directly.
-  socket.on("join", (userId) => {
-    if (userId && typeof userId === "string" && userId.length < 200) {
-      socket.join(userId);
-    }
-  });
-
-  socket.on("disconnect", () => console.log(`  <- client disconnected [${socket.id}]`));
-});
+// Rooms are assigned from the verified JWT, never from client-supplied ids.
+attachSocketAuth(io, { getShare: (code) => Share.findOne({ code }).select("type userId").lean() });
 
 // ─── Start ────────────────────────────────────────────────────────────────────
 const PORT = process.env.PORT || 3000;

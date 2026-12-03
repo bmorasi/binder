@@ -424,7 +424,7 @@ function App() {
       .then(r => r.json())
       .then(data => {
         if (cancelled) return;
-        setAuthUser(data?.userId ? data : false);
+        setAuthUser(data?.userId && !data.isAnonymous ? data : false);
         setAuthReady(true);
       })
       .catch(() => { if (!cancelled) { setAuthUser(false); setAuthReady(true); } });
@@ -434,7 +434,7 @@ function App() {
     if (!supabase) return () => { cancelled = true; };
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (cancelled) return;
-      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.access_token) {
+      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.access_token && !session.user?.is_anonymous) {
         try {
           const res = await fetch('/api/auth/session', {
             method: 'POST',
@@ -765,6 +765,7 @@ function App() {
 
     setConnectionStatus('connecting');
     const socket = window.io(realtimeUrl, {
+      auth: window.getSocketAuth,
       timeout: 8000,
       transports: ['websocket', 'polling'],
     });

@@ -3,15 +3,17 @@
 const path   = require("path");
 const { randomUUID } = require("crypto");
 const { Router } = require("express");
-const { v4: uuidv4 } = require("uuid");
+const { randomUUID: uuidv4 } = require("crypto");
 const { Card, Share, ListModel } = require("../lib/db");
 const { uploadToR2, deleteFromR2, profilePictureUpload } = require("../lib/r2");
+
+const { resolveUserId } = require("../lib/auth");
 
 const router = Router();
 
 router.post("/api/share", async (req, res) => {
   try {
-    const userId = String(req.body.userId || "");
+    const userId = resolveUserId(req);
     if (!userId) return res.status(400).json({ error: "Missing userId" });
 
     const list      = String(req.body.list || "wishlist");
@@ -57,7 +59,7 @@ router.post("/api/share", async (req, res) => {
 
 router.post("/api/profile-picture", profilePictureUpload.single("profilePicture"), async (req, res) => {
   try {
-    const userId = req.body.userId;
+    const userId = resolveUserId(req);
     if (!userId) return res.status(400).json({ error: "User ID required" });
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
 

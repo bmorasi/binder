@@ -67,7 +67,7 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
       try {
         await fetch('/api/collection-value/snapshot', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Client-Id': CLIENT_ID },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             userId:      CLIENT_ID,
             listType:    effectiveListType,

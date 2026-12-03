@@ -3,13 +3,16 @@
 const { Router } = require("express");
 const { Convention, User, CONVENTION_REGIONS } = require("../lib/db");
 
+const { resolveUserId } = require("../lib/auth");
+
 const router = Router();
 
 router.get("/api/conventions", async (req, res) => {
   try {
     const filter = {};
-    if (String(req.query.mineOnly     || "") === "1" && req.query.userId) filter.userId    = String(req.query.userId);
-    if (String(req.query.attendingOnly|| "") === "1" && req.query.userId) filter.attendees = String(req.query.userId);
+    const actorId = resolveUserId(req);
+    if (String(req.query.mineOnly     || "") === "1" && actorId) filter.userId    = actorId;
+    if (String(req.query.attendingOnly|| "") === "1" && actorId) filter.attendees = actorId;
 
     if (req.query.region) {
       const raw     = Array.isArray(req.query.region) ? req.query.region : String(req.query.region).split(",");
@@ -126,7 +129,7 @@ router.post("/api/conventions/:id/attend", async (req, res) => {
 router.delete("/api/conventions/:id", async (req, res) => {
   try {
     const id     = req.params.id;
-    const userId = String(req.query.userId || "").trim();
+    const userId = resolveUserId(req);
     if (!userId) return res.status(400).json({ error: "Missing userId" });
     const conv = await Convention.findById(id);
     if (!conv) return res.status(404).json({ error: "Not found" });
