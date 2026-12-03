@@ -5,10 +5,11 @@ const { Friend, FriendRequest, User, Card, ListModel } = require("../lib/db");
 const { areFriends, sortPair, listFriendIds, pushNotification } = require("../lib/social");
 const { publishRealtime } = require("../lib/realtimeBridge");
 const { resolveUserId } = require("../lib/auth");
+const { requireAccount, isBlockedEitherWay } = require("../lib/moderation");
 
 const router = Router();
 
-router.post("/api/friends/request", async (req, res) => {
+router.post("/api/friends/request", requireAccount, async (req, res) => {
   try {
     const fromUserId = resolveUserId(req);
     const toUserId   = String(req.body.toUserId   || "").trim();
@@ -16,6 +17,7 @@ router.post("/api/friends/request", async (req, res) => {
     if (!toUserId) return res.status(400).json({ error: "Missing user ids" });
     if (fromUserId === toUserId)  return res.status(400).json({ error: "Cannot friend yourself" });
     if (await areFriends(fromUserId, toUserId)) return res.status(400).json({ error: "Already friends" });
+    if (await isBlockedEitherWay(fromUserId, toUserId)) return res.status(403).json({ error: "You can't send a request to this user" });
 
     const existing = await FriendRequest.findOne({
       status: "pending",
@@ -41,7 +43,7 @@ router.post("/api/friends/request", async (req, res) => {
   }
 });
 
-router.post("/api/friends/respond", async (req, res) => {
+router.post("/api/friends/respond", requireAccount, async (req, res) => {
   try {
     const requestId = String(req.body.requestId || "");
     const userId    = resolveUserId(req);

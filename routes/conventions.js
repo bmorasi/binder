@@ -4,6 +4,7 @@ const { Router } = require("express");
 const { Convention, User, CONVENTION_REGIONS } = require("../lib/db");
 
 const { resolveUserId } = require("../lib/auth");
+const { requireAccount } = require("../lib/moderation");
 
 const router = Router();
 
@@ -51,9 +52,9 @@ router.get("/api/conventions/regions", (_req, res) => {
   res.json({ regions: CONVENTION_REGIONS });
 });
 
-router.post("/api/conventions", async (req, res) => {
+router.post("/api/conventions", requireAccount, async (req, res) => {
   try {
-    const userId    = String(req.body?.userId    || "").trim();
+    const userId    = resolveUserId(req);
     const title     = String(req.body?.title     || "").trim();
     const location  = String(req.body?.location  || "").trim();
     const regionRaw = String(req.body?.region    || "").trim();
@@ -79,10 +80,10 @@ router.post("/api/conventions", async (req, res) => {
   }
 });
 
-router.post("/api/conventions/:id/attend", async (req, res) => {
+router.post("/api/conventions/:id/attend", requireAccount, async (req, res) => {
   try {
     const id        = req.params.id;
-    const userId    = String(req.body?.userId || "").trim();
+    const userId    = resolveUserId(req);
     const attending = req.body?.attending;
     if (!userId) return res.status(400).json({ error: "Missing userId" });
 
@@ -126,7 +127,7 @@ router.post("/api/conventions/:id/attend", async (req, res) => {
   }
 });
 
-router.delete("/api/conventions/:id", async (req, res) => {
+router.delete("/api/conventions/:id", requireAccount, async (req, res) => {
   try {
     const id     = req.params.id;
     const userId = resolveUserId(req);

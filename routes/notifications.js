@@ -4,6 +4,7 @@ const { Router } = require("express");
 const { Notification, NotifPrefs, FriendRequest, Friend, Post, User, AppUpdate } = require("../lib/db");
 const { listFriendIds } = require("../lib/social");
 const { resolveUserId } = require("../lib/auth");
+const { isAdminRequest } = require("../lib/moderation");
 
 const ADMIN_KEY = process.env.ADMIN_KEY || "";
 
@@ -153,8 +154,7 @@ router.get("/api/app-updates", async (req, res) => {
 
 router.post("/api/app-updates", async (req, res) => {
   try {
-    const authKey = String(req.headers["x-admin-key"] || "").trim();
-    if (!ADMIN_KEY || authKey !== ADMIN_KEY) return res.status(403).json({ error: "Forbidden" });
+    if (!isAdminRequest(req)) return res.status(403).json({ error: "Forbidden" });
     const version  = String(req.body?.version  || "").trim();
     const title    = String(req.body?.title    || "").trim();
     const body     = String(req.body?.body     || "").trim();

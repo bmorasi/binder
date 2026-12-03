@@ -21,6 +21,8 @@ const {
 const { uploadToR2, listLogoUpload } = require("../lib/r2");
 const { resolveUserId, requireAuth } = require("../lib/auth");
 
+const { isAdminRequest } = require("../lib/moderation");
+
 const router = Router();
 
 const ADMIN_KEY        = process.env.ADMIN_KEY || "";
@@ -611,8 +613,7 @@ router.post("/api/list-logo", listLogoUpload.single("logo"), async (req, res) =>
 
 // PUT /api/admin/users/:userId/plan
 router.put("/api/admin/users/:userId/plan", async (req, res) => {
-  const authKey = String(req.headers["x-admin-key"] || "").trim();
-  if (!ADMIN_KEY || authKey !== ADMIN_KEY) return res.status(403).json({ error: "Forbidden" });
+  if (!isAdminRequest(req)) return res.status(403).json({ error: "Forbidden" });
 
   const { userId } = req.params;
   const { plan } = req.body;
