@@ -751,7 +751,7 @@ function App() {
       const [allCards, statsData] = await Promise.all([API.getCards(), API.getStats()]);
       setCards(Array.isArray(allCards) ? allCards : []);
       setStats(statsData || { totalCards: 0, totalCopies: 0, foilCount: 0, listCounts: {} });
-    } catch { showToast('Could not connect to server', true); }
+    } catch (err) { showToast(`Could not connect to server${err?.message ? ` (${err.message})` : ''}`, true); }
     setLoading(false);
   }
 

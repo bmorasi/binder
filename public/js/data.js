@@ -126,6 +126,14 @@ async function getAccessToken() {
 // socket.io `auth` callback: sends the verified token on every (re)connect.
 window.getSocketAuth = (cb) => { getAccessToken().then((token) => cb({ token })); };
 
+// fetch() that carries the verified Bearer token; use for any /api call that needs a user.
+async function authedFetch(url, options = {}) {
+  const token = await getAccessToken();
+  const headers = new Headers(options.headers || {});
+  if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
+  return fetch(url, { ...options, headers });
+}
+
 async function requestJson(url, options = {}) {
   await ensureSession();
   const opts = { ...options };
