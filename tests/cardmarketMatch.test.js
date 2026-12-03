@@ -1,0 +1,57 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const m = require('../lib/cardmarketMatch');
+
+test('parseProductName splits number and tag and decodes entities', () => {
+  assert.deepStrictEqual(m.parseProductName('Roronoa Zoro (OP01-001)'), { baseName: 'Roronoa Zoro', number: 'OP01-001', tag: '' });
+  assert.deepStrictEqual(m.parseProductName('Weedle [Multiply]'), { baseName: 'Weedle', number: '', tag: 'Multiply' });
+  assert.strictEqual(m.parseProductName('Whis&#39;s Coercion').baseName, "Whis's Coercion");
+  assert.strictEqual(m.parseProductName('Auron (1-001)').number, '1-001');
+});
+
+test('matchByNumber pairs art versions with duplicate listings in order', () => {
+  const products = [
+    { idProduct: 20, name: 'Roronoa Zoro (OP01-001)' },
+    { idProduct: 10, name: 'Roronoa Zoro (OP01-001)' },
+    { idProduct: 30, name: 'Usopp (OP01-004)' },
+  ];
+  const cards = [
+    { number: 'OP01-001', name: 'Roronoa Zoro', variants: [{ variantKey: 'a', artVersion: 'v1' }, { variantKey: 'a-foil', artVersion: 'v1' }, { variantKey: 'b', artVersion: 'p1' }] },
+    { number: 'OP01-004', name: 'Usopp', variants: [{ variantKey: 'c', artVersion: 'v1' }] },
+    { number: 'OP01-009', name: 'Missing', variants: [{ variantKey: 'd', artVersion: 'v1' }] },
+  ];
+  const { matches, unmatched } = m.matchByNumber(cards, products);
+  const byKey = Object.fromEntries(matches.map((x) => [x.variantKey, x.idProduct]));
+  assert.deepStrictEqual(byKey, { a: '10', 'a-foil': '10', b: '20', c: '30' });
+  assert.strictEqual(unmatched.length, 1);
+});
+
+test('matchByNumber refuses groups whose counts differ', () => {
+  const products = [{ idProduct: 1, name: 'X (OP01-001)' }, { idProduct: 2, name: 'X (OP01-001)' }];
+  const cards = [{ number: 'OP01-001', name: 'X', variants: [{ variantKey: 'a', artVersion: 'v1' }] }];
+  const { matches, unmatched } = m.matchByNumber(cards, products);
+  assert.strictEqual(matches.length, 0);
+  assert.match(unmatched[0].reason, /1 versions vs 2 listings/);
+});
+
+test('matchByNameAndSet maps a set to its expansion and matches by name', () => {
+  const products = [
+    { idProduct: 1, idExpansion: 100, name: 'Mickey Mouse - Brave Little Tailor' },
+    { idProduct: 2, idExpansion: 100, name: 'Elsa - Snow Queen' },
+    { idProduct: 3, idExpansion: 200, name: 'Elsa - Snow Queen' },
+    { idProduct: 4, idExpansion: 200, name: 'Stitch - Rock Star' },
+  ];
+  const cards = [
+    { setKey: 's1', number: '1', name: 'Mickey Mouse - Brave Little Tailor', variants: [{ variantKey: 'k1' }] },
+    { setKey: 's1', number: '2', name: 'Elsa - Snow Queen', variants: [{ variantKey: 'k2' }] },
+    { setKey: 's2', number: '1', name: 'Stitch - Rock Star', variants: [{ variantKey: 'k3' }] },
+    { setKey: 's2', number: '2', name: 'Elsa - Snow Queen', variants: [{ variantKey: 'k4' }] },
+  ];
+  const { matches, unmatched } = m.matchByNameAndSet(cards, products);
+  assert.deepStrictEqual(Object.fromEntries(matches.map((x) => [x.variantKey, x.idProduct])), { k1: '1', k2: '2', k3: '4', k4: '3' });
+  assert.strictEqual(unmatched.length, 0);
+});
+
+test('compareArtVersions puts v-series before p-series', () => {
+  assert.deepStrictEqual(['p1', 'v2', 'v1'].sort(m.compareArtVersions), ['v1', 'v2', 'p1']);
+});

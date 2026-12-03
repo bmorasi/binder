@@ -26,7 +26,7 @@ test('buildCardmarketSource prefers trend and is EUR', () => {
 
 test('fetchPriceGuide throws on HTTP errors and ignores unsupported games', async () => {
   await assert.rejects(fetchPriceGuide('mtg', { fetchImpl: async () => ({ ok: false, status: 403 }) }), /403/);
-  assert.strictEqual((await fetchPriceGuide('lorcana')).size, 0);
+  assert.strictEqual((await fetchPriceGuide('sorcery')).size, 0);
   const ok = await fetchPriceGuide('mtg', { fetchImpl: async () => ({ ok: true, json: async () => sample }) });
   assert.strictEqual(ok.size, 1);
 });
