@@ -57,7 +57,7 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
       if (effectiveListId) valueParams.set('listId', effectiveListId);
       else                 valueParams.set('listType', effectiveListType);
 
-      const r = await fetch(`/api/collection-value?${valueParams}`);
+      const r = await authedFetch(`/api/collection-value?${valueParams}`);
       if (!r.ok) throw new Error(`Server error ${r.status}`);
       const result = await r.json();
       setData(result);
@@ -65,7 +65,7 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
       // Auto-save snapshot
       setSaving(true);
       try {
-        await fetch('/api/collection-value/snapshot', {
+        await authedFetch('/api/collection-value/snapshot', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -82,7 +82,7 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
         const histParams = new URLSearchParams({ userId: CLIENT_ID });
         if (effectiveListId) histParams.set('listId', effectiveListId);
         else                 histParams.set('listType', effectiveListType);
-        const hr = await fetch(`/api/collection-value/history?${histParams}`);
+        const hr = await authedFetch(`/api/collection-value/history?${histParams}`);
         if (hr.ok) {
           const rows = await hr.json();
           setHistory(Array.isArray(rows) ? rows : []);
