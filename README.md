@@ -9,7 +9,8 @@ A real-time TCG card collection tracker. Track your collection and wishlist, sha
 * **Real-time**: MongoDB Change Streams + Socket.io
 * **Frontend**: React (served as a static file from Express)
 * **Storage**: Cloudflare R2 (profile pictures, post images)
-* **AI Vision**: Google Gemini (card scanner - currently in mock mode)
+* **Auth**: Supabase (anonymous sessions by default, email accounts optional) with hCaptcha
+* **AI Vision**: Anthropic Claude (card scanner)
 * **Charts**: Chart.js 4.4.4 (CDN, price trend visualization)
 
 ## How real-time sync works
@@ -40,7 +41,7 @@ User adds card → REST API → MongoDB insert
 | **Socials / Conventions** | Post card photos from conventions; like, report, and delete posts |
 | **Report system** | Report posts with a reason + notes; undo report; confirm-before-delete with 5s undo |
 | **List management** | Confirm-before-delete with 5s undo toast for lists |
-| **AI Card Scanner** | Upload or capture a card photo; Gemini vision identifies the card across all games. Currently in mock/WIP mode. |
+| **AI Card Scanner** | Upload or capture a card photo; Claude vision identifies the card across all games. Requires a signed-in (non-anonymous) account; free accounts are limited per day. |
 | **Camera capture** | Scanner supports direct camera capture (getUserMedia) with front/back flip, plus mobile file-capture fallback |
 | **Themes** | 14 selectable themes: Obsidian Gold, Ivory Mint, Forest Atlas, Sunset Ember, Aurora Drift, Graphite Glow, Rosewood Dust, Glacier Tide, Lavender Dream, Mint Breeze, Peach Blossom, Sky Horizon, Lilac Whisper, Sage Meadow - plus fully custom color editor |
 | **Audit logging** | Structured server-side logs for all card CRUD, search, scan, set, and pricing actions |
@@ -60,27 +61,39 @@ node server.js
 
 | Variable | Purpose |
 |-|-|
-| `MONGODB_URI` | MongoDB connection string |
+| `MONGODB_URI` | Core MongoDB (cards, lists, decks, users) |
+| `MONGODB_URI_SOCIAL` | Social MongoDB (posts, friends, conventions, notifications) |
+| `MONGODB_URI_CATALOG` | Catalog MongoDB (sets, cards, printings, variants, prices) |
+| `SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL (either name works) |
+| `SUPABASE_ANON_KEY` / `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Supabase public key |
+| `SUPABASE_JWT_SECRET` | Optional legacy HS256 secret |
+| `CAPTCHA_SITE_KEY` | hCaptcha public site key (needed when Supabase captcha protection is on) |
+| `ANTHROPIC_API_KEY` | Claude API key for the card scanner |
+| `ANTHROPIC_SCAN_MODEL` | Override the scanner model (default `claude-haiku-4-5`) |
+| `CRON_SECRET` | Bearer secret for `/api/cron/*`; the endpoint is disabled if unset |
+| `ALLOW_LEGACY_CLIENT_ID` | Set to `1` only to temporarily accept the old, spoofable `X-Client-Id` header (needed by the old mobile app). Leave unset. |
 | `PORT` | Server port (default 3000) |
-| `GEMINI_API_KEY` | Google Gemini API key for AI card scanning |
-| `GEMINI_SCAN_MODEL` | Override Gemini model (default: `gemini-2.0-flash`) |
-| `R2_ENDPOINT` | Cloudflare R2 endpoint URL |
-| `R2_BUCKET` | R2 bucket name |
-| `R2_ACCESS_KEY_ID` | R2 access key |
-| `R2_SECRET_ACCESS_KEY` | R2 secret key |
-| `R2_PUBLIC_URL` | Public base URL for R2 assets |
+| `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_PUBLIC_URL` | Cloudflare R2 storage |
 
 > No API key is required for Pokémon card data - all Pokémon search, set, and pricing data is sourced from [TCGdex](https://tcgdex.dev) (free, no auth).
 
 ## AI Card Scanner
 
-The scanner uses **Google Gemini** (free tier, `gemini-2.0-flash`) as a backend proxy - the browser never calls Gemini directly, avoiding CORS issues.
+The scanner sends a resized photo to the Anthropic API from the server (the browser never calls it directly).
 
-Flow: `Browser → POST /api/scan-card → Gemini API → card search → results`
+Flow: `Browser -> POST /api/scan-card -> Anthropic vision -> catalog search -> results`
 
-**Current state**: Mock mode is enabled in `server.js` for testing. To re-enable real scanning, remove the `// ── MOCK MODE ──` block in the `/api/scan-card` handler.
+Scans are limited per verified user per day (`lib/scanLimit.js`).
 
-Free tier limits: 15 requests/minute. The server returns a clear message if rate-limited.
+## Deployment
+
+One free Render web service (`render.yaml`) serves the web app, the API and Socket.io. Scheduled catalog and price syncs run from GitHub Actions (`.github/workflows/sync-*.yml`). Diagnose login problems at `/diag.html`.
+
+## Tests
+
+```bash
+npm test
+```
 
 ## Clients
 
@@ -185,7 +198,7 @@ Notes:
 
 ```
 tcg-vault/
-├── server.js              ← Express + Mongoose + Socket.io + Gemini proxy
+├── server.js              ← Express + Mongoose + Socket.io
 ├── public/
 │   ├── index.html         ← Entry point (loads Chart.js CDN + Babel components)
 │   ├── styles.css         ← All styles
