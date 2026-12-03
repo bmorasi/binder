@@ -471,6 +471,9 @@ const API = {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: CLIENT_ID, reason, notes }),
   }),
+  getBlocks: () => requestJson('/api/users/blocks'),
+  blockUser: (userId) => requestJson(`/api/users/blocks/${encodeURIComponent(userId)}`, { method: 'POST' }),
+  unblockUser: (userId) => requestJson(`/api/users/blocks/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
   unreportPost: (postId) => requestJson(`/api/posts/${encodeURIComponent(postId)}/report`, {
     method: 'DELETE', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: CLIENT_ID }),

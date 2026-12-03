@@ -476,6 +476,18 @@ function UserProfileView({ user, onBack, backLabel, showToast, onPreviewCard }) 
       <div className="toolbar" style={{ alignItems: 'center' }}>
         <button className="add-btn" type="button" onClick={onBack}>← {backLabel || 'Back'}</button>
         <div className="search-view-title">{user.nickname || 'Anonymous'}</div>
+        <button
+          type="button"
+          className="btn-cancel"
+          style={{ marginLeft: 'auto', padding: '4px 10px', fontSize: 12 }}
+          onClick={async () => {
+            if (!window.confirm(`Block ${user.nickname || 'this user'}? You won't see their posts and any friendship is removed.`)) return;
+            try { await API.blockUser(user.userId); showToast && showToast('User blocked.'); onBack && onBack(); }
+            catch (err) { showToast && showToast(err?.message || 'Could not block user.', true); }
+          }}
+        >
+          🚫 Block
+        </button>
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0 8px' }}>
@@ -623,6 +635,7 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
       return raw ? new Set(JSON.parse(raw)) : new Set();
     } catch { return new Set(); }
   });
+  const [confirmBlockPost, setConfirmBlockPost] = useState(null);
   const [confirmReportPost, setConfirmReportPost] = useState(null);
   const [reportReason, setReportReason] = useState('');
   const [reportNotes, setReportNotes] = useState('');
@@ -952,6 +965,23 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
       false,
       { label: 'Undo', onClick: () => { undone = true; clearTimeout(undoTimer); setPosts(list => [post, ...list].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))); } }
     );
+  }
+
+  async function doBlockAuthor(post) {
+    setConfirmBlockPost(null);
+    const blockedId = post.userId;
+    const name = post.author?.nickname || 'this user';
+    try {
+      await API.blockUser(blockedId);
+      setPosts(list => list.filter(p => p.userId !== blockedId));
+      showToast && showToast(
+        `Blocked ${name}. You won't see their posts.`,
+        false,
+        { label: 'Undo', onClick: () => { API.unblockUser(blockedId).then(() => showToast && showToast('Unblocked. Refresh to see their posts.')).catch(() => {}); } }
+      );
+    } catch (err) {
+      showToast && showToast(err?.message || 'Could not block user.', true);
+    }
   }
 
   async function reportPost(post) {
@@ -1289,6 +1319,15 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
                         </button>
                       )
                     )}
+                    {!isMine && (
+                      <button
+                        type="button"
+                        className="post-action post-action-report"
+                        onClick={() => setConfirmBlockPost(post)}
+                      >
+                        🚫 Block
+                      </button>
+                    )}
                   </div>
 
                   {commentsOpen && (
@@ -1355,6 +1394,20 @@ function BlogFeed({ showToast, onPreviewCard, onFeedViewed, defaultScope, hideSc
         )}
       </div>
       </>
+      )}
+      {confirmBlockPost && (
+        <div className="overlay" onClick={e => e.target === e.currentTarget && setConfirmBlockPost(null)}>
+          <div className="modal">
+            <h2>Block {confirmBlockPost.author?.nickname || 'this user'}?</h2>
+            <p style={{ marginBottom: 16, color: 'var(--text2)', fontSize: 14 }}>
+              You won't see their posts, and they can't comment on yours or send you friend requests. Any friendship is removed. You can undo right after.
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="btn-cancel" onClick={() => setConfirmBlockPost(null)}>Cancel</button>
+              <button type="button" className="btn-danger" onClick={() => doBlockAuthor(confirmBlockPost)}>Block</button>
+            </div>
+          </div>
+        </div>
       )}
       {confirmReportPost && (
         <div className="overlay" onClick={e => e.target === e.currentTarget && setConfirmReportPost(null)}>
