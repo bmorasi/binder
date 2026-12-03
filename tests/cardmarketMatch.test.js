@@ -55,3 +55,15 @@ test('matchByNameAndSet maps a set to its expansion and matches by name', () => 
 test('compareArtVersions puts v-series before p-series', () => {
   assert.deepStrictEqual(['p1', 'v2', 'v1'].sort(m.compareArtVersions), ['v1', 'v2', 'p1']);
 });
+
+test('matchByNumber ignores reprint listings in other expansions', () => {
+  const products = [
+    { idProduct: 1, idExpansion: 10, name: 'Zoro (OP01-001)' },
+    { idProduct: 2, idExpansion: 10, name: 'Zoro (OP01-002)' },
+    { idProduct: 3, idExpansion: 10, name: 'Zoro (OP01-003)' },
+    { idProduct: 90, idExpansion: 99, name: 'Zoro (OP01-001)' },
+  ];
+  const cards = [{ number: 'OP01-001', name: 'Zoro', variants: [{ variantKey: 'a', artVersion: 'v1' }] }];
+  const { matches } = m.matchByNumber(cards, products);
+  assert.deepStrictEqual(matches, [{ variantKey: 'a', idProduct: '1' }]);
+});

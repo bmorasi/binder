@@ -60,7 +60,22 @@ async function main() {
     const reasons = new Map();
     for (const u of result.unmatched) reasons.set(u.reason.replace(/\d+/g, 'N'), (reasons.get(u.reason.replace(/\d+/g, 'N')) || 0) + 1);
     console.log(`[${game}] unmatched cards: ${result.unmatched.length}`, Object.fromEntries(reasons));
-    result.unmatched.slice(0, reportLimit).forEach((u) => console.log('  -', JSON.stringify(u)));
+    // How far apart are our version counts and Cardmarket's listing counts?
+    const gap = new Map();
+    for (const u of result.unmatched) {
+      if (typeof u.theirs !== 'number') continue;
+      const key = `ours ${u.ours.length} / theirs ${u.theirs}`;
+      gap.set(key, (gap.get(key) || 0) + 1);
+    }
+    if (gap.size) console.log(`[${game}] count gaps (top 15):`, Object.fromEntries([...gap].sort((a, b) => b[1] - a[1]).slice(0, 15)));
+    // Show a few examples of each kind of failure rather than only the first rows.
+    const shown = new Map();
+    for (const u of result.unmatched) {
+      const kind = u.reason.replace(/\d+/g, 'N');
+      if ((shown.get(kind) || 0) >= Math.ceil(reportLimit / Math.max(1, reasons.size))) continue;
+      shown.set(kind, (shown.get(kind) || 0) + 1);
+      console.log('  -', JSON.stringify(u));
+    }
 
     if (!write) { console.log('Dry run: nothing written. Add --write to store ids.'); return; }
     const ops = result.matches.map((m) => ({
