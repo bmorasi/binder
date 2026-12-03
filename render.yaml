@@ -1,27 +1,35 @@
+# Single free Render web service: serves the web app, the API and Socket.io.
+# Scheduled catalog/price syncs run from GitHub Actions (.github/workflows),
+# because Render cron jobs are not free.
 services:
-  # ── Web API service (Express) ─────────────────────────────────────────────
   - type: web
     name: babel-web
     runtime: node
-    plan: starter          # upgrade to standard for always-on WebSocket support
-    buildCommand: npm install
+    plan: free
+    buildCommand: npm ci --omit=dev
     startCommand: node server.js
-    healthCheckPath: /
+    healthCheckPath: /healthz
     envVars:
       - key: NODE_ENV
         value: production
-      - key: PORT
-        generateValue: false   # Render injects PORT automatically
       - key: MONGODB_URI
-        sync: false            # set manually in Render dashboard
+        sync: false
       - key: MONGODB_URI_SOCIAL
         sync: false
       - key: MONGODB_URI_CATALOG
         sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_JWT_SECRET
+        sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: ANTHROPIC_SCAN_MODEL
-        value: claude-opus-4-5
+        value: claude-haiku-4-5
+      - key: CRON_SECRET
+        sync: false
       - key: R2_ENDPOINT
         sync: false
       - key: R2_BUCKET
@@ -31,107 +39,4 @@ services:
       - key: R2_SECRET_ACCESS_KEY
         sync: false
       - key: R2_PUBLIC_URL
-        sync: false
-      - key: REALTIME_BRIDGE_URL
-        sync: false
-      - key: REALTIME_BRIDGE_TOKEN
-        sync: false
-
-  # ── Realtime bridge service (Socket.io + change stream) ───────────────────
-  - type: web
-    name: babel-realtime
-    runtime: node
-    plan: starter
-    buildCommand: npm install
-    startCommand: node realtime-server.js
-    healthCheckPath: /health
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: PORT
-        generateValue: false
-      - key: MONGODB_URI
-        sync: false
-      - key: MONGODB_URI_SOCIAL
-        sync: false
-      - key: MONGODB_URI_CATALOG
-        sync: false
-      - key: REALTIME_BRIDGE_TOKEN
-        sync: false
-
-  # ── Catalog refresh (release cadence cron) ────────────────────────────────
-  # Catalog does not need a daily run; these are monthly safety refresh jobs.
-  # For new set releases, run the corresponding cron job manually in Render.
-
-  - type: cron
-    name: babel-sync-mtg
-    runtime: node
-    schedule: "0 3 1 * *"
-    buildCommand: npm install
-    startCommand: node scripts/sync-catalog.js --prod --games="MTG" --max-sets-per-game=0 --max-cards-per-set=0
-    envVars:
-      - key: MONGODB_URI_CATALOG
-        sync: false
-
-  - type: cron
-    name: babel-sync-pokemon
-    runtime: node
-    schedule: "40 3 1 * *"
-    buildCommand: npm install
-    startCommand: node scripts/sync-catalog.js --prod --games="Pokémon" --max-sets-per-game=0 --max-cards-per-set=0
-    envVars:
-      - key: MONGODB_URI_CATALOG
-        sync: false
-
-  - type: cron
-    name: babel-sync-lorcana
-    runtime: node
-    schedule: "0 4 1 * *"
-    buildCommand: npm install
-    startCommand: node scripts/sync-catalog.js --prod --games="Lorcana" --max-sets-per-game=0 --max-cards-per-set=0
-    envVars:
-      - key: MONGODB_URI_CATALOG
-        sync: false
-
-  - type: cron
-    name: babel-sync-onepiece
-    runtime: node
-    schedule: "20 4 1 * *"
-    buildCommand: npm install
-    startCommand: node scripts/sync-catalog.js --prod --games="One Piece" --max-sets-per-game=0 --max-cards-per-set=0
-    envVars:
-      - key: MONGODB_URI_CATALOG
-        sync: false
-
-  - type: cron
-    name: babel-sync-riftbound
-    runtime: node
-    schedule: "40 4 1 * *"
-    buildCommand: npm install
-    startCommand: node scripts/sync-catalog.js --prod --games="Riftbound" --max-sets-per-game=0 --max-cards-per-set=0
-    envVars:
-      - key: MONGODB_URI_CATALOG
-        sync: false
-
-  # -- Daily price refresh (cron) -----------------------------------------------
-  # Dev and prod are staggered by 30 min to avoid doubling external API load.
-
-  - type: cron
-    name: babel-sync-prices-dev
-    runtime: node
-    schedule: "0 5 * * *"
-    buildCommand: npm install
-    startCommand: node scripts/sync-prices.js --games="mtg,pokemon,onepiece,lorcana,riftbound"
-    envVars:
-      - key: MONGODB_URI_DEV_CATALOG
-        sync: false
-
-  - type: cron
-    name: babel-sync-prices-prod
-    runtime: node
-    schedule: "30 5 * * *"
-    buildCommand: npm install
-    startCommand: node scripts/sync-prices.js --prod --games="mtg,pokemon,onepiece,lorcana,riftbound"
-    envVars:
-      - key: MONGODB_URI_CATALOG
         sync: false

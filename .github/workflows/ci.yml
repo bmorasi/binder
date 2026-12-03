@@ -17,7 +17,7 @@ jobs:
       - run: npm ci
       - name: Syntax check server files
         run: |
-          for f in server.js realtime-server.js lib/*.js routes/*.js; do node --check "$f"; done
+          for f in server.js lib/*.js routes/*.js; do node --check "$f"; done
       - name: App boots
         run: node -e "require('./lib/createApp').createApp()"
       - name: Audit production dependencies (high and above)
