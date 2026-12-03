@@ -298,6 +298,8 @@ async function writeJsonl(filePath, rows) {
   await fs.writeFile(filePath, text ? `${text}\n` : '', 'utf8');
 }
 
+const HTTP_HEADERS = { 'User-Agent': 'BinderSync/1.0 (+https://github.com/bmorasi/binder)', Accept: 'application/json;q=0.9,*/*;q=0.8' };
+
 async function fetchJson(url, retries = 5) {
   let lastErr = null;
   for (let i = 0; i <= retries; i += 1) {
@@ -307,7 +309,7 @@ async function fetchJson(url, retries = 5) {
       const timeoutHandle = setTimeout(() => controller.abort(new Error(`Request timeout after ${DEFAULT_FETCH_TIMEOUT_MS}ms`)), DEFAULT_FETCH_TIMEOUT_MS);
       let res;
       try {
-        res = await fetch(url, { signal: controller.signal });
+        res = await fetch(url, { signal: controller.signal, headers: HTTP_HEADERS });
       } finally {
         clearTimeout(timeoutHandle);
       }
@@ -413,7 +415,7 @@ async function collectMtg(maxSets, maxCards, config = {}) {
 
   const tmpFile = path.join(__dirname, '../data/scryfall-bulk.json');
   console.log(`[MTG] Downloading bulk card file to ${tmpFile}...`);
-  const res = await fetch(entry.download_uri);
+  const res = await fetch(entry.download_uri, { headers: HTTP_HEADERS });
   if (!res.ok) throw new Error(`[MTG] Bulk download failed: HTTP ${res.status}`);
 
   // Convert web stream to Node stream and pipe to file
