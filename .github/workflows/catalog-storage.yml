@@ -5,11 +5,11 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: report | compact-dry-run | compact-apply
+        description: report | drop-indexes-dry-run | drop-indexes-apply | compact-dry-run | compact-apply
         required: true
         default: report
         type: choice
-        options: [report, compact-dry-run, compact-apply]
+        options: [report, drop-indexes-dry-run, drop-indexes-apply, compact-dry-run, compact-apply]
       limit:
         description: Max price history entries per variant
         required: true
@@ -32,6 +32,12 @@ jobs:
       - name: Report
         if: inputs.action == 'report'
         run: node scripts/storage-report.js --prod
+      - name: Redundant indexes (dry run)
+        if: inputs.action == 'drop-indexes-dry-run'
+        run: node scripts/drop-redundant-indexes.js --prod
+      - name: Redundant indexes (apply)
+        if: inputs.action == 'drop-indexes-apply'
+        run: node scripts/drop-redundant-indexes.js --prod --write
       - name: Compact (dry run)
         if: inputs.action == 'compact-dry-run'
         run: node scripts/compact-price-history.js --prod --limit="${{ inputs.limit }}"
