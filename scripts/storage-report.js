@@ -20,7 +20,8 @@ async function main() {
     console.log(`\nCatalog storage report (${prod ? 'PRODUCTION' : 'dev'})`);
     const dbStats = await db.command({ dbStats: 1 });
     console.log(`Database: data ${mb(dbStats.dataSize)}, storage ${mb(dbStats.storageSize)}, indexes ${mb(dbStats.indexSize)}`);
-    console.log(`Free-tier counts storage + indexes: ~${mb(Number(dbStats.storageSize) + Number(dbStats.indexSize))} of 512 MB\n`);
+    const logical = Number(dbStats.dataSize) + Number(dbStats.indexSize);
+    console.log(`Atlas free-tier measure (logical data + indexes): ~${mb(logical)} of 512 MB (${Math.round(logical / 1024 / 1024 / 512 * 100)}%)\n`);
 
     const names = new Set((await db.listCollections().toArray()).map((c) => c.name));
     const all = [...COLLECTIONS, ...[...names].filter((n) => !COLLECTIONS.includes(n))].filter((n) => names.has(n));
