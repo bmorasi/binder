@@ -5,9 +5,16 @@ const LIST_SORTS = [
   { value: 'set', label: 'Set' },
   { value: 'quantity', label: 'Quantity' },
   { value: 'rarity', label: 'Rarity' },
+  { value: 'price', label: 'Price (high to low)' },
 ];
 
-function sortCards(list, mode) {
+function cardUnitPriceUsd(card, exchangeRates) {
+  const n = Number(card.marketPrice);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return convertCurrencyAmount(n, card.marketPriceCurrency || 'USD', 'USD', exchangeRates);
+}
+
+function sortCards(list, mode, exchangeRates) {
   const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''));
   const time = (c) => new Date(c.createdAt || 0).getTime() || 0;
   const copy = [...list];
@@ -16,6 +23,7 @@ function sortCards(list, mode) {
     case 'name': return copy.sort(byName);
     case 'set': return copy.sort((a, b) => String(a.set || a.setCode || '').localeCompare(String(b.set || b.setCode || '')) || byName(a, b));
     case 'quantity': return copy.sort((a, b) => (b.quantity || 1) - (a.quantity || 1) || byName(a, b));
+    case 'price': return copy.sort((a, b) => cardUnitPriceUsd(b, exchangeRates) - cardUnitPriceUsd(a, exchangeRates) || byName(a, b));
     case 'rarity': return copy.sort((a, b) => String(a.rarity || '~').localeCompare(String(b.rarity || '~')) || byName(a, b));
     default: return copy.sort((a, b) => time(b) - time(a));
   }
@@ -866,7 +874,7 @@ function App() {
       && (!filterGame || c.game === filterGame)
       && (!filterType || getCardTypeLabel(c) === filterType);
   });
-  const sortedCurrentList = sortCards(currentList, listSort);
+  const sortedCurrentList = sortCards(currentList, listSort, exchangeRates);
   const games = [...new Set(cards.map(c => c.game).filter(Boolean))];
   const listCounts = lists.reduce((acc, list) => {
     acc[list.name] = cards.filter(c => getCardListId(c) === list.id).length;

@@ -1,10 +1,18 @@
-function CardItem({ card, onEdit, onDelete, isNew, isWishlist = false, onPreview, onChangeQuantity }) {
+function CardItem({ card, onEdit, onDelete, isNew, isWishlist = false, onPreview, onChangeQuantity, currency = 'usd', exchangeRates = null }) {
   const isWL = isWishlist || card.list?.toLowerCase() === 'wishlist';
+  const unit = Number(card.marketPrice);
+  const hasPrice = Number.isFinite(unit) && unit > 0;
+  const unitConverted = hasPrice ? convertCurrencyAmount(unit, card.marketPriceCurrency || 'USD', String(currency).toUpperCase(), exchangeRates) : 0;
+  const qty = card.quantity || 1;
+  const open = () => onPreview && onPreview(card);
   return (
-    <div className={`card-item card-clickable${isNew ? ' new-flash' : ''}`} onClick={() => onPreview && onPreview(card)}>
+    <div className={`card-item card-clickable${isNew ? ' new-flash' : ''}`}
+      role="button" tabIndex={0} aria-label={`View ${card.name}`}
+      onClick={open}
+      onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); } }}>
       <div className="card-actions">
-        <button className="icon-btn" onClick={e => { e.stopPropagation(); onEdit(card); }} title="Edit">✎</button>
-        <button className="icon-btn del" onClick={e => { e.stopPropagation(); onDelete(card); }} title="Remove">✕</button>
+        <button className="icon-btn" onClick={e => { e.stopPropagation(); onEdit(card); }} title="Edit" aria-label={`Edit ${card.name}`}>✎</button>
+        <button className="icon-btn del" onClick={e => { e.stopPropagation(); onDelete(card); }} title="Remove" aria-label={`Remove ${card.name}`}>✕</button>
       </div>
       <div className="card-img-wrap">
         <CardImage card={card} />
@@ -29,6 +37,12 @@ function CardItem({ card, onEdit, onDelete, isNew, isWishlist = false, onPreview
             <button type="button" aria-label={`Decrease quantity of ${card.name}`} disabled={(card.quantity || 1) <= 1} onClick={() => onChangeQuantity(card, -1)}>−</button>
             <span className="qty-value" aria-live="polite">×{card.quantity || 1}</span>
             <button type="button" aria-label={`Increase quantity of ${card.name}`} onClick={() => onChangeQuantity(card, 1)}>+</button>
+          </div>
+        )}
+        {hasPrice && (
+          <div className="card-price" title={card.marketPriceSource || ''}>
+            {formatDisplayCurrency(unitConverted, currency)}
+            {!isWL && qty > 1 && <span className="card-price-total"> · {formatDisplayCurrency(unitConverted * qty, currency)} total</span>}
           </div>
         )}
         {card.notes && <div className="card-notes">"{card.notes}"</div>}
