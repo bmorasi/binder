@@ -51,6 +51,12 @@ Done: sort, quantity stepper, undo on remove, search clear, prices on tiles, lis
 
 ## Phase 5: Foundation and scale
 
+Done: ESLint (errors fail CI), docs moved to `docs/`, dependency audit fix, shared price-source helper.
+
+- [ ] Split `routes/search.js` (3,100+ lines) into `lib/search/` modules (catalog reads, provider fallbacks, scan, scoring) behind tests, one module per PR.
+- [ ] Remove dead code ESLint reports (unused scan helpers in `search.js`, unused vars in scripts) and tighten the lint rules to fail on unused vars.
+- [ ] Split `routes/decks.js` (1,290 lines) the same way.
+
 26. [ ] First real per-game catalog split on a free cluster (Pokémon or Magic), then extend `storage-report`, `compact-*`, index scripts and workflow secrets to per-game.
 27. [ ] Refactor `DeckBuilderTab.js` (3,000 lines), `SocialsTab.js` and `SearchTab.js` into smaller components while adding tests.
 28. [ ] Client tests for the sort, price and stack logic; a smoke test for the Express routes with an in-memory Mongo.

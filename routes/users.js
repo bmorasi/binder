@@ -26,7 +26,6 @@ const { isAdminRequest } = require("../lib/moderation");
 const { deriveStackKey } = require("../lib/cardStack");
 const router = Router();
 
-const ADMIN_KEY        = process.env.ADMIN_KEY || "";
 const LINK_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I
 const FREE_LIST_LIMIT = Math.max(1, Number(process.env.FREE_LIST_LIMIT || 25));
 const PREMIUM_LIST_LIMIT = Math.max(FREE_LIST_LIMIT, Number(process.env.PREMIUM_LIST_LIMIT || 250));

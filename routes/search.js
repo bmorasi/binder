@@ -619,7 +619,7 @@ async function enrichOnePieceStarterDeckColors(cards = [], setRef = "") {
 
 async function loadCatalogSets({ game = "", lang = "EN", sort = "code", query = "" }) {
   const gameKey = toCatalogGameKey(game);
-  const { CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = getCatalogModels(gameKey);
+  const { CatalogSet, CatalogPrinting, CatalogVariant } = getCatalogModels(gameKey);
   const languageCandidates = getCatalogLanguageCandidates(lang);
   const langLower = languageCandidates.requestedLower;
   const langUpperCandidates = languageCandidates.variantUpper;
@@ -950,7 +950,7 @@ function invalidateSetListCacheForGame(game = "") {
 
 async function persistCatalogSetMetadata({ game = "", setCode = "", setName = "", setLogo = "", releaseDate = "", language = "" } = {}) {
   const gameKey = toCatalogGameKey(game);
-  const { CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = getCatalogModels(gameKey);
+  const { CatalogSet } = getCatalogModels(gameKey);
   const normalizedCode = String(setCode || "").trim().toLowerCase();
   if (!gameKey || !normalizedCode) return;
 
@@ -2569,6 +2569,7 @@ async function searchCardsByGame(q, game = "MTG", requestedLanguage = "EN") {
 
     return filterCardsByRequestedLanguage(results, requestedLanguage);
   } catch (err) {
+    console.error(`[search] searchCardsByGame failed q="${q}" game=${game}:`, err.message);
     throw err;
   }
 }

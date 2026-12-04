@@ -18,6 +18,8 @@ jobs:
       - name: Syntax check server files
         run: |
           for f in server.js lib/*.js routes/*.js; do node --check "$f"; done
+      - name: Lint (errors fail, warnings are reported)
+        run: npm run lint
       - name: App boots
         run: node -e "require('./lib/createApp').createApp()"
       - name: Tests

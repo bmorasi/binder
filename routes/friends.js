@@ -2,7 +2,7 @@
 
 const { Router } = require("express");
 const { Friend, FriendRequest, User, Card, ListModel } = require("../lib/db");
-const { areFriends, sortPair, listFriendIds, pushNotification } = require("../lib/social");
+const { areFriends, sortPair, pushNotification } = require("../lib/social");
 const { publishRealtime } = require("../lib/realtimeBridge");
 const { resolveUserId } = require("../lib/auth");
 const { requireAccount, isBlockedEitherWay } = require("../lib/moderation");

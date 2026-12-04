@@ -98,8 +98,8 @@ npm test
 ## Clients
 
 - Web app: current primary client in `public/`
-- Mobile app: Expo/React Native client in `mobile/` - full feature parity pass completed (see [MOBILE_WEB_PARITY.md](MOBILE_WEB_PARITY.md))
-- Shared parity contract: see [MOBILE_WEB_PARITY.md](MOBILE_WEB_PARITY.md)
+- Mobile app: Expo/React Native client in `mobile/` - full feature parity pass completed (see [MOBILE_WEB_PARITY.md](docs/MOBILE_WEB_PARITY.md))
+- Shared parity contract: see [MOBILE_WEB_PARITY.md](docs/MOBILE_WEB_PARITY.md)
 
 ## Utility scripts
 

@@ -2,7 +2,7 @@
 
 This is the cross-platform mobile client starter for Babel.
 
-Behavior parity expectations with the web app are tracked in [../MOBILE_WEB_PARITY.md](../MOBILE_WEB_PARITY.md).
+Behavior parity expectations with the web app are tracked in [../docs/MOBILE_WEB_PARITY.md](../MOBILE_WEB_PARITY.md).
 
 ## Run
 
