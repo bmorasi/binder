@@ -23,6 +23,7 @@ const { resolveUserId, requireAuth } = require("../lib/auth");
 
 const { isAdminRequest } = require("../lib/moderation");
 
+const { deriveStackKey } = require("../lib/cardStack");
 const router = Router();
 
 const ADMIN_KEY        = process.env.ADMIN_KEY || "";
@@ -501,7 +502,7 @@ router.post("/api/account/adopt", async (req, res) => {
       const targetCards = await Card.find({ userId: entry.userId, listId: { $in: keepIds } }).lean();
       const targetCardMap = new Map();
       for (const card of targetCards) {
-        targetCardMap.set(`${String(card.listId || "")}|${String(card.cardId || "")}`, card);
+        targetCardMap.set(`${String(card.listId || "")}|${String(card.cardId || "")}|${deriveStackKey(card)}`, card);
       }
 
       const updates = [];
@@ -509,7 +510,7 @@ router.post("/api/account/adopt", async (req, res) => {
       for (const sourceCard of sourceCards) {
         const mapTarget = sourceListToDestination.get(String(sourceCard.listId || ""));
         if (!mapTarget) continue;
-        const key = `${mapTarget.listId}|${String(sourceCard.cardId || "")}`;
+        const key = `${mapTarget.listId}|${String(sourceCard.cardId || "")}|${deriveStackKey(sourceCard)}`;
         const existing = targetCardMap.get(key);
         const qtyToAdd = Math.max(1, Number(sourceCard.quantity) || 1);
         if (existing) {
@@ -527,6 +528,7 @@ router.post("/api/account/adopt", async (req, res) => {
         payload.userId = entry.userId;
         payload.listId = mapTarget.listId;
         payload.list = mapTarget.name;
+        payload.stackKey = deriveStackKey(payload);
         inserts.push({ insertOne: { document: payload } });
         targetCardMap.set(key, payload);
       }

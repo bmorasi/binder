@@ -15,3 +15,13 @@ test('pickCardFields clamps quantity', () => {
   assert.strictEqual(pickCardFields({ quantity: 'abc' }).quantity, 1);
   assert.strictEqual(pickCardFields({}).quantity, undefined);
 });
+
+test('deriveStackKey separates condition, foil, language and grading', () => {
+  const { deriveStackKey } = require('../lib/cardStack');
+  const nm = deriveStackKey({ condition: 'NM' });
+  assert.notStrictEqual(nm, deriveStackKey({ condition: 'LP' }));
+  assert.notStrictEqual(nm, deriveStackKey({ condition: 'NM', foil: true }));
+  assert.notStrictEqual(nm, deriveStackKey({ condition: 'NM', language: 'JA' }));
+  assert.notStrictEqual(nm, deriveStackKey({ condition: 'NM', graded: true, gradingCompany: 'PSA', grade: '10' }));
+  assert.strictEqual(nm, deriveStackKey({ condition: 'nm', language: 'en' }));
+});
