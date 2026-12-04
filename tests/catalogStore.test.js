@@ -29,3 +29,16 @@ test('configuredGames lists only games with a URI', () => {
 test('getAllCatalogModels always includes the shared database', () => {
   assert.strictEqual(store.getAllCatalogModels()[0].CatalogSet, db.CatalogSet);
 });
+
+const { resolveCatalogUri } = require('../lib/catalogUri');
+
+test('resolveCatalogUri: explicit, then own database (opt-in), then shared', () => {
+  const env = { MONGODB_URI_CATALOG: 'shared', MONGODB_URI_DEV_CATALOG: 'shared-dev', MONGODB_URI_CATALOG_POKEMON: 'pk' };
+  assert.strictEqual(resolveCatalogUri('pokemon', { prod: true, explicitUri: 'x', env }), 'x');
+  // own URI ignored until CATALOG_PER_GAME=1
+  assert.strictEqual(resolveCatalogUri('pokemon', { prod: true, env }), 'shared');
+  assert.strictEqual(resolveCatalogUri('pokemon', { prod: true, env: { ...env, CATALOG_PER_GAME: '1' } }), 'pk');
+  assert.strictEqual(resolveCatalogUri('Pokémon', { prod: true, env: { ...env, CATALOG_PER_GAME: '1' } }), 'pk');
+  assert.strictEqual(resolveCatalogUri('mtg', { prod: true, env: { ...env, CATALOG_PER_GAME: '1' } }), 'shared');
+  assert.strictEqual(resolveCatalogUri('mtg', { prod: false, env }), 'shared-dev');
+});

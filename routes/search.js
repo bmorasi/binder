@@ -6,7 +6,7 @@ const { getEnSetsForJp }  = require("../lib/pokemonSetPairs");
 const { upload, uploadToR2 } = require("../lib/r2");
 const { parseCard: parseOnePieceCard, slugifyVariant } = require("../lib/onePieceVariants");
 const { getOnePieceReleaseDate, normalizeOnePieceSetCode } = require("../lib/onePieceSets");
-const { CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = require("../lib/db");
+const { getCatalogModels } = require("../lib/catalogStore");
 const { decodeHistory } = require("../lib/priceHistory");
 const { toCatalogGameKey, getLocalizedText } = require("../lib/catalogKeys");
 
@@ -449,6 +449,7 @@ function buildOnePieceCatalogPrintingClauses(setRef = "") {
 
 async function loadCatalogSetCards({ game = "", setCode = "", setName = "", lang = "EN" }) {
   const gameKey = toCatalogGameKey(game);
+  const { CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = getCatalogModels(gameKey);
   const languageCandidates = getCatalogLanguageCandidates(lang);
   const language = languageCandidates.requestedLower;
   const variantLanguagesLower = new Set(
@@ -628,6 +629,7 @@ async function enrichOnePieceStarterDeckColors(cards = [], setRef = "") {
 
 async function loadCatalogSets({ game = "", lang = "EN", sort = "code", query = "" }) {
   const gameKey = toCatalogGameKey(game);
+  const { CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = getCatalogModels(gameKey);
   const languageCandidates = getCatalogLanguageCandidates(lang);
   const langLower = languageCandidates.requestedLower;
   const langUpperCandidates = languageCandidates.variantUpper;
@@ -956,6 +958,7 @@ function invalidateSetListCacheForGame(game = "") {
 
 async function persistCatalogSetMetadata({ game = "", setCode = "", setName = "", setLogo = "", releaseDate = "", language = "" } = {}) {
   const gameKey = toCatalogGameKey(game);
+  const { CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = getCatalogModels(gameKey);
   const normalizedCode = String(setCode || "").trim().toLowerCase();
   if (!gameKey || !normalizedCode) return;
 
@@ -1263,6 +1266,7 @@ function buildCardPriceSnapshotSources(variants = []) {
 
 async function loadCardPriceVariants({ game = "", name = "", apiId = "", setCode = "" } = {}) {
   const gameKey = toCatalogGameKey(game);
+  const { CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = getCatalogModels(gameKey);
   const fullApiId = String(apiId || "").trim();
   const cleanApiId = fullApiId.split("@")[0].trim();
   const cleanName = String(name || "").trim();
@@ -1954,6 +1958,7 @@ async function resolvePokemonByHints({ setCodes = [], numbers = [], lang = "EN" 
 
 async function searchCardsByGameFromCatalog(q, game = "MTG", requestedLanguage = "EN") {
   const gameKey = toCatalogGameKey(game);
+  const { CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = getCatalogModels(gameKey);
   const languageCandidates = getCatalogLanguageCandidates(requestedLanguage);
   const languageUpperCandidates = languageCandidates.variantUpper;
   const normalized = normalizeScoreText(q);
@@ -2966,6 +2971,7 @@ router.get("/api/sets", async (req, res) => {
 
     if (sets.length) {
       const gameKey = toCatalogGameKey(game);
+      const { CatalogSet, CatalogPrinting, CatalogVariant } = getCatalogModels(gameKey);
       const printingKeys = await CatalogVariant.distinct("printingKey", { game: gameKey, language: langUpper });
       if (printingKeys.length) {
         const setKeys = await CatalogPrinting.distinct("setKey", { game: gameKey, printingKey: { $in: printingKeys } });

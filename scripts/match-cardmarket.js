@@ -5,6 +5,7 @@
 require('dotenv').config();
 const mongoose = require('mongoose');
 const { GAME_IDS } = require('../lib/cardmarket');
+const { resolveCatalogUri } = require('../lib/catalogUri');
 const { matchByNumber, matchByNameAndSet } = require('../lib/cardmarketMatch');
 
 const BASE = 'https://downloads.s3.cardmarket.com/productCatalog/productList';
@@ -25,7 +26,7 @@ async function main() {
   const reportLimit = Number(arg('limit-report', '25'));
   if (!STRATEGY[game]) throw new Error(`--game must be one of: ${Object.keys(STRATEGY).join(', ')}`);
 
-  const uri = (prod ? process.env.MONGODB_URI_CATALOG : (process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG)) || '';
+  const uri = resolveCatalogUri(game, { prod });
   if (!uri) throw new Error('Missing catalog Mongo URI (MONGODB_URI_CATALOG / MONGODB_URI_DEV_CATALOG).');
 
   const res = await fetch(`${BASE}/products_singles_${CM_GAME_IDS[game]}.json`, { headers: HEADERS });

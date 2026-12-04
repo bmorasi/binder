@@ -7,6 +7,7 @@
 //   node scripts/sync-catalog.js --prod --games="One Piece"  (targets MONGODB_URI_CATALOG)
 
 require("dotenv").config();
+const { resolveCatalogUri } = require('../lib/catalogUri');
 const mongoose = require("mongoose");
 const {
   DEFAULT_GAMES,
@@ -125,6 +126,8 @@ function parseArgs(argv) {
     uri: envUri || (isProd
       ? (process.env.MONGODB_URI_CATALOG || "")
       : (process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG || "")),
+    explicitUri: envUri,
+    prod: isProd,
   };
 
   for (let i = 2; i < argv.length; i += 1) {
@@ -792,9 +795,7 @@ async function runCatalogSyncChunk(options = {}) {
     setFetchConcurrency: getConcurrency(options.setFetchConcurrency, 6),
     localeConcurrency: getConcurrency(options.localeConcurrency, 3),
     continueOnError: options.continueOnError !== false,
-    uri: String(options.uri || '').trim() || (prod
-      ? (process.env.MONGODB_URI_CATALOG || '')
-      : (process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG || '')),
+    uri: resolveCatalogUri(game, { prod, explicitUri: options.uri }),
   };
   const setOffset = Math.max(0, Number(options.setOffset) || 0);
 
@@ -866,8 +867,13 @@ async function run() {
 
   const stats = newStats();
   const writeCache = { setKeys: new Set(), setLangKeys: new Set(), setReleaseDateKeys: new Set() };
-  const targetConn = config.dryRun ? null : await mongoose.createConnection(config.uri).asPromise();
-  const targetDb = targetConn?.db;
+  // One connection per distinct database; games with their own URI (CATALOG_PER_GAME=1) get theirs.
+  const targetConns = new Map(); // uri -> Promise<connection>
+  async function targetDbFor(game) {
+    const uri = resolveCatalogUri(game, { prod: config.prod, explicitUri: config.explicitUri });
+    if (!targetConns.has(uri)) targetConns.set(uri, mongoose.createConnection(uri).asPromise());
+    return (await targetConns.get(uri)).db;
+  }
   const fetchProgress = createProgressReporter("  -> fetching games:", config.games.length);
   let fetchedGames = 0;
 
@@ -909,7 +915,7 @@ async function run() {
         }
 
         if (config.dryRun) return;
-        await writeCatalogCardsForGame(targetDb, game, cardsToProcess, config, stats, writeCache);
+        await writeCatalogCardsForGame(await targetDbFor(game), game, cardsToProcess, config, stats, writeCache);
       } finally {
         fetchedGames += 1;
         fetchProgress.render(fetchedGames);
@@ -917,7 +923,7 @@ async function run() {
     });
     fetchProgress.done();
   } finally {
-    if (targetConn) await targetConn.close();
+    await Promise.all([...targetConns.values()].map(async (p) => (await p).close()));
   }
 
   printSummary(stats);

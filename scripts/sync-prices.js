@@ -15,6 +15,7 @@
 require('dotenv').config();
 const { encodeEntry, decodeEntry } = require('../lib/priceHistory');
 const { fetchPriceGuide, buildCardmarketSource } = require('../lib/cardmarket');
+const { resolveCatalogUri } = require('../lib/catalogUri');
 const mongoose = require('mongoose');
 const { createWriteStream, createReadStream } = require('fs');
 const path = require('path');
@@ -247,8 +248,10 @@ function parseArgs(argv) {
       args.bulkBatchSize = getBulkBatchSize(arg.replace('--bulk-batch-size=', ''), args.bulkBatchSize);
     else if (arg.startsWith('--price-history-limit='))
       args.priceHistoryLimit = getHistoryLimit(arg.replace('--price-history-limit=', ''), args.priceHistoryLimit);
-    else if (arg.startsWith('--uri='))
+    else if (arg.startsWith('--uri=')) {
       args.uri = String(arg.replace('--uri=', '')).trim();
+      args.explicitUri = args.uri;
+    }
   }
 
   return args;
@@ -989,10 +992,7 @@ async function runPriceSyncChunk(options = {}) {
     bulkBatchSize: getBulkBatchSize(options.bulkBatchSize, 250),
     priceHistoryLimit: getHistoryLimit(options.priceHistoryLimit, 30),
     continueOnError: options.continueOnError !== false,
-    uri: String(options.uri || '').trim()
-      || (prod ? '' : process.env.MONGODB_URI_DEV_CATALOG)
-      || process.env.MONGODB_URI_CATALOG
-      || '',
+    uri: resolveCatalogUri(game, { prod, explicitUri: options.uri }),
   };
   const cursor = String(options.cursor || '').trim();
   const chunkSize = Math.max(1, Number(options.chunkSize) || 100);
@@ -1085,10 +1085,14 @@ async function run() {
   console.log('─────────────────────────────────────────────────────────\n');
 
   const stats = { updated: 0, skipped: 0, errors: 0, games: {} };
-  let conn = null, db = null;
-  if (!config.dryRun) {
-    conn = await mongoose.createConnection(config.uri).asPromise();
-    db = conn.db ?? conn.useDb(new URL(config.uri.replace('mongodb+srv://', 'https://')).pathname.slice(1)).db;
+  // One connection per distinct database: games with their own URI (CATALOG_PER_GAME=1) get theirs.
+  const conns = new Map(); // uri -> connection
+  async function dbFor(game) {
+    if (config.dryRun) return null;
+    const uri = resolveCatalogUri(game, { prod: config.prod, explicitUri: config.explicitUri });
+    if (!conns.has(uri)) conns.set(uri, mongoose.createConnection(uri).asPromise());
+    const conn = await conns.get(uri);
+    return conn.db ?? conn.useDb(new URL(uri.replace('mongodb+srv://', 'https://')).pathname.slice(1)).db;
   }
 
   try {
@@ -1100,6 +1104,7 @@ async function run() {
       }
 
       console.log(`\nProcessing ${game}...`);
+      const db = await dbFor(game);
       let priceMap = new Map();
 
       if (game === 'mtg') {
@@ -1148,7 +1153,7 @@ async function run() {
       }
     }));
   } finally {
-    if (conn) await conn.close();
+    await Promise.all([...conns.values()].map(async (p) => (await p).close()));
   }
 
   console.log('\n── Summary ───────────────────────────────────────────────');
