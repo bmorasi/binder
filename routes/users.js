@@ -26,7 +26,6 @@ const { isAdminRequest } = require("../lib/moderation");
 const { deriveStackKey } = require("../lib/cardStack");
 const router = Router();
 
-const ADMIN_KEY        = process.env.ADMIN_KEY || "";
 const LINK_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I
 const FREE_LIST_LIMIT = Math.max(1, Number(process.env.FREE_LIST_LIMIT || 25));
 const PREMIUM_LIST_LIMIT = Math.max(FREE_LIST_LIMIT, Number(process.env.PREMIUM_LIST_LIMIT || 250));
@@ -98,6 +97,7 @@ function sanitizeUserSettings(input = {}) {
   if (typeof raw.targetList === "string") out.targetList = raw.targetList.slice(0, 120);
   if (typeof raw.theme === "string") out.theme = raw.theme.slice(0, 40);
   if (typeof raw.currency === "string") out.currency = raw.currency.slice(0, 16).toLowerCase();
+  if (["auto", "cardmarket", "tcgplayer"].includes(raw.priceSource)) out.priceSource = raw.priceSource;
   if (typeof raw.tutorialDone === "boolean") out.tutorialDone = raw.tutorialDone;
 
   if (Array.isArray(raw.manualLists)) {

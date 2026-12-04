@@ -6,7 +6,6 @@ const { listFriendIds } = require("../lib/social");
 const { resolveUserId } = require("../lib/auth");
 const { isAdminRequest } = require("../lib/moderation");
 
-const ADMIN_KEY = process.env.ADMIN_KEY || "";
 
 const router = Router();
 

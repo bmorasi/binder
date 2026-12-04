@@ -191,6 +191,7 @@ async function requestJson(url, options = {}) {
       if (session?.access_token) headers.set('Authorization', `Bearer ${session.access_token}`);
     } catch {}
   }
+  if (window.__priceSource && window.__priceSource !== 'auto') headers.set('X-Price-Source', window.__priceSource);
   opts.headers = headers;
   const res = await fetch(url, opts);
   const data = await res.json().catch(() => null);

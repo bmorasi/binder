@@ -9,6 +9,7 @@ const {
 const { findTcgplayerMarketPrice } = require("../lib/tcgplayer");
 const { toCatalogGameKey } = require("../lib/catalogKeys");
 const { getCatalogModels } = require("../lib/catalogStore");
+const { pickVariantPrice } = require("../lib/priceSource");
 
 const { resolveUserId } = require("../lib/auth");
 
@@ -53,24 +54,8 @@ function parseVariantTagFromApiId(apiId) {
 }
 
 function extractVariantMarketPrice(variant) {
-  if (!variant) return null;
-
-  const statusMarket = Number(variant.priceStatus?.market);
-  const statusCurrency = String(variant.priceStatus?.currency || "").toUpperCase();
-  if (Number.isFinite(statusMarket) && statusMarket > 0 && statusCurrency) {
-    return { price: statusMarket, currency: statusCurrency };
-  }
-
-  const sources = variant.price?.sources || {};
-  for (const payload of Object.values(sources)) {
-    const market = Number(payload?.market ?? payload?.price ?? payload?.marketPrice);
-    const currency = String(payload?.currency || "").toUpperCase();
-    if (Number.isFinite(market) && market > 0 && currency) {
-      return { price: market, currency };
-    }
-  }
-
-  return null;
+  const hit = pickVariantPrice(variant);
+  return hit ? { price: hit.price, currency: hit.currency } : null;
 }
 
 // ── Database price lookup ─────────────────────────────────────────────────────

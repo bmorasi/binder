@@ -52,6 +52,13 @@ function App() {
       return 'obsidian';
     }
   });
+  const [priceSource, setPriceSource] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY))?.priceSource;
+      return ['auto', 'cardmarket', 'tcgplayer'].includes(saved) ? saved : 'auto';
+    } catch { return 'auto'; }
+  });
+  window.__priceSource = priceSource; // read by requestJson for the X-Price-Source header
   const [currency, setCurrency] = useState(() => {
     const valid = ['usd','eur','gbp','jpy','cad','aud'];
     try {
@@ -446,8 +453,8 @@ function App() {
   } = useSearchState({ cards, isWishlistCard, isActive: tab === 'search' });
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ tab, activeList, targetList, manualLists, theme, customTheme, currency }));
-  }, [tab, activeList, targetList, manualLists, theme, customTheme, currency]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ tab, activeList, targetList, manualLists, theme, customTheme, currency, priceSource }));
+  }, [tab, activeList, targetList, manualLists, theme, customTheme, currency, priceSource]);
 
   // ── Auth: check server session cookie + listen for Supabase OAuth callbacks ──
   useEffect(() => {
@@ -507,6 +514,7 @@ function App() {
         if (typeof settings.theme === 'string' && THEME_OPTIONS.some(option => option.id === settings.theme)) setTheme(settings.theme);
         if (settings.customTheme && typeof settings.customTheme === 'object') setCustomTheme(normalizeCustomTheme(settings.customTheme));
         if (typeof settings.currency === 'string' && ['usd','eur','gbp','jpy','cad','aud'].includes(settings.currency)) setCurrency(settings.currency);
+        if (['auto', 'cardmarket', 'tcgplayer'].includes(settings.priceSource)) setPriceSource(settings.priceSource);
         if (typeof settings.tutorialDone === 'boolean') {
           if (settings.tutorialDone) localStorage.setItem('mimix.tutorialDone', '1');
           else localStorage.removeItem('mimix.tutorialDone');
@@ -526,6 +534,7 @@ function App() {
             theme,
             customTheme,
             currency,
+            priceSource,
             tutorialDone: !tutorialOpen,
           }).catch(() => {});
         }
@@ -547,6 +556,7 @@ function App() {
       theme,
       customTheme,
       currency,
+      priceSource,
       tutorialDone: !tutorialOpen,
     };
     if (settingsSaveTimerRef.current) clearTimeout(settingsSaveTimerRef.current);
@@ -560,7 +570,7 @@ function App() {
         settingsSaveTimerRef.current = null;
       }
     };
-  }, [tab, activeList, targetList, manualLists, theme, customTheme, currency, tutorialOpen]);
+  }, [tab, activeList, targetList, manualLists, theme, customTheme, currency, priceSource, tutorialOpen]);
 
   // Fetch exchange rates from Frankfurter (free, no key). Rates are relative to 1 EUR.
   useEffect(() => {
@@ -800,6 +810,12 @@ function App() {
     } catch (err) { showToast(`Could not connect to server${err?.message ? ` (${err.message})` : ''}`, true); }
     if (!silent) setLoading(false);
   }
+
+  const firstPriceSourceRun = React.useRef(true);
+  useEffect(() => {
+    if (firstPriceSourceRun.current) { firstPriceSourceRun.current = false; return; }
+    loadAll({ silent: true });
+  }, [priceSource]);
 
   useEffect(() => {
     loadAll();
@@ -1188,6 +1204,7 @@ function App() {
           onOpenShare={() => setShareOpen(true)}
           currency={currency}
           exchangeRates={exchangeRates}
+          priceSource={priceSource}
         />
       )}
 
@@ -1245,6 +1262,8 @@ function App() {
           themeOptions={THEME_OPTIONS}
           currency={currency}
           setCurrency={setCurrency}
+          priceSource={priceSource}
+          setPriceSource={setPriceSource}
           exchangeRates={exchangeRates}
           customTheme={customTheme}
           setCustomTheme={setCustomTheme}

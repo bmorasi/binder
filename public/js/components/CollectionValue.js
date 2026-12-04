@@ -3,7 +3,7 @@
 // List view (listId provided): shows value of that specific list only.
 // Auto-fetches on mount and whenever the scope changes; manual refresh available.
 
-function CollectionValue({ listId = null, listName = null, isWishlist = false, currency = 'usd', exchangeRates = null }) {
+function CollectionValue({ listId = null, listName = null, isWishlist = false, currency = 'usd', exchangeRates = null, priceSource = 'auto' }) {
 
   // Currency metadata: code must match Frankfurter API key (relative to EUR baseline)
   const CURRENCY_META = {
@@ -96,7 +96,7 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
     } finally {
       setLoading(false);
     }
-  }, [effectiveListId, effectiveListType]);
+  }, [effectiveListId, effectiveListType, priceSource]);
 
   // -- Auto-fetch whenever scope changes (mount + tab/list switches) ------------
   React.useEffect(() => {

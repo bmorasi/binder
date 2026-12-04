@@ -33,6 +33,7 @@ function ListsTab({
   onOpenShare,
   currency,
   exchangeRates,
+  priceSource,
 }) {
   const [listSettingsOpen, setListSettingsOpen] = React.useState(false);
   const [pillSettingsOpen, setPillSettingsOpen] = React.useState(null);
@@ -74,7 +75,7 @@ function ListsTab({
 
       {!activeList ? (
         <>
-          <CollectionValue currency={currency} exchangeRates={exchangeRates} />
+          <CollectionValue currency={currency} exchangeRates={exchangeRates} priceSource={priceSource} />
 
           <div className="toolbar">
             <input className="search-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search lists…" />
@@ -162,6 +163,7 @@ function ListsTab({
             isWishlist={activeListIsWishlist}
             currency={currency}
             exchangeRates={exchangeRates}
+            priceSource={priceSource}
           />
 
           <div className="toolbar" style={{ marginTop: 10 }}>
