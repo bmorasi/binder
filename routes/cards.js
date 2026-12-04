@@ -1,11 +1,12 @@
 // ─── Routes: Card CRUD, Stats, pHash ─────────────────────────────────────────
 
 const { Router } = require("express");
-const { Card, ListModel, CardImageHash, CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = require("../lib/db");
+const { Card, ListModel, CardImageHash } = require("../lib/db");
 const { decodeHistory } = require("../lib/priceHistory");
 const { dhash: computeDhash, hammingDistance, THRESHOLD } = require("../lib/phash");
 const { toCatalogGameKey, getLocalizedText } = require("../lib/catalogKeys");
 const { resolveUserId } = require("../lib/auth");
+const { getCatalogModels } = require("../lib/catalogStore");
 
 const router = Router();
 
@@ -117,6 +118,7 @@ async function enrichOwnedCards(cards = []) {
   // Run per-game catalog lookups in parallel.
   await Promise.all(
     Array.from(byGame.entries()).map(async ([gameKey, gameCards]) => {
+    const { CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = getCatalogModels(gameKey);
     const { setCodes, printingOr } = buildCatalogQueryConditions(gameKey, gameCards);
 
     let setDocs = [];

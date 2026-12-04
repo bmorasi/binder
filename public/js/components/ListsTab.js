@@ -20,6 +20,9 @@ function ListsTab({
   deleteList,
   loading,
   currentList,
+  listSort,
+  setListSort,
+  onChangeQuantity,
   showToast,
   setModal,
   newIds,
@@ -194,7 +197,13 @@ function ListsTab({
           </div>
 
           <div className="toolbar" style={{ marginTop: 10 }}>
-            <input className="search-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name or set…" />
+            <div className="search-clear-wrap">
+              <input className="search-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name or set…" aria-label="Search this list" />
+              {search && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setSearch('')}>✕</button>}
+            </div>
+            <select className="filter-select" value={listSort} onChange={e => setListSort(e.target.value)} aria-label="Sort cards">
+              {LIST_SORTS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+            </select>
             {(games.length > 0 || cardTypes.length > 0) && (
               <div className="list-settings-wrap" onClick={e => e.stopPropagation()}>
                 <button
@@ -242,6 +251,7 @@ function ListsTab({
                 <CardItem key={card._id} card={card} isNew={newIds.has(card._id)}
                   isWishlist={activeListIsWishlist}
                   onPreview={onPreviewCard}
+                  onChangeQuantity={onChangeQuantity}
                   onEdit={c => setModal({ initial: c })}
                   onDelete={card => removeCardFromList(card, activeList)} />
               ))}
