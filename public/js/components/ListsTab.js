@@ -20,6 +20,9 @@ function ListsTab({
   deleteList,
   loading,
   currentList,
+  listSort,
+  setListSort,
+  onChangeQuantity,
   showToast,
   setModal,
   newIds,
@@ -52,11 +55,18 @@ function ListsTab({
     ? lists.find(l => l.id === activeList)?.totalCopyCount || 0 
     : 0;
 
+  const listTotal = activeList ? currentList.reduce((sum, c) => {
+    const n = Number(c.marketPrice);
+    if (!Number.isFinite(n) || n <= 0) return sum;
+    return sum + convertCurrencyAmount(n, c.marketPriceCurrency || 'USD', String(currency).toUpperCase(), exchangeRates) * (c.quantity || 1);
+  }, 0) : 0;
+  const filtersActive = (filterGame ? 1 : 0) + (filterType ? 1 : 0);
+
   return (
     <>
       <div className="stats-bar">
-        <div className="stat-card"><div className="stat-num">{stats.totalCards}</div><div className="stat-label">Total cards</div></div>
-        <div className="stat-card"><div className="stat-num">{stats.totalCopies}</div><div className="stat-label">Total copies</div></div>
+        <div className="stat-card"><div className="stat-num">{stats.totalCards}</div><div className="stat-label">Unique cards</div></div>
+        <div className="stat-card"><div className="stat-num">{stats.totalCopies}</div><div className="stat-label">Copies</div></div>
         <div className="stat-card"><div className="stat-num">{wishlistCount}</div><div className="stat-label">Wishlist items</div></div>
       </div>
 
@@ -143,6 +153,7 @@ function ListsTab({
           <div className="toolbar" style={{ alignItems: 'center' }}>
             <button className="add-btn" type="button" onClick={() => setActiveList('')}>← Back to lists</button>
             <div className="search-view-title">{selectedListName} {activeListIsWishlist ? '(Wishlist)' : '(Collection)'}</div>
+            {listTotal > 0 && <div className="list-total" title="Estimated market value of this list">≈ {formatDisplayCurrency(listTotal, currency)}</div>}
           </div>
 
           <CollectionValue
@@ -194,7 +205,13 @@ function ListsTab({
           </div>
 
           <div className="toolbar" style={{ marginTop: 10 }}>
-            <input className="search-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name or set…" />
+            <div className="search-clear-wrap">
+              <input className="search-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name or set…" aria-label="Search this list" />
+              {search && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setSearch('')}>✕</button>}
+            </div>
+            <select className="filter-select" value={listSort} onChange={e => setListSort(e.target.value)} aria-label="Sort cards">
+              {LIST_SORTS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+            </select>
             {(games.length > 0 || cardTypes.length > 0) && (
               <div className="list-settings-wrap" onClick={e => e.stopPropagation()}>
                 <button
@@ -202,8 +219,9 @@ function ListsTab({
                   type="button"
                   onClick={() => setFiltersOpen(o => !o)}
                 >
-                  {(filterGame || filterType) ? '⚙ Filters •' : '⚙ Filters'}
+                  {filtersActive ? `⚙ Filters (${filtersActive})` : '⚙ Filters'}
                 </button>
+                {filtersActive > 0 && <button type="button" className="search-clear" style={{ position: 'static', marginLeft: 6 }} aria-label="Clear filters" title="Clear filters" onClick={() => { setFilterGame(''); setFilterType(''); }}>✕</button>}
                 {filtersOpen && (
                   <div className="list-settings-dropdown list-settings-dropdown--right">
                     {games.length > 0 && (
@@ -242,6 +260,8 @@ function ListsTab({
                 <CardItem key={card._id} card={card} isNew={newIds.has(card._id)}
                   isWishlist={activeListIsWishlist}
                   onPreview={onPreviewCard}
+                  onChangeQuantity={onChangeQuantity}
+                  currency={currency} exchangeRates={exchangeRates}
                   onEdit={c => setModal({ initial: c })}
                   onDelete={card => removeCardFromList(card, activeList)} />
               ))}

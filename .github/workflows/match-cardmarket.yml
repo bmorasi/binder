@@ -18,6 +18,11 @@ on:
         required: true
         default: false
         type: boolean
+      lenient:
+        description: Also match base art when listing counts differ (One Piece)
+        required: false
+        default: false
+        type: boolean
 jobs:
   match:
     runs-on: ubuntu-latest
@@ -36,5 +41,6 @@ jobs:
         run: |
           ARGS="--game=${{ github.event.inputs.game }}"
           if [ "${{ github.event.inputs.target }}" = "prod" ]; then ARGS="$ARGS --prod"; fi
+          if [ "${{ github.event.inputs.lenient }}" = "true" ]; then ARGS="$ARGS --lenient"; fi
           if [ "${{ github.event.inputs.write }}" = "true" ]; then ARGS="$ARGS --write"; fi
           node scripts/match-cardmarket.js $ARGS

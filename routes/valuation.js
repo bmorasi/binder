@@ -5,11 +5,10 @@ const {
   Card,
   ListModel,
   CollectionSnapshot,
-  CatalogPrinting,
-  CatalogVariant,
 } = require("../lib/db");
 const { findTcgplayerMarketPrice } = require("../lib/tcgplayer");
 const { toCatalogGameKey } = require("../lib/catalogKeys");
+const { getCatalogModels } = require("../lib/catalogStore");
 
 const { resolveUserId } = require("../lib/auth");
 
@@ -78,6 +77,7 @@ function extractVariantMarketPrice(variant) {
 async function lookupCatalogVariantPrice(card) {
   try {
     const game = toCatalogGameKey(card.game);   // now always matches the catalog
+    const { CatalogPrinting, CatalogVariant } = getCatalogModels(game);
     const apiId = String(card.apiId || "").trim();
     const setCode = String(card.setCode || "").trim();
     const number = String(card.number || card.localId || "").trim();

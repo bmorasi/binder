@@ -23,7 +23,7 @@ attachSocketAuth(io, { getShare: (code) => Share.findOne({ code }).select("type 
 
 // ─── Start ────────────────────────────────────────────────────────────────────
 const PORT = process.env.PORT || 3000;
-connectDB().then(() => {
+connectDB().then(() => require('./lib/cardStack').migrateCardStacks(require('./lib/db').Card)).then(() => require('./lib/catalogStore').connectGameCatalogs()).then(() => {
   startChangeStream(io);
   server.listen(PORT, () => console.log(`\n  ${APP_NAME}  ->  http://localhost:${PORT}\n`));
 });

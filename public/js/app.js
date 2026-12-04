@@ -1,3 +1,34 @@
+const LIST_SORTS = [
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'name', label: 'Name A-Z' },
+  { value: 'set', label: 'Set' },
+  { value: 'quantity', label: 'Quantity' },
+  { value: 'rarity', label: 'Rarity' },
+  { value: 'price', label: 'Price (high to low)' },
+];
+
+function cardUnitPriceUsd(card, exchangeRates) {
+  const n = Number(card.marketPrice);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return convertCurrencyAmount(n, card.marketPriceCurrency || 'USD', 'USD', exchangeRates);
+}
+
+function sortCards(list, mode, exchangeRates) {
+  const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''));
+  const time = (c) => new Date(c.createdAt || 0).getTime() || 0;
+  const copy = [...list];
+  switch (mode) {
+    case 'oldest': return copy.sort((a, b) => time(a) - time(b));
+    case 'name': return copy.sort(byName);
+    case 'set': return copy.sort((a, b) => String(a.set || a.setCode || '').localeCompare(String(b.set || b.setCode || '')) || byName(a, b));
+    case 'quantity': return copy.sort((a, b) => (b.quantity || 1) - (a.quantity || 1) || byName(a, b));
+    case 'price': return copy.sort((a, b) => cardUnitPriceUsd(b, exchangeRates) - cardUnitPriceUsd(a, exchangeRates) || byName(a, b));
+    case 'rarity': return copy.sort((a, b) => String(a.rarity || '~').localeCompare(String(b.rarity || '~')) || byName(a, b));
+    default: return copy.sort((a, b) => time(b) - time(a));
+  }
+}
+
 function App() {
   const { useState, useEffect } = React;
   const STORAGE_KEY = `mimix-state-${CLIENT_ID}`;
@@ -98,6 +129,10 @@ function App() {
   }));
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
+  const [listSort, setListSort] = useState(() => {
+    try { return localStorage.getItem('listSort') || 'newest'; } catch { return 'newest'; }
+  });
+  useEffect(() => { try { localStorage.setItem('listSort', listSort); } catch {} }, [listSort]);
   const [filterGame, setFilterGame] = useState('');
   const [filterType, setFilterType] = useState('');
   const [targetList, setTargetList] = useState(() => {
@@ -734,13 +769,26 @@ function App() {
       showToast(`${card.name} not found in ${list?.name || 'this list'}.`, true);
       return;
     }
-    try {
-      await API.deleteCard(existing._id);
-      setCards(p => p.filter(c => c._id !== existing._id));
-      showToast(`${card.name} removed from ${list?.name || 'this list'}.`);
-    } catch {
-      showToast('Could not remove card.', true);
-    }
+    // Remove from the screen now; the delete is sent after 5 seconds unless Undo is pressed.
+    setCards(p => p.filter(c => c._id !== existing._id));
+    let undone = false;
+    const timer = setTimeout(async () => {
+      if (undone) return;
+      try {
+        await API.deleteCard(existing._id);
+      } catch {
+        setCards(p => p.some(c => c._id === existing._id) ? p : [existing, ...p]);
+        showToast('Could not remove card.', true);
+      }
+    }, 5000);
+    showToast(`${card.name} removed from ${list?.name || 'this list'}.`, false, {
+      label: 'Undo',
+      onClick: () => {
+        undone = true;
+        clearTimeout(timer);
+        setCards(p => p.some(c => c._id === existing._id) ? p : [existing, ...p]);
+      },
+    });
   }
 
   async function loadAll({ silent = false } = {}) {
@@ -826,6 +874,7 @@ function App() {
       && (!filterGame || c.game === filterGame)
       && (!filterType || getCardTypeLabel(c) === filterType);
   });
+  const sortedCurrentList = sortCards(currentList, listSort, exchangeRates);
   const games = [...new Set(cards.map(c => c.game).filter(Boolean))];
   const listCounts = lists.reduce((acc, list) => {
     acc[list.name] = cards.filter(c => getCardListId(c) === list.id).length;
@@ -935,6 +984,20 @@ function App() {
         },
       }
     );
+  }
+
+  async function changeCardQuantity(card, delta) {
+    const quantity = Math.min(9999, Math.max(1, (parseInt(card.quantity, 10) || 1) + delta));
+    if (quantity === card.quantity) return;
+    setCards(p => p.map(c => c._id === card._id ? { ...c, quantity } : c));
+    try {
+      const { _id, ...rest } = card;
+      const saved = await API.updateCard(card._id, { ...rest, quantity });
+      if (!saved || saved.error) throw new Error(saved?.error || 'Could not update quantity.');
+    } catch (err) {
+      setCards(p => p.map(c => c._id === card._id ? { ...c, quantity: card.quantity } : c));
+      showToast(err.message || 'Could not update quantity.', true);
+    }
   }
 
   async function saveCard(cardData) {
@@ -1111,7 +1174,10 @@ function App() {
           createList={createList}
           deleteList={deleteList}
           loading={loading}
-          currentList={currentList}
+          currentList={sortedCurrentList}
+          listSort={listSort}
+          setListSort={setListSort}
+          onChangeQuantity={changeCardQuantity}
           showToast={showToast}
           setModal={setModal}
           newIds={newIds}

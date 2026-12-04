@@ -1,12 +1,14 @@
 // ─── Routes: Card CRUD, Stats, pHash ─────────────────────────────────────────
 
 const { Router } = require("express");
-const { Card, ListModel, CardImageHash, CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = require("../lib/db");
+const { Card, ListModel, CardImageHash } = require("../lib/db");
 const { decodeHistory } = require("../lib/priceHistory");
 const { dhash: computeDhash, hammingDistance, THRESHOLD } = require("../lib/phash");
 const { toCatalogGameKey, getLocalizedText } = require("../lib/catalogKeys");
 const { resolveUserId } = require("../lib/auth");
+const { getCatalogModels } = require("../lib/catalogStore");
 
+const { deriveStackKey } = require("../lib/cardStack");
 const router = Router();
 
 function compactIdentityPart(value) {
@@ -117,6 +119,7 @@ async function enrichOwnedCards(cards = []) {
   // Run per-game catalog lookups in parallel.
   await Promise.all(
     Array.from(byGame.entries()).map(async ([gameKey, gameCards]) => {
+    const { CatalogSet, CatalogCard, CatalogPrinting, CatalogVariant } = getCatalogModels(gameKey);
     const { setCodes, printingOr } = buildCatalogQueryConditions(gameKey, gameCards);
 
     let setDocs = [];
@@ -249,6 +252,7 @@ function ensureCardIdentity(input = {}) {
   payload.cardId = deriveCardId(payload);
   payload.groupId = deriveGroupId(payload);
   payload.oracleId = String(payload.oracleId || "").trim();
+  payload.stackKey = deriveStackKey(payload);
   return payload;
 }
 
@@ -305,8 +309,8 @@ router.post("/api/cards", async (req, res) => {
     const picked = pickCardFields(req.body);
     const payload = ensureCardIdentity({ ...picked, userId });
     const { quantity = 1, ...rest } = payload;
-    delete rest.userId; delete rest.listId; delete rest.cardId;
-    const filter = { userId, listId: payload.listId, cardId: payload.cardId };
+    delete rest.userId; delete rest.listId; delete rest.cardId; delete rest.stackKey;
+    const filter = { userId, listId: payload.listId, cardId: payload.cardId, stackKey: payload.stackKey };
     const existing = await Card.exists(filter);
     const card = await Card.findOneAndUpdate(
       filter,
@@ -319,7 +323,7 @@ router.post("/api/cards", async (req, res) => {
     }
     res.status(existing ? 200 : 201).json(card);
   } catch (err) {
-    if (isDuplicateKey(err)) return res.status(409).json({ error: "That card is already in this list." });
+    if (isDuplicateKey(err)) return res.status(409).json({ error: "You already have that card with the same condition, foil and language in this list." });
     console.error(`[cards] POST error:`, err.message);
     res.status(400).json({ error: err.message });
   }
@@ -339,7 +343,7 @@ router.put("/api/cards/:id", async (req, res) => {
     if (!card) return res.status(404).json({ error: "Card not found" });
     res.json(card);
   } catch (err) {
-    if (isDuplicateKey(err)) return res.status(409).json({ error: "Another copy with those details is already in this list." });
+    if (isDuplicateKey(err)) return res.status(409).json({ error: "You already have that card with the same condition, foil and language in this list. Change its quantity instead." });
     console.error(`[cards] PUT error id=${req.params.id}:`, err.message);
     res.status(400).json({ error: err.message });
   }
