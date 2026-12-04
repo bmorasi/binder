@@ -9,6 +9,7 @@ const { resolveUserId } = require("../lib/auth");
 const { getCatalogModels } = require("../lib/catalogStore");
 
 const { deriveStackKey } = require("../lib/cardStack");
+const { pickVariantPrice } = require("../lib/priceSource");
 const router = Router();
 
 function compactIdentityPart(value) {
@@ -90,9 +91,14 @@ function buildEnrichedVariant({ variant, printing, catalogCard, setDoc, language
       variantType: String(variant.artVersion || ""),
       price: variant.price,
       priceHistory: decodeHistory(variant.priceHistory),
-      marketPrice: variant.priceStatus?.market ?? null,
-      marketPriceCurrency: variant.priceStatus?.currency ?? "",
-      marketPriceSource: variant.priceStatus?.source ?? "",
+      ...(() => {
+        const picked = pickVariantPrice(variant);
+        return {
+          marketPrice: picked ? picked.price : (variant.priceStatus?.market ?? null),
+          marketPriceCurrency: picked ? picked.currency : (variant.priceStatus?.currency ?? ""),
+          marketPriceSource: picked ? picked.source : (variant.priceStatus?.source ?? ""),
+        };
+      })(),
       ...(Array.isArray(catalogCard.gameplayAttributes?.domains) && catalogCard.gameplayAttributes.domains.length
         ? { domains: catalogCard.gameplayAttributes.domains }
         : {}),

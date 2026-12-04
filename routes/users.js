@@ -98,6 +98,7 @@ function sanitizeUserSettings(input = {}) {
   if (typeof raw.targetList === "string") out.targetList = raw.targetList.slice(0, 120);
   if (typeof raw.theme === "string") out.theme = raw.theme.slice(0, 40);
   if (typeof raw.currency === "string") out.currency = raw.currency.slice(0, 16).toLowerCase();
+  if (["auto", "cardmarket", "tcgplayer"].includes(raw.priceSource)) out.priceSource = raw.priceSource;
   if (typeof raw.tutorialDone === "boolean") out.tutorialDone = raw.tutorialDone;
 
   if (Array.isArray(raw.manualLists)) {

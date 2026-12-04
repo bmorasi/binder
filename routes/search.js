@@ -7,6 +7,7 @@ const { upload, uploadToR2 } = require("../lib/r2");
 const { parseCard: parseOnePieceCard, slugifyVariant } = require("../lib/onePieceVariants");
 const { getOnePieceReleaseDate, normalizeOnePieceSetCode } = require("../lib/onePieceSets");
 const { getCatalogModels } = require("../lib/catalogStore");
+const { pickVariantPrice, currentPriceSource } = require("../lib/priceSource");
 const { decodeHistory } = require("../lib/priceHistory");
 const { toCatalogGameKey, getLocalizedText } = require("../lib/catalogKeys");
 
@@ -349,21 +350,10 @@ function buildVariantOutputRow({
     ? `${apiIdBase}@${cardLanguage}${variantTag ? `|${variantTag}` : ""}`
     : apiIdBase;
 
-  const variantSources = variant.price?.sources || {};
-  let sourceMarket = null;
-  let sourceCurrency = "";
-  let sourceName = "";
-  for (const [candidateSource, payload] of Object.entries(variantSources)) {
-    const market = firstNumber(payload?.market, payload?.price, payload?.marketPrice);
-    if (market === null) continue;
-    sourceMarket = market;
-    sourceCurrency = String(payload?.currency || "").toUpperCase();
-    sourceName = String(candidateSource || "");
-    break;
-  }
-  const marketPrice = firstNumber(variant.priceStatus?.market, sourceMarket);
-  const marketPriceCurrency = String(variant.priceStatus?.currency || sourceCurrency || "").toUpperCase();
-  const marketPriceSource = String(variant.priceStatus?.source || sourceName || "");
+  const picked = pickVariantPrice(variant);
+  const marketPrice = picked ? picked.price : null;
+  const marketPriceCurrency = picked ? picked.currency : "";
+  const marketPriceSource = picked ? picked.source : "";
 
   return {
     apiId: variantAwareApiId,
@@ -788,14 +778,16 @@ const SETS_CACHE_TTL_MS = 60 * 1000;
 const SETS_CACHE_MAX_ENTRIES = 200;
 const setListCache = new Map();
 
-function getSearchCache(key) {
+function getSearchCache(rawKey) {
+  const key = `${rawKey}|ps:${currentPriceSource()}`;
   const entry = searchCardCache.get(key);
   if (!entry) return null;
   if (entry.expiresAt <= Date.now()) { searchCardCache.delete(key); return null; }
   return entry.value;
 }
 
-function setSearchCache(key, value) {
+function setSearchCache(rawKey, value) {
+  const key = `${rawKey}|ps:${currentPriceSource()}`;
   searchCardCache.set(key, { value, expiresAt: Date.now() + SEARCH_CACHE_TTL_MS });
   if (searchCardCache.size > SEARCH_CACHE_MAX_ENTRIES) {
     const firstKey = searchCardCache.keys().next().value;

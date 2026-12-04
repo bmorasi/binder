@@ -1,4 +1,4 @@
-function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePicture, theme, setTheme, themeOptions, customTheme, setCustomTheme, themePresets, onOpenProfileShare, onRedoTutorial, currency, setCurrency, exchangeRates }) {
+function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePicture, theme, setTheme, themeOptions, customTheme, setCustomTheme, themePresets, onOpenProfileShare, onRedoTutorial, currency, setCurrency, priceSource = 'auto', setPriceSource, exchangeRates }) {
   const brand = window.APP_BRAND || {};
   const appName = brand.appName;
   const [draft, setDraft] = useState(nickname);
@@ -270,6 +270,44 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
                 }}
               >
                 {currency === opt.id ? '● ' : '○ '}{opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section style={{ marginBottom: 32 }}>
+        <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 14 }}>
+          Price source
+        </h2>
+        <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, padding: '18px 20px' }}>
+          <p style={{ fontSize: 12, color: 'var(--text3)', marginBottom: 12, lineHeight: 1.5 }}>
+            Choose where card prices come from. Cardmarket prices are in euros and TCGplayer prices in US dollars; both are converted to your currency above. If a card has no price from your choice, its other available price is shown.
+          </p>
+          <div role="radiogroup" aria-label="Price source" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {[
+              { id: 'auto', label: 'Automatic' },
+              { id: 'cardmarket', label: 'Cardmarket' },
+              { id: 'tcgplayer', label: 'TCGplayer' },
+            ].map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={priceSource === opt.id}
+                onClick={() => setPriceSource && setPriceSource(opt.id)}
+                style={{
+                  padding: '10px 20px',
+                  borderRadius: 10,
+                  border: `2px solid ${priceSource === opt.id ? 'var(--gold2)' : 'var(--border)'}`,
+                  background: priceSource === opt.id ? 'var(--bg3)' : 'var(--bg)',
+                  color: priceSource === opt.id ? 'var(--gold2)' : 'var(--text2)',
+                  fontWeight: priceSource === opt.id ? 700 : 500,
+                  fontSize: 14,
+                  cursor: 'pointer',
+                }}
+              >
+                {priceSource === opt.id ? '● ' : '○ '}{opt.label}
               </button>
             ))}
           </div>
