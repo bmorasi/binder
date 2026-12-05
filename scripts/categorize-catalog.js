@@ -9,7 +9,7 @@ require('dotenv').config();
 const mongoose = require('mongoose');
 const { resolveCatalogUri, KNOWN_GAMES } = require('../lib/catalogUri');
 const { classifyVariant, categoryOrder, CATEGORIES, classifySet, SET_TYPES } = require('../lib/catalogCategories');
-const { normalizeRarity, primaryCardType, variantRarity } = require('../lib/catalogRarity');
+const { normalizeRarity, primaryCardType } = require('../lib/catalogRarity');
 
 function arg(name, fallback = '') {
   const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
@@ -28,13 +28,12 @@ async function runGame(game, { prod, write }) {
   const db = conn.db;
   try {
     const [printings, variants, cards] = await Promise.all([
-      db.collection('catalog_printings').find({ game }, { projection: { printingKey: 1, oracleKey: 1, number: 1, metadata: 1 } }).toArray(),
+      db.collection('catalog_printings').find({ game }, { projection: { printingKey: 1, oracleKey: 1, number: 1, metadata: 1, providerPrintIds: 1 } }).toArray(),
       db.collection('catalog_variants').find({ game }, { projection: { variantKey: 1, printingKey: 1, artVersion: 1, rarity: 1, category: 1, displayOrder: 1, rarityLabel: 1, rarityRank: 1 } }).toArray(),
       db.collection('catalog_cards').find({ game }, { projection: { oracleKey: 1, canonicalName: 1, names: 1, rarityHint: 1, cardType: 1, primaryType: 1 } }).toArray(),
     ]);
     const nameByOracle = new Map(cards.map((c) => [c.oracleKey, c.canonicalName || c.names?.en || '']));
     const printingByKey = new Map(printings.map((p) => [p.printingKey, p]));
-    const cardByOracle = new Map(cards.map((c) => [c.oracleKey, c]));
     const rarityMap = new Map(); // "raw -> label" -> count
 
     const counts = Object.fromEntries(CATEGORIES.map((c) => [c, 0]));
@@ -47,13 +46,14 @@ async function runGame(game, { prod, write }) {
         name: nameByOracle.get(p.oracleKey) || '',
         artVersion: v.artVersion,
         rarity: v.rarity,
-        number: p.metadata?.localId || p.metadata?.cardSetId || p.number || '',
+        number: [p.metadata?.localId, p.metadata?.cardSetId, p.providerPrintIds?.externalId, p.number].filter(Boolean).join(' '),
       });
       counts[category] += 1;
       const artKey = `${category} <- ${v.artVersion || 'v1'}${category !== 'base' && (!v.artVersion || v.artVersion === 'v1') ? ` (rarity ${v.rarity || '?'})` : ''}`;
       byArt.set(artKey, (byArt.get(artKey) || 0) + 1);
       const displayOrder = categoryOrder(category);
-      const rawRarity = variantRarity(v, cardByOracle.get(p.oracleKey) || {});
+      // Same input as the catalog sync (the variant's own rarity), so the two never disagree.
+      const rawRarity = String(v.rarity || '').trim();
       const { label: rarityLabel, rank: rarityRank } = normalizeRarity(rawRarity);
       const rk = `${rawRarity || '(none)'} -> ${rarityLabel || '(none)'}`;
       rarityMap.set(rk, (rarityMap.get(rk) || 0) + 1);
@@ -102,14 +102,16 @@ async function runGame(game, { prod, write }) {
     const setRows = [];
     const setOps = [];
     for (const set of sets) {
-      const setType = game === 'mtg' && set.setType ? set.setType : classifySet({ game, setCode: set.setCode, setName: set.setName });
+      // MTG set types come from Scryfall's set_type, which only the catalog sync has.
+      if (game === 'mtg') { setCounts[set.setType || 'other'] = (setCounts[set.setType || 'other'] || 0) + 1; continue; }
+      const setType = classifySet({ game, setCode: set.setCode, setName: set.setName });
       setCounts[setType] = (setCounts[setType] || 0) + 1;
       setRows.push(`| ${setType} | ${String(set.setCode || '').replace(/\|/g, '/')} | ${String(set.setName || '').replace(/\|/g, '/')} |`);
       if (set.setType !== setType) setOps.push({ updateOne: { filter: { game, setKey: set.setKey }, update: { $set: { setType } } } });
     }
     console.log(`[${game}] ${sets.length} sets:`, JSON.stringify(setCounts));
     for (const type of SET_TYPES.filter((t) => t !== 'main')) {
-      const names = sets.filter((x) => (game === 'mtg' && x.setType ? x.setType : classifySet({ game, setCode: x.setCode, setName: x.setName })) === type).map((x) => `${x.setCode} ${x.setName}`);
+      const names = sets.filter((x) => (game === 'mtg' ? x.setType : classifySet({ game, setCode: x.setCode, setName: x.setName })) === type).map((x) => `${x.setCode} ${x.setName}`);
       if (names.length) console.log(`  ${type}: ${names.slice(0, 40).join(' | ')}${names.length > 40 ? ` ... +${names.length - 40}` : ''}`);
     }
     summary([

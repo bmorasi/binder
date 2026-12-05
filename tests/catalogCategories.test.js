@@ -70,3 +70,8 @@ test('classifySet for Pokemon, Lorcana and Riftbound', () => {
   assert.strictEqual(classifySet({ game: 'riftbound', setCode: 'OGN', setName: 'Origins' }), 'main');
   assert.strictEqual(classifySet({ game: 'riftbound', setCode: 'OGS', setName: 'Proving Grounds' }), 'starter');
 });
+
+test('DON cards are found when the id is one of several joined numbers', () => {
+  assert.strictEqual(classifyVariant({ game: 'onepiece', artVersion: 'uta', number: '77 don_77' }), 'don');
+  assert.strictEqual(classifyVariant({ game: 'onepiece', artVersion: 'v1', number: 'OP01-001 1' }), 'base');
+});
