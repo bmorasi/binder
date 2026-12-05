@@ -8,6 +8,8 @@
 // only runs after every copied collection has been verified to have the same count.
 // After a split, set MONGODB_URI_CATALOG_<GAME> on the app (see lib/catalogStore.js).
 require('dotenv').config();
+const { uriForGame } = require('../lib/catalogUri');
+const { normalizeCatalogGame } = require('../lib/catalogKeys');
 const mongoose = require('mongoose');
 
 const COLLECTIONS = ['catalog_sets', 'catalog_cards', 'catalog_printings', 'catalog_variants'];
@@ -21,12 +23,12 @@ const flag = (name) => process.argv.includes(`--${name}`);
 
 async function main() {
   const game = arg('game');
-  const targetUri = arg('target-uri') || process.env.SPLIT_TARGET_URI || '';
+  const targetUri = arg('target-uri') || process.env.SPLIT_TARGET_URI || (game ? uriForGame(normalizeCatalogGame(game)) : '');
   const prod = flag('prod');
   const copy = flag('copy');
   const deleteSource = flag('delete-source');
   if (!game) throw new Error('--game is required (mtg, pokemon, lorcana, onepiece, riftbound)');
-  if (!targetUri) throw new Error('--target-uri (or SPLIT_TARGET_URI) is required');
+  if (!targetUri) throw new Error('--target-uri, SPLIT_TARGET_URI or MONGODB_URI_CATALOG_<GAME> is required');
   const sourceUri = (prod ? process.env.MONGODB_URI_CATALOG : (process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG)) || '';
   if (!sourceUri) throw new Error('Missing source catalog URI (MONGODB_URI_CATALOG / MONGODB_URI_DEV_CATALOG).');
   if (sourceUri === targetUri) throw new Error('Source and target are the same database.');

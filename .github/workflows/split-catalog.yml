@@ -1,0 +1,61 @@
+name: Split Catalog
+
+# Copies one game's catalog from the shared catalog database to its own cluster.
+# Run "check" first, then "dry-run", then "copy". "copy-and-delete" frees the shared database
+# and needs the confirm box set to DELETE; do it only after the app has been checked on the new cluster.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: check | dry-run | copy | copy-and-delete
+        required: true
+        default: check
+        type: choice
+        options: [check, dry-run, copy, copy-and-delete]
+      game:
+        description: Game to split (ignored for check)
+        required: true
+        default: pokemon
+        type: choice
+        options: [pokemon, mtg, lorcana, onepiece, riftbound]
+      confirm:
+        description: Type DELETE to allow copy-and-delete
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  split:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      MONGODB_URI_CATALOG: ${{ secrets.MONGODB_URI_CATALOG }}
+      MONGODB_URI_CATALOG_MTG: ${{ secrets.MONGODB_URI_CATALOG_MTG }}
+      MONGODB_URI_CATALOG_POKEMON: ${{ secrets.MONGODB_URI_CATALOG_POKEMON }}
+      MONGODB_URI_CATALOG_LORCANA: ${{ secrets.MONGODB_URI_CATALOG_LORCANA }}
+      MONGODB_URI_CATALOG_ONEPIECE: ${{ secrets.MONGODB_URI_CATALOG_ONEPIECE }}
+      MONGODB_URI_CATALOG_RIFTBOUND: ${{ secrets.MONGODB_URI_CATALOG_RIFTBOUND }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - run: npm ci
+      - name: Check per-game URIs
+        if: inputs.action == 'check'
+        run: node scripts/check-catalog-uris.js
+      - name: Dry run
+        if: inputs.action == 'dry-run'
+        run: node scripts/split-catalog-game.js --game=${{ inputs.game }} --prod
+      - name: Copy
+        if: inputs.action == 'copy'
+        run: node scripts/split-catalog-game.js --game=${{ inputs.game }} --prod --copy
+      - name: Copy and delete from the shared database
+        if: inputs.action == 'copy-and-delete' && inputs.confirm == 'DELETE'
+        run: node scripts/split-catalog-game.js --game=${{ inputs.game }} --prod --copy --delete-source
+      - name: Refuse delete without confirmation
+        if: inputs.action == 'copy-and-delete' && inputs.confirm != 'DELETE'
+        run: |
+          echo "Type DELETE in the confirm box to allow this."
+          exit 1
