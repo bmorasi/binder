@@ -8,18 +8,30 @@
 require('dotenv').config();
 const mongoose = require('mongoose');
 const { findRedundantIndexes } = require('../lib/indexAudit');
+const { catalogTargets, parseGames, describeHost } = require('../lib/catalogUri');
 
 const argv = process.argv.slice(2);
 const prod = argv.includes('--prod');
 const write = argv.includes('--write');
 const uriArg = (argv.find((a) => a.startsWith('--uri=')) || '').slice(6);
-const uri = uriArg || (prod ? process.env.MONGODB_URI_CATALOG : (process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG)) || '';
+const gamesArg = (argv.find((a) => a.startsWith('--games=')) || '').slice(8) || 'all';
 const COLLECTIONS = ['catalog_sets', 'catalog_cards', 'catalog_printings', 'catalog_variants'];
 const mb = (n) => `${(Number(n || 0) / 1024 / 1024).toFixed(2)} MB`;
 
 async function main() {
-  if (!uri) { console.error('No MongoDB URI.'); process.exit(1); }
+  const targets = catalogTargets(parseGames(gamesArg), { prod, explicitUri: uriArg });
+  if (!targets.length) { console.error('No MongoDB URI.'); process.exit(1); }
   console.log(`\nRedundant index check: ${prod ? 'PRODUCTION' : 'dev'}, ${write ? 'WRITE' : 'DRY RUN'}`);
+  let freed = 0;
+  for (const { uri, games } of targets) {
+    console.log(`\n══ ${describeHost(uri)}  (games: ${games.join(', ')})`);
+    freed += await checkTarget(uri);
+  }
+  console.log(`\n${write ? 'Freed' : 'Would free'} about ${mb(freed)} of index space.`);
+  if (!write) console.log('Dry run only. Re-run with --write to apply.');
+}
+
+async function checkTarget(uri) {
   const conn = await mongoose.createConnection(uri).asPromise();
   let freed = 0;
   try {
@@ -41,7 +53,6 @@ async function main() {
   } finally {
     await conn.close();
   }
-  console.log(`\n${write ? 'Freed' : 'Would free'} about ${mb(freed)} of index space.`);
-  if (!write) console.log('Dry run only. Re-run with --write to apply.');
+  return freed;
 }
 main().catch((e) => { console.error('Fatal:', e.message || e); process.exit(1); });

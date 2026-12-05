@@ -12,11 +12,11 @@ Ordered. Each step is small enough to ship and check on its own. Tick them off a
 
 ## Phase 1: Bugs and data health
 
-1. [ ] Lorcana catalog has 58 variants despite sets being discovered. Add a per-game, per-set count report to `storage-report`, find where cards are lost.
+1. [x] Lorcana catalog collapsed to 58-68 variants (`Set_Num` used as card number). Fixed; 2,749 variants, 99.6% priced.
 2. [ ] Re-run "Sync Catalog" for MTG (Scryfall 400) now that the User-Agent fix is in. Read the log and fix what remains.
 3. [ ] `routes/sharing.js` live-share "add card" creates a card without `cardId` (required), so it always fails. Route it through the same identity code as `/api/cards`.
-4. [ ] Check Atlas storage. If near the free quota, run `compact-*` and `drop-redundant-indexes`, or do the first per-game split (see `CATALOG_SPLIT.md`).
-5. [ ] Write One Piece Cardmarket ids to prod (`write` on, lenient off) once storage allows.
+4. [ ] Check Atlas storage per database: Catalog Maintenance `storage`, then `compact` / `drop-indexes` / `prune` if needed.
+5. [x] One Piece Cardmarket ids: lenient number matching, 85.7%; matched daily by Daily Sync.
 
 ## Phase 2: Usability, first batch (client only, high traffic)
 
@@ -57,7 +57,7 @@ Done: ESLint (errors fail CI), docs moved to `docs/`, dependency audit fix, shar
 - [ ] Remove dead code ESLint reports (unused scan helpers in `search.js`, unused vars in scripts) and tighten the lint rules to fail on unused vars.
 - [ ] Split `routes/decks.js` (1,290 lines) the same way.
 
-26. [ ] First real per-game catalog split on a free cluster (Pokémon or Magic), then extend `storage-report`, `compact-*`, index scripts and workflow secrets to per-game.
+26. [x] Per-game catalog databases (`CATALOG_PER_GAME=1`); storage, compact, index and prune tasks visit each database (Catalog Maintenance workflow).
 27. [ ] Refactor `DeckBuilderTab.js` (3,000 lines), `SocialsTab.js` and `SearchTab.js` into smaller components while adding tests.
 28. [ ] Client tests for the sort, price and stack logic; a smoke test for the Express routes with an in-memory Mongo.
 29. [ ] Move the client from in-browser Babel to a build step (faster first load).

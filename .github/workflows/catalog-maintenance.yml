@@ -1,7 +1,12 @@
 name: Catalog Maintenance
 
-# Updates stored catalog data in place, without a full catalog re-sync.
-# Run with write=false first and read the report in the run summary; then again with write=true.
+# Catalog upkeep without a full re-sync. Every task is a report unless write=true:
+#   categorize    version categories, rarity labels, primary card types, set types
+#   storage       size per database/collection, counts per game, orphaned rows (read-only)
+#   drop-indexes  drop indexes another index already covers
+#   compact       compact price history to tuples and cap its length (see limit)
+#   prune         delete orphaned rows (variants/printings/cards that point at nothing)
+# Run with write=false first and read the log / run summary; then again with write=true.
 
 on:
   workflow_dispatch:
@@ -11,7 +16,7 @@ on:
         required: true
         default: categorize
         type: choice
-        options: [categorize]  # version categories + set types
+        options: [categorize, storage, drop-indexes, compact, prune]
       game:
         description: Game
         required: true
@@ -23,6 +28,11 @@ on:
         required: true
         default: false
         type: boolean
+      limit:
+        description: compact only - max price history entries kept per variant
+        required: false
+        default: "30"
+        type: string
 
 permissions:
   contents: read
@@ -56,10 +66,15 @@ jobs:
           TASK: ${{ github.event.inputs.task }}
           GAME: ${{ github.event.inputs.game }}
           WRITE: ${{ github.event.inputs.write }}
+          LIMIT: ${{ github.event.inputs.limit }}
         run: |
           ARGS="--games=$GAME --prod"
           if [ "$WRITE" = "true" ]; then ARGS="$ARGS --write"; fi
           case "$TASK" in
             categorize) node scripts/categorize-catalog.js $ARGS ;;
+            storage) node scripts/storage-report.js --games="$GAME" --prod ;;
+            drop-indexes) node scripts/drop-redundant-indexes.js $ARGS ;;
+            compact) node scripts/compact-price-history.js $ARGS --limit="${LIMIT:-30}" ;;
+            prune) node scripts/prune-orphans.js $ARGS ;;
             *) echo "Unknown task $TASK"; exit 1 ;;
           esac
