@@ -14,7 +14,7 @@ const { loadPokemonProviderPriceSources, getTcgdexLocale } = require("../lib/sea
 const { buildCardPriceHistorySource, buildCardPriceSnapshotSources, loadCardPriceVariants } = require("../lib/search/cardPrices");
 const { pickVariantPrice, currentPriceSource } = require("../lib/priceSource");
 const { normalizeScoreText, compactScoreText, scoreSearchCardResult, isStrongSearchCardMatch } = require("../lib/search/scoring");
-const { detectImageMediaType, normalizeGameName, buildVisionQueries, scoreVisionCandidate, extractCardsWithAnthropic } = require("../lib/search/vision");
+const { detectImageMediaType, extractCardsWithAnthropic } = require("../lib/search/vision");
 const { decodeHistory } = require("../lib/priceHistory");
 const { toCatalogGameKey, getLocalizedText } = require("../lib/catalogKeys");
 
@@ -1768,60 +1768,10 @@ router.post("/api/scan-card", upload.single("image"), async (req, res) => {
     const mediaType   = detectImageMediaType(imageBuffer, req.file.mimetype);
     const base64Image = imageBuffer.toString("base64");
     const extractions = await extractCardsWithAnthropic({ apiKey, base64Image, mediaType, hintedGame: game || "" });
-    const gamesToSearch = ["MTG", "Pokémon", "Lorcana", "Riftbound", "One Piece"];
-
-    const detections = await Promise.all(extractions.map(async (extracted) => {
-      const rawQueries = buildVisionQueries(extracted);
-
-      // Build fallback queries that drop the set code if the combined query fails
-      const effectiveQueries = [];
-      for (const q of rawQueries) {
-        effectiveQueries.push(q);
-        if (q.includes(" ")) {
-          const fallback = q.split(" ").slice(0, -1).join(" ");
-          if (fallback) effectiveQueries.push(fallback);
-        }
-      }
-      const mergedMap = new Map();
-      const preferredGame = normalizeGameName(extracted.game) || game || "";
-      const otherGames = gamesToSearch.filter(g => g !== preferredGame);
-      const orderedGames = preferredGame ? [preferredGame, ...otherGames] : gamesToSearch;
-
-      // ── Debug (optional): log search attempts ─────────────────────
-      console.log('[scan] queries for', extracted.name, extracted.code, ':', effectiveQueries);
-      for (const q of effectiveQueries) {
-          for (const g of orderedGames) {
-              let res;
-              try { res = await searchCardsByGame(q, g); } catch { res = []; }
-              console.log(`[scan] search q="${q}" game=${g} returned ${res.length} cards`);
-              for (const c of res.slice(0, 3)) console.log(`  - ${c.name} (${c.game}) conf ${scoreVisionCandidate(c, extracted).confidencePct}%`);
-          }
-      }
-      // ── End debug ─────────────────────────────────────────────────
-
-      for (const q of effectiveQueries) {
-          for (const g of orderedGames) {
-              let result;
-              try { result = await searchCardsByGame(q, g); } catch { result = []; }
-              for (const card of result || []) {
-                  const key = String(card?.apiId || `${card?.name}-${card?.setCode}-${card?.game}`);
-                  const score = scoreVisionCandidate(card, extracted);
-                  // ── Skip irrelevant matches ──────────────────────
-                  if (score.confidence < 0.25) continue;
-                  const enriched = { ...card, ...score };
-                  const existing = mergedMap.get(key);
-                  if (!existing || enriched.confidence > existing.confidence) mergedMap.set(key, enriched);
-              }
-              //if (mergedMap.size >= 12) break;
-          }
-          //if (mergedMap.size >= 12) break;
-      }
-
-      const ranked = Array.from(mergedMap.values())
-          .sort((a, b) => b.confidence - a.confidence)
-          .slice(0, 12);
-      return { extracted, effectiveQueries, matches: ranked, bestConfidence: ranked[0]?.confidence || 0, bestConfidencePct: ranked[0]?.confidencePct || 0 };
-    }));
+    const { matchExtraction } = require("../lib/search/scanMatch");
+    const detections = await Promise.all(extractions.map((extracted) =>
+      matchExtraction(extracted, { hintedGame: game || "", search: searchCardsByGame })
+    ));
 
     const primary = detections[0] || { matches: [], effectiveQueries: [] };
 
