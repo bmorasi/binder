@@ -3,11 +3,12 @@ name: Sync Catalog
 on:
   workflow_dispatch:
     inputs:
-      games:
-        description: Comma-separated games (mtg, pokemon, lorcana, onepiece, riftbound)
+      game:
+        description: Game to sync
         required: true
-        default: riftbound
-        type: string
+        default: all
+        type: choice
+        options: [all, mtg, pokemon, lorcana, onepiece, riftbound]
   schedule:
     - cron: "0 3 1 * *"
     - cron: "40 3 1 * *"
@@ -29,7 +30,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           SCHEDULE: ${{ github.event.schedule }}
-          INPUT_GAMES: ${{ github.event.inputs.games }}
+          INPUT_GAME: ${{ github.event.inputs.game }}
         run: |
           if [ "$EVENT" = "schedule" ]; then
             case "$SCHEDULE" in
@@ -40,8 +41,10 @@ jobs:
               "40 4 1 * *") GAMES="riftbound" ;;
               *) echo "Unknown schedule: $SCHEDULE"; exit 1 ;;
             esac
+          elif [ "$INPUT_GAME" = "all" ]; then
+            GAMES="mtg,pokemon,lorcana,onepiece,riftbound"
           else
-            GAMES="$INPUT_GAMES"
+            GAMES="$INPUT_GAME"
           fi
           python3 - "$GAMES" >> "$GITHUB_OUTPUT" <<'PY'
           import json, sys
