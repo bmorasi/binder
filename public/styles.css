@@ -1411,3 +1411,13 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 /* Quantity stepper: the value takes the free space so the buttons sit at the edges. */
 .card-body .qty-stepper{justify-content:space-between}
 .card-body .qty-stepper .qty-value{flex:1;text-align:center}
+
+/* Card details on wide screens: image beside the details instead of a 500px image pushing
+   everything below the fold. Rows use margins (not gaps) so unused rows add no height. */
+@media(min-width:721px){
+  .card-details-modal{max-width:900px}
+  .card-details-content{grid-template-columns:260px minmax(0,1fr);column-gap:24px;row-gap:0}
+  .card-details-content > *{margin-bottom:14px}
+  .card-details-content > :not(.card-details-image-wrap){grid-column:2}
+  .card-details-image-wrap{grid-column:1;grid-row:1 / span 30;width:100%;align-self:start;position:sticky;top:84px}
+}
