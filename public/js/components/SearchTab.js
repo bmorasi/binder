@@ -1020,7 +1020,7 @@ function SearchTab({
                   onChange={e => setGlobalSearchQuery(e.target.value)}
                   onFocus={() => setCardAutoCompleteOpen(true)}
                   onBlur={() => setTimeout(() => setCardAutoCompleteOpen(false), 120)}
-                  placeholder="Search card name, set name, or both (e.g. Charizard Base Set)"
+                  placeholder="Search cards or sets, e.g. Charizard Base Set"
                   onKeyDown={e => {
                     if (e.key === 'Enter') {
                       e.preventDefault();

@@ -1421,3 +1421,15 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
   .card-details-content > :not(.card-details-image-wrap){grid-column:2}
   .card-details-image-wrap{grid-column:1;grid-row:1 / span 30;width:100%;align-self:start;position:sticky;top:84px}
 }
+
+/* Phones: browsing sets needs far less chrome. Language and set order share a row and sets show
+   two per row, so a screen holds several sets instead of one. */
+@media(max-width:600px){
+  .search-inline-filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .search-inline-filter-wide{grid-column:span 2}
+  .set-picker-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .set-picker-thumb{padding:8px}
+  .set-picker-body{padding:8px 10px 10px}
+  .set-picker-title{font-size:13px}
+  .search-view-title{flex:1 1 0;min-width:0}
+}
