@@ -54,6 +54,8 @@
   <div class="row">
     <button id="suspend" class="danger">Suspend</button>
     <button id="unsuspend" class="ok">Unsuspend</button>
+    <button id="makeAdmin" class="ok">Make admin</button>
+    <button id="removeAdmin" class="danger">Remove admin</button>
   </div>
 </main>
 <script>
@@ -61,20 +63,29 @@
   var $ = function (id) { return document.getElementById(id); };
   var keyInput = $('key');
   keyInput.value = sessionStorage.getItem('adminKey') || '';
+  // An admin account opens this page from the app with its session token in the URL fragment.
+  var tokenMatch = /[#&]token=([^&]+)/.exec(location.hash);
+  if (tokenMatch) {
+    sessionStorage.setItem('adminToken', decodeURIComponent(tokenMatch[1]));
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  var adminToken = sessionStorage.getItem('adminToken') || '';
 
   function say(text, isErr) { var m = $('msg'); m.textContent = text || ''; m.className = isErr ? 'err' : ''; }
 
   async function api(method, path, body) {
     var key = keyInput.value.trim();
-    if (!key) throw new Error('Enter the admin key first.');
-    sessionStorage.setItem('adminKey', key);
+    if (!key && !adminToken) throw new Error('Enter the admin key first, or open this page from an admin account.');
+    var headers = { 'Content-Type': 'application/json' };
+    if (key) { sessionStorage.setItem('adminKey', key); headers['x-admin-key'] = key; }
+    else headers.Authorization = 'Bearer ' + adminToken;
     var res = await fetch(path, {
       method: method,
-      headers: { 'Content-Type': 'application/json', 'x-admin-key': key },
+      headers: headers,
       body: body ? JSON.stringify(body) : undefined
     });
     var data = await res.json().catch(function () { return {}; });
-    if (!res.ok) throw new Error(res.status === 403 ? 'Wrong admin key (or ADMIN_KEY is not set on the server).' : (data.error || ('Request failed: ' + res.status)));
+    if (!res.ok) throw new Error(res.status === 403 ? 'Not allowed: wrong admin key, or this account is not an admin (sign in again if your session expired).' : (data.error || ('Request failed: ' + res.status)));
     return data;
   }
 
@@ -151,6 +162,16 @@
       say(okMsg + ' ' + uid);
     } catch (e) { say(e.message, true); }
   }
+  async function setAdmin(value) {
+    var uid = $('uid').value.trim();
+    if (!uid) { say('Enter a user id.', true); return; }
+    try {
+      await api('PUT', '/api/admin/users/' + encodeURIComponent(uid) + '/admin', { isAdmin: value });
+      say((value ? 'Admin rights granted to ' : 'Admin rights removed from ') + uid);
+    } catch (e) { say(e.message, true); }
+  }
+  $('makeAdmin').addEventListener('click', function () { setAdmin(true); });
+  $('removeAdmin').addEventListener('click', function () { setAdmin(false); });
   $('suspend').addEventListener('click', function () { setSuspended('/suspend', 'Suspended'); });
   $('unsuspend').addEventListener('click', function () { setSuspended('/unsuspend', 'Unsuspended'); });
 })();

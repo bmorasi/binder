@@ -7,7 +7,7 @@ const { Post, User, Friend, FriendRequest, Convention } = require("../lib/db");
 const { deleteFromR2 } = require("../lib/r2");
 const { resolveUserId } = require("../lib/auth");
 const {
-  requireAccount, requireAdmin, forgetSuspension, getBlockedIds, REPORT_HIDE_THRESHOLD,
+  requireAccount, requireAdmin, forgetSuspension, forgetAdmin, getBlockedIds, REPORT_HIDE_THRESHOLD,
 } = require("../lib/moderation");
 
 const router = Router();
@@ -94,6 +94,20 @@ async function suspend(userId, reason) {
   );
   forgetSuspension(userId);
 }
+
+// Grant or revoke admin rights. Admins cannot revoke their own, so the last admin is never lost.
+router.put("/api/admin/users/:userId/admin", requireAdmin, async (req, res) => {
+  const userId = String(req.params.userId || "").trim();
+  const isAdmin = req.body?.isAdmin === true;
+  if (!userId) return res.status(400).json({ error: "Missing userId" });
+  if (!isAdmin && req.principal?.userId === userId) {
+    return res.status(400).json({ error: "You cannot remove your own admin rights" });
+  }
+  const user = await User.findOneAndUpdate({ userId }, { $set: { isAdmin } }, { new: true });
+  if (!user) return res.status(404).json({ error: "User not found" });
+  forgetAdmin(userId);
+  res.json({ ok: true, userId, isAdmin });
+});
 
 router.post("/api/admin/users/:userId/suspend", requireAdmin, async (req, res) => {
   const userId = cleanId(req.params.userId);

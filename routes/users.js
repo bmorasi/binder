@@ -242,7 +242,7 @@ router.get("/api/users/settings", async (req, res) => {
       { new: true, upsert: true, setDefaultsOnInsert: true }
     ).lean();
 
-    res.json({ userId, settings: sanitizeUserSettings(user?.settings || {}) });
+    res.json({ userId, settings: sanitizeUserSettings(user?.settings || {}), isAdmin: user?.isAdmin === true && !req.principal?.isAnonymous });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -615,7 +615,7 @@ router.post("/api/list-logo", listLogoUpload.single("logo"), async (req, res) =>
 
 // PUT /api/admin/users/:userId/plan
 router.put("/api/admin/users/:userId/plan", async (req, res) => {
-  if (!isAdminRequest(req)) return res.status(403).json({ error: "Forbidden" });
+  if (!(await isAdminRequest(req))) return res.status(403).json({ error: "Forbidden" });
 
   const { userId } = req.params;
   const { plan } = req.body;
