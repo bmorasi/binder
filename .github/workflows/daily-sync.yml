@@ -53,8 +53,8 @@ jobs:
           games = {
             "mtg":       {"name": "MTG",       "match": "no",     "flags": ""},
             "pokemon":   {"name": "Pokémon",   "match": "no",     "flags": ""},
-            # Switch lorcana / onepiece to "yes" once a manual Match Cardmarket ids dry run looks right.
-            "lorcana":   {"name": "Lorcana",   "match": "no",     "flags": "--lenient"},
+            # Switch onepiece to "yes" once a Setup Game dry run looks right.
+            "lorcana":   {"name": "Lorcana",   "match": "yes",    "flags": "--lenient"},
             "onepiece":  {"name": "One Piece", "match": "no",     "flags": ""},
             "riftbound": {"name": "Riftbound", "match": "yes",    "flags": "--lenient"},
           }
