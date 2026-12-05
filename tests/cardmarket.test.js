@@ -36,3 +36,14 @@ test('parsePriceGuide reads Pokemon "-holo" columns as foil fields', () => {
   assert.strictEqual(map.get('7').cardmarketTrendFoil, 3.5);
   assert.strictEqual(map.get('7').cardmarketAvg7Foil, 3.2);
 });
+
+test('buildCardmarketSource falls back from sales to foil sales to the lowest listing', () => {
+  const guide = parsePriceGuide({ priceGuides: [
+    { idProduct: 1, trend: 0, avg7: null, low: 299.99, 'trend-foil': 562.52 },
+    { idProduct: 2, trend: null, low: 1540, 'low-foil': 1540 },
+    { idProduct: 3, low: 100000, 'low-foil': 100000 },
+  ] });
+  assert.deepStrictEqual([buildCardmarketSource(guide.get('1')).market, buildCardmarketSource(guide.get('1')).marketBasis], [562.52, 'trendFoil']);
+  assert.deepStrictEqual([buildCardmarketSource(guide.get('2')).market, buildCardmarketSource(guide.get('2')).marketBasis], [1540, 'low']);
+  assert.strictEqual(buildCardmarketSource(guide.get('3')), null);
+});
