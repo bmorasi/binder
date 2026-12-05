@@ -610,6 +610,33 @@ function formatDisplayCurrency(value, currency = 'usd', options = {}) {
   return `${meta.symbol}${safe.toFixed(decimals)}`;
 }
 
+// Change between the two most recent price points of a card (same source and currency as the newest one).
+// Returns { delta, pct, since } in the display currency, or null when there is no earlier point.
+function computeCardPriceChange(card, currency = 'usd', exchangeRates = null) {
+  const raw = Array.isArray(card?.priceHistory) ? card.priceHistory : [];
+  const points = raw
+    .map(e => ({ at: new Date(e?.recordedAt).getTime(), market: Number(e?.market), source: e?.source || '', currency: e?.currency || '' }))
+    .filter(e => Number.isFinite(e.at) && Number.isFinite(e.market) && e.market > 0)
+    .sort((a, b) => a.at - b.at);
+  if (points.length < 2) return null;
+  const latest = points[points.length - 1];
+  const sameSeries = points.filter(p => p.source === latest.source && p.currency === latest.currency && p.at < latest.at);
+  const prev = sameSeries[sameSeries.length - 1];
+  if (!prev || prev.market <= 0) return null;
+  const to = String(currency).toUpperCase();
+  const from = latest.currency || 'USD';
+  const delta = convertCurrencyAmount(latest.market - prev.market, from, to, exchangeRates);
+  return { delta, pct: ((latest.market - prev.market) / prev.market) * 100, since: new Date(prev.at) };
+}
+
+function formatPriceChange(change, currency = 'usd') {
+  if (!change) return '';
+  const sign = change.delta > 0 ? '+' : change.delta < 0 ? '-' : '';
+  const arrow = change.delta > 0 ? '▲' : change.delta < 0 ? '▼' : '■';
+  const pct = Math.abs(change.pct).toFixed(1);
+  return `${arrow} ${sign}${formatDisplayCurrency(Math.abs(change.delta), currency)} (${sign}${pct}%)`;
+}
+
 const GRADING_COMPANIES = ['PSA', 'BGS', 'CGC', 'SGC', 'TAG', 'GMA', 'HGA', 'Other'];
 
 function cmLink(name, game='Pokémon', setCode='') {

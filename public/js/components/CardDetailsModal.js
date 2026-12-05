@@ -607,6 +607,10 @@ function chooseBestEnrichedCard(target, results) {
     { label: 'Image', value: displayCard.imageFallbackUsed ? `Fallback (${displayCard.imageFallbackLabel || displayCard.imageLanguage || 'EN'})` : '' },
     { label: 'Foil', value: displayCard.foil ? 'Yes' : '' },
     { label: 'Market Price', value: marketPriceDisplay || providerMarketPriceDisplay },
+    { label: 'Change since last price', value: (() => {
+      const c = computeCardPriceChange(displayCard, currency, exchangeRates);
+      return c ? `${formatPriceChange(c, currency)} since ${c.since.toLocaleDateString()}` : '';
+    })() },
     { label: 'Priority', value: displayCard.priority },
     { label: 'Max Price', value: displayCard.maxPrice ? String(displayCard.maxPrice) : '' },
   ].filter(item => String(item.value || '').trim());

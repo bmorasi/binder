@@ -1375,3 +1375,7 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 .card-item:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .card-item .card-actions .icon-btn{min-width:32px;min-height:32px}
 @media (pointer:coarse){.card-item .card-actions{opacity:1}.card-item .card-actions .icon-btn{min-width:40px;min-height:40px}}
+
+.price-change{font-weight:600;white-space:nowrap}
+.price-change.up{color:#4caf82}
+.price-change.down{color:#e05c5c}

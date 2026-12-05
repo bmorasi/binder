@@ -22,12 +22,12 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
     if (!rates || !rates.USD) {
       // No rates available - return whichever raw amount matches; don't convert
       const raw = currId === 'eur' ? (totalEUR || totalUSD) : (totalUSD || totalEUR);
-      return { value: raw || 0, sym: meta.sym, dec: meta.dec };
+      return { value: Math.max(0, raw || 0), sym: meta.sym, dec: meta.dec };
     }
     const eurPerUSD     = 1 / rates.USD;          // how many EUR = 1 USD
     const totalInEUR    = totalEUR + totalUSD * eurPerUSD;
     const rate          = meta.code === 'EUR' ? 1 : (rates[meta.code] || 1);
-    return { value: totalInEUR * rate, sym: meta.sym, dec: meta.dec };
+    return { value: Math.max(0, totalInEUR * rate), sym: meta.sym, dec: meta.dec };
   }
   // In overview mode, user can toggle between collection and wishlist tabs.
   // In list mode this is fixed to 'list'.
@@ -164,7 +164,8 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
             grid:  { color: 'rgba(255,255,255,0.07)' },
           },
           y: {
-            beginAtZero: true,
+            min: 0,
+            suggestedMax: Math.max(1, ...values) * 1.1,
             ticks: {
               color: '#c0c8d8',
               font: { size: 12 },
@@ -210,6 +211,18 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
   };
 
   const displayValue = totalDisplay() || latestSnapshotDisplay();
+
+  // Change between the newest snapshot and the one before it (both in the display currency).
+  const snapshotChange = () => {
+    if (history.length < 2) return null;
+    const asValue = (s) => toDisplay(Number(s.totalUSD) || 0, Number(s.totalEUR) || 0, currency, exchangeRates);
+    const last = asValue(history[history.length - 1]);
+    const prev = asValue(history[history.length - 2]);
+    const delta = last.value - prev.value;
+    const pct = prev.value > 0 ? (delta / prev.value) * 100 : null;
+    return { delta, pct, sym: last.sym, dec: last.dec, since: new Date(history[history.length - 2].createdAt) };
+  };
+  const change = snapshotChange();
 
   // -- Tab bar (overview-only) --------------------------------------------------
   const tabBtnStyle = (active) => ({
@@ -265,6 +278,17 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
           ) : (
             <div style={{ fontSize: '14px', color: 'var(--text2, #8892a4)' }}>
               Unavailable
+            </div>
+          )}
+          {change && (
+            <div style={{
+              fontSize: '13px', fontWeight: 600, marginTop: '3px',
+              color: change.delta > 0 ? 'var(--green, #4caf82)' : change.delta < 0 ? 'var(--red, #e05c5c)' : 'var(--text2, #8892a4)',
+            }}>
+              {change.delta > 0 ? '▲' : change.delta < 0 ? '▼' : '■'}{' '}
+              {change.delta > 0 ? '+' : change.delta < 0 ? '-' : ''}{change.sym}{Math.abs(change.delta).toFixed(change.dec)}
+              {change.pct !== null && ` (${change.delta > 0 ? '+' : change.delta < 0 ? '-' : ''}${Math.abs(change.pct).toFixed(1)}%)`}
+              <span style={{ fontWeight: 400, color: 'var(--text2, #8892a4)' }}> since {change.since.toLocaleDateString()}</span>
             </div>
           )}
           {data && (
