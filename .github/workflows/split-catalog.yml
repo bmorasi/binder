@@ -18,6 +18,11 @@ on:
         default: pokemon
         type: choice
         options: [pokemon, mtg, lorcana, onepiece, riftbound]
+      only:
+        description: Optional. Comma-separated collections to copy, e.g. catalog_variants
+        required: false
+        default: ""
+        type: string
       confirm:
         description: Type DELETE to allow copy-and-delete
         required: false
@@ -27,7 +32,7 @@ on:
 jobs:
   split:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     env:
       MONGODB_URI_CATALOG: ${{ secrets.MONGODB_URI_CATALOG }}
       MONGODB_URI_CATALOG_MTG: ${{ secrets.MONGODB_URI_CATALOG_MTG }}
@@ -50,7 +55,7 @@ jobs:
         run: node scripts/split-catalog-game.js --game=${{ inputs.game }} --prod
       - name: Copy
         if: inputs.action == 'copy'
-        run: node scripts/split-catalog-game.js --game=${{ inputs.game }} --prod --copy
+        run: node scripts/split-catalog-game.js --game=${{ inputs.game }} --prod --copy ${{ inputs.only != '' && format('--only={0}', inputs.only) || '' }}
       - name: Copy and delete from the shared database
         if: inputs.action == 'copy-and-delete' && inputs.confirm == 'DELETE'
         run: node scripts/split-catalog-game.js --game=${{ inputs.game }} --prod --copy --delete-source
