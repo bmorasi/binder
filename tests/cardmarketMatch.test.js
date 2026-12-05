@@ -151,3 +151,22 @@ test('matchByNameAndSet lenient never gives a signature or alt art the base list
   const cards = [{ setKey: 's', number: '1', name: 'Ahri Inquisitive (Signature)', variants: [{ variantKey: 'a' }] }];
   assert.deepStrictEqual(m.matchByNameAndSet(cards, products, { lenient: true }).matches, [{ variantKey: 'a', idProduct: '9' }]);
 });
+
+test('matchByNameAndSet matches promo sets against the expansions no set claimed', () => {
+  const products = [
+    { idProduct: 1, idExpansion: 100, name: 'Annie Fiery' }, { idProduct: 2, idExpansion: 100, name: 'Ahri Charmer' },
+    { idProduct: 3, idExpansion: 100, name: 'Teemo Scout' },
+    { idProduct: 50, idExpansion: 900, name: 'Annie Fiery' },
+  ];
+  const cards = [
+    { setKey: 'main', number: '1', name: 'Annie Fiery', variants: [{ variantKey: 'm1' }] },
+    { setKey: 'main', number: '2', name: 'Ahri Charmer', variants: [{ variantKey: 'm2' }] },
+    { setKey: 'main', number: '3', name: 'Teemo Scout', variants: [{ variantKey: 'm3' }] },
+    { setKey: 'promo', number: '1', name: 'Annie Fiery', variants: [{ variantKey: 'p1' }] },
+    { setKey: 'promo', number: '2', name: 'Mystery Card', variants: [{ variantKey: 'p2' }] },
+    { setKey: 'promo', number: '3', name: 'Other Mystery', variants: [{ variantKey: 'p3' }] },
+  ];
+  const { matches, unmatched } = m.matchByNameAndSet(cards, products);
+  assert.deepStrictEqual(Object.fromEntries(matches.map((x) => [x.variantKey, x.idProduct])), { m1: '1', m2: '2', m3: '3', p1: '50' });
+  assert.deepStrictEqual(unmatched.map((u) => u.name).sort(), ['Mystery Card', 'Other Mystery']);
+});

@@ -98,6 +98,13 @@ async function main() {
       console.log('  -', JSON.stringify(u));
     }
 
+    // Full list of what is left, for review (Actions run page), so a name-to-id mapping can be made.
+    if (process.env.GITHUB_STEP_SUMMARY && result.unmatched.length) {
+      const rows = result.unmatched.slice(0, 400).map((u) => `| ${String(u.setKey || u.number || '').replace(/\|/g, '/')} | ${String(u.name || '').replace(/\|/g, '/')} | ${String(u.reason).replace(/\|/g, '/')} |`);
+      const md = [`### ${game}: ${result.unmatched.length} unmatched`, '', '| Set | Card | Reason |', '| --- | --- | --- |', ...rows, ''].join('\n');
+      try { require('fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + '\n'); } catch (_err) { /* best effort */ }
+    }
+
     if (!write) { console.log('Dry run: nothing written. Add --write to store ids.'); return; }
     const ops = result.matches.map((m) => ({
       updateOne: { filter: { game, variantKey: m.variantKey }, update: { $set: { 'providerVariantIds.cardmarketId': m.idProduct } } },
