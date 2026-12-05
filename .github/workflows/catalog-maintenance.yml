@@ -11,7 +11,7 @@ on:
         required: true
         default: categorize
         type: choice
-        options: [categorize]
+        options: [categorize]  # version categories + set types
       game:
         description: Game
         required: true

@@ -399,6 +399,7 @@ async function loadCatalogSets({ game = "", lang = "EN", sort = "code", query = 
       setKey: 1,
       setCode: 1,
       setName: 1,
+      setType: 1,
       setLogo: 1,
       releaseDate: 1,
     }).lean();
@@ -422,6 +423,7 @@ async function loadCatalogSets({ game = "", lang = "EN", sort = "code", query = 
       setKey: 1,
       setCode: 1,
       setName: 1,
+      setType: 1,
       setLogo: 1,
       releaseDate: 1,
     }).lean();
@@ -505,6 +507,7 @@ async function loadCatalogSets({ game = "", lang = "EN", sort = "code", query = 
       name: String(setDoc.setName || ""),          // localised name
       englishName: String(englishName),            // English name
       code: String(setDoc.setCode || ""),
+      setType: String(setDoc.setType || ""),
       iconUrl: String(setDoc.setLogo || ""),
       releaseDate: firstNonEmpty(
         formatReleaseDate(setDoc.releaseDate),
