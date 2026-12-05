@@ -100,3 +100,18 @@ test('matchByNameAndSet lenient pairs the base card with the lowest listing id',
   assert.strictEqual(m.matchByNameAndSet(cards, products).matches.length, 0);
   assert.deepStrictEqual(m.matchByNameAndSet(cards, products, { lenient: true }).matches, [{ variantKey: 'a', idProduct: '4' }]);
 });
+
+test('matchByNameAndSet accepts a name that is the Cardmarket name minus a prefix', () => {
+  const products = [
+    { idProduct: 1, idExpansion: 1, name: 'Renekton, Butcher of the Sands' },
+    { idProduct: 2, idExpansion: 1, name: 'Nasus, Curator of the Sands' },
+    { idProduct: 3, idExpansion: 1, name: 'Elsa Snow Queen' },
+  ];
+  const cards = [
+    { setKey: 's', number: '1', name: 'Butcher of the Sands', variants: [{ variantKey: 'a' }] },
+    { setKey: 's', number: '2', name: 'Curator of the Sands', variants: [{ variantKey: 'b' }] },
+    { setKey: 's', number: '3', name: 'Elsa Snow Queen', variants: [{ variantKey: 'c' }] },
+  ];
+  const { matches } = m.matchByNameAndSet(cards, products);
+  assert.deepStrictEqual(Object.fromEntries(matches.map((x) => [x.variantKey, x.idProduct])), { a: '1', b: '2', c: '3' });
+});
