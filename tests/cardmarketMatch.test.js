@@ -128,8 +128,26 @@ test('matchByNameAndSet lines versions up base < alt art < overnumbered < signat
   assert.deepStrictEqual(Object.fromEntries(matches.map((x) => [x.variantKey, x.idProduct])), { base: '10', alt: '20', over: '30', sig: '40' });
 });
 
+test('matchByNameAndSet lenient pairs base with the lowest id and signature with the highest', () => {
+  const products = [30, 10, 20].map((id) => ({ idProduct: id, idExpansion: 1, name: 'Kai Sa' }));
+  const cards = [
+    { setKey: 's', number: '299', name: 'Kai Sa (Signature)', variants: [{ variantKey: 'sig' }] },
+    { setKey: 's', number: '40', name: 'Kai Sa', variants: [{ variantKey: 'base' }] },
+  ];
+  const { matches } = m.matchByNameAndSet(cards, products, { lenient: true });
+  assert.deepStrictEqual(Object.fromEntries(matches.map((x) => [x.variantKey, x.idProduct])), { base: '10', sig: '30' });
+});
+
+test('matchByNameAndSet lenient gives a lone alt art the higher of two listings, but never the base listing', () => {
+  const two = [{ idProduct: 4, idExpansion: 1, name: 'Sett Kingpin' }, { idProduct: 9, idExpansion: 1, name: 'Sett Kingpin' }];
+  const alt = [{ setKey: 's', number: '1', name: 'Sett Kingpin (Alternate Art)', variants: [{ variantKey: 'a' }] }];
+  assert.deepStrictEqual(m.matchByNameAndSet(alt, two, { lenient: true }).matches, [{ variantKey: 'a', idProduct: '9' }]);
+  const three = [...two, { idProduct: 12, idExpansion: 1, name: 'Sett Kingpin' }];
+  assert.strictEqual(m.matchByNameAndSet(alt, three, { lenient: true }).matches.length, 0);
+});
+
 test('matchByNameAndSet lenient never gives a signature or alt art the base listing', () => {
   const products = [{ idProduct: 4, idExpansion: 1, name: 'Ahri Inquisitive' }, { idProduct: 9, idExpansion: 1, name: 'Ahri Inquisitive' }];
   const cards = [{ setKey: 's', number: '1', name: 'Ahri Inquisitive (Signature)', variants: [{ variantKey: 'a' }] }];
-  assert.strictEqual(m.matchByNameAndSet(cards, products, { lenient: true }).matches.length, 0);
+  assert.deepStrictEqual(m.matchByNameAndSet(cards, products, { lenient: true }).matches, [{ variantKey: 'a', idProduct: '9' }]);
 });
