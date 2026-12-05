@@ -286,21 +286,28 @@ async function fetchJson(url, retries = 3) {
 
 async function buildMtgPriceMap() {
   console.log('[mtg] Fetching Scryfall bulk-data index...');
+  const downloadUrlOf = (e) => {
+    if (!e || typeof e !== 'object') return '';
+    for (const k of ['download_uri', 'download_url', 'downloadUri', 'url']) {
+      if (typeof e[k] === 'string' && /^https?:/.test(e[k])) return e[k];
+    }
+    return Object.values(e).find(v => typeof v === 'string' && /^https?:\/\/.+\.json$/.test(v)) || '';
+  };
   let entry = null;
   try {
     const index = await fetchJson('https://api.scryfall.com/bulk-data');
-    entry = (index.data || []).find(e => e.type === 'default_cards');
-    if (!entry?.download_uri) {
-      console.warn(`[mtg] bulk-data index had no default_cards entry (keys: ${Object.keys(index || {}).join(',')}, types: ${(index.data || []).map(e => e.type).join(',')}); trying direct endpoint`);
-      entry = null;
-    }
+    const found = (index.data || []).find(e => e.type === 'default_cards');
+    if (downloadUrlOf(found)) entry = found;
+    else console.warn(`[mtg] index entry unusable; entry keys: ${found ? Object.keys(found).join(',') : '(none)'}; trying direct endpoint`);
   } catch (err) {
     console.warn(`[mtg] bulk-data index failed (${err.message}); trying direct endpoint`);
   }
   if (!entry) {
-    entry = await fetchJson('https://api.scryfall.com/bulk-data/default-cards');
+    const direct = await fetchJson('https://api.scryfall.com/bulk-data/default-cards');
+    if (!downloadUrlOf(direct)) throw new Error(`[mtg] no bulk download URL (direct endpoint keys: ${Object.keys(direct || {}).join(',')})`);
+    entry = direct;
   }
-  if (!entry?.download_uri) throw new Error('[mtg] default_cards bulk entry not found');
+  entry = { ...entry, download_uri: downloadUrlOf(entry) };
 
   const tmpFile = path.join(__dirname, '../data/scryfall-prices-bulk.json');
   console.log(`[mtg] Downloading bulk card file to ${tmpFile}...`);
