@@ -14,7 +14,7 @@ on:
         default: false
         type: boolean
       lenient:
-        description: Also match base art when listing counts differ (One Piece)
+        description: Also match the base card when Cardmarket lists extra versions
         required: false
         default: false
         type: boolean
