@@ -1,0 +1,76 @@
+name: Setup Game
+
+# One click for a game that needs (re)building: catalog -> Cardmarket id matching -> prices.
+# Run it with write=false first to review the match report in the step summary, then again with write=true.
+# With write=false the prices step is skipped, since prices rely on the stored Cardmarket ids.
+
+on:
+  workflow_dispatch:
+    inputs:
+      game:
+        description: Game to set up
+        required: true
+        default: lorcana
+        type: choice
+        options: [lorcana, onepiece, riftbound]
+      catalog:
+        description: Re-sync the catalog first
+        required: true
+        default: true
+        type: boolean
+      write:
+        description: Store Cardmarket ids and sync prices (off = dry run of the matching only)
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    name: setup (${{ github.event.inputs.game }})
+    concurrency:
+      group: daily-sync-${{ github.event.inputs.game }}
+      cancel-in-progress: false
+    env:
+      MONGODB_URI_CATALOG: ${{ secrets.MONGODB_URI_CATALOG }}
+      MONGODB_URI_CATALOG_MTG: ${{ secrets.MONGODB_URI_CATALOG_MTG }}
+      MONGODB_URI_CATALOG_POKEMON: ${{ secrets.MONGODB_URI_CATALOG_POKEMON }}
+      MONGODB_URI_CATALOG_LORCANA: ${{ secrets.MONGODB_URI_CATALOG_LORCANA }}
+      MONGODB_URI_CATALOG_ONEPIECE: ${{ secrets.MONGODB_URI_CATALOG_ONEPIECE }}
+      MONGODB_URI_CATALOG_RIFTBOUND: ${{ secrets.MONGODB_URI_CATALOG_RIFTBOUND }}
+      CATALOG_PER_GAME: ${{ vars.CATALOG_PER_GAME }}
+      GAME: ${{ github.event.inputs.game }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+
+      - name: Sync catalog
+        if: ${{ github.event.inputs.catalog == 'true' }}
+        run: |
+          case "$GAME" in
+            lorcana) NAME="Lorcana" ;;
+            onepiece) NAME="One Piece" ;;
+            riftbound) NAME="Riftbound" ;;
+          esac
+          node scripts/sync-catalog.js --prod --games="$NAME" --max-sets-per-game=0 --max-cards-per-set=0
+
+      - name: Match Cardmarket ids
+        if: ${{ !cancelled() }}
+        env:
+          WRITE: ${{ github.event.inputs.write }}
+        run: |
+          ARGS="--game=$GAME --prod --lenient"
+          if [ "$WRITE" = "true" ]; then ARGS="$ARGS --write"; fi
+          node scripts/match-cardmarket.js $ARGS
+
+      - name: Sync prices
+        if: ${{ !cancelled() && github.event.inputs.write == 'true' }}
+        run: node scripts/sync-prices.js --prod --games="$GAME"
