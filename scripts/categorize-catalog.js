@@ -1,12 +1,13 @@
 // Sets the standard version category (lib/catalogCategories.js) and the matching
-// displayOrder on existing catalog variants, without a full catalog re-sync.
+// displayOrder on existing catalog variants, and the set type on catalog sets,
+// without a full catalog re-sync.
 //   node scripts/categorize-catalog.js --games=onepiece,riftbound [--prod] [--write]
 // Default is a dry run that prints, per game, how each raw art version is categorised,
 // so the rules can be checked before anything is stored.
 require('dotenv').config();
 const mongoose = require('mongoose');
 const { resolveCatalogUri, KNOWN_GAMES } = require('../lib/catalogUri');
-const { classifyVariant, categoryOrder, CATEGORIES } = require('../lib/catalogCategories');
+const { classifyVariant, categoryOrder, CATEGORIES, classifySet, SET_TYPES } = require('../lib/catalogCategories');
 
 function arg(name, fallback = '') {
   const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
@@ -65,7 +66,33 @@ async function runGame(game, { prod, write }) {
       ...labels.slice(0, 300).map(([k, n]) => `| ${n} | ${k.replace(/\|/g, '/')} |`), '', '</details>', '',
     ].join('\n'));
 
-    if (!write) { console.log(`[${game}] dry run: ${ops.length} variants would change.`); return; }
+    // Set types. MTG uses Scryfall's set_type, which only the catalog sync has: keep what it stored.
+    const sets = await db.collection('catalog_sets').find({ game }, { projection: { setKey: 1, setCode: 1, setName: 1, setType: 1 } }).toArray();
+    const setCounts = Object.fromEntries(SET_TYPES.map((t) => [t, 0]));
+    const setRows = [];
+    const setOps = [];
+    for (const set of sets) {
+      const setType = game === 'mtg' && set.setType ? set.setType : classifySet({ game, setCode: set.setCode, setName: set.setName });
+      setCounts[setType] = (setCounts[setType] || 0) + 1;
+      setRows.push(`| ${setType} | ${String(set.setCode || '').replace(/\|/g, '/')} | ${String(set.setName || '').replace(/\|/g, '/')} |`);
+      if (set.setType !== setType) setOps.push({ updateOne: { filter: { game, setKey: set.setKey }, update: { $set: { setType } } } });
+    }
+    console.log(`[${game}] ${sets.length} sets:`, JSON.stringify(setCounts));
+    for (const type of SET_TYPES.filter((t) => t !== 'main')) {
+      const names = sets.filter((x) => (game === 'mtg' && x.setType ? x.setType : classifySet({ game, setCode: x.setCode, setName: x.setName })) === type).map((x) => `${x.setCode} ${x.setName}`);
+      if (names.length) console.log(`  ${type}: ${names.slice(0, 40).join(' | ')}${names.length > 40 ? ` ... +${names.length - 40}` : ''}`);
+    }
+    summary([
+      `### ${game}: ${sets.length} sets, ${setOps.length} to update`, '',
+      '| Type | Sets |', '| --- | --- |', ...Object.entries(setCounts).map(([t, n]) => `| ${t} | ${n} |`), '',
+      '<details><summary>Sets</summary>', '', '| Type | Code | Name |', '| --- | --- | --- |', ...setRows.sort(), '', '</details>', '',
+    ].join('\n'));
+
+    if (!write) { console.log(`[${game}] dry run: ${ops.length} variants and ${setOps.length} sets would change.`); return; }
+    if (setOps.length) {
+      const out = await db.collection('catalog_sets').bulkWrite(setOps, { ordered: false });
+      console.log(`[${game}] wrote setType to ${out.modifiedCount} sets.`);
+    }
     let modified = 0;
     for (let i = 0; i < ops.length; i += 500) {
       const out = await db.collection('catalog_variants').bulkWrite(ops.slice(i, i + 500), { ordered: false });

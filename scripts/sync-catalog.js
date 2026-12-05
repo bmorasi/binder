@@ -7,7 +7,7 @@
 //   node scripts/sync-catalog.js --prod --games="One Piece"  (targets MONGODB_URI_CATALOG)
 
 require("dotenv").config();
-const { classifyVariant, categoryOrder } = require("../lib/catalogCategories");
+const { classifyVariant, categoryOrder, classifySet } = require("../lib/catalogCategories");
 const { resolveCatalogUri } = require('../lib/catalogUri');
 const mongoose = require("mongoose");
 const {
@@ -211,6 +211,7 @@ function normalizeCatalogCard(rawCard) {
     canonicalName: rawCard.canonicalName || rawCard.name,
     set: rawCard.setName,
     setCode: rawCard.setCode,
+    setType: rawCard.setType || "",
     game: rawCard.game,
     language: rawCard.language,
     foil: false,
@@ -321,6 +322,7 @@ function buildSetDoc(card, keys) {
     setKey: `${keys.game}:${String(card.setCode || card.set || "unknown").toLowerCase()}`,
     setCode: String(card.setCode || "").trim(),
     setName: resolvedSetName,
+    setType: classifySet({ game: keys.game, setCode: card.setCode, setName: resolvedSetName, sourceType: card.setType }),
     releaseDate: card.releaseDate ? new Date(card.releaseDate) : undefined,
     setLogo: String(card.setLogo || "").trim(),
     languageAvailability: keys.language ? [keys.language] : [],
@@ -551,6 +553,7 @@ async function buildUpsertOperations(rawCard, writeCache = null) {
         game: setDoc.game,
         setCode: setDoc.setCode,
         setName: setDoc.setName,
+        setType: setDoc.setType,
         providerSetIds: setDoc.providerSetIds,
         ...(setDoc.setLogo ? { setLogo: setDoc.setLogo } : {}),
       } : {}),
