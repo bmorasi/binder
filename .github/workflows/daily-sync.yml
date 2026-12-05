@@ -1,0 +1,112 @@
+name: Daily Sync
+
+# One pipeline per game, every day: (weekly) catalog -> Cardmarket ids -> prices.
+# A failing step does not stop the later ones, but the job still fails so it shows red.
+# The individual Sync Catalog / Match Cardmarket ids / Sync Prices workflows stay available for manual runs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      game:
+        description: Game to sync
+        required: true
+        default: all
+        type: choice
+        options: [all, mtg, pokemon, lorcana, onepiece, riftbound]
+      catalog:
+        description: Catalog sync (auto = Mondays on the schedule, skipped on manual runs)
+        required: true
+        default: auto
+        type: choice
+        options: [auto, always, skip]
+  schedule:
+    - cron: "17 4 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      catalog: ${{ steps.plan.outputs.catalog }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_GAME: ${{ github.event.inputs.game }}
+          INPUT_CATALOG: ${{ github.event.inputs.catalog }}
+        run: |
+          if [ "$EVENT" = "schedule" ]; then
+            GAME=all
+            if [ "$(date -u +%u)" = "1" ]; then CATALOG=yes; else CATALOG=no; fi
+          else
+            GAME="$INPUT_GAME"
+            if [ "$INPUT_CATALOG" = "always" ]; then CATALOG=yes; else CATALOG=no; fi
+          fi
+          echo "catalog=$CATALOG" >> "$GITHUB_OUTPUT"
+          python3 - "$GAME" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, sys
+          # key -> script name, Cardmarket id matching (none / name / number) and its extra flags
+          games = {
+            "mtg":       {"name": "MTG",       "match": "no",     "flags": ""},
+            "pokemon":   {"name": "Pokémon",   "match": "no",     "flags": ""},
+            # Switch lorcana / onepiece to "yes" once a manual Match Cardmarket ids dry run looks right.
+            "lorcana":   {"name": "Lorcana",   "match": "no",     "flags": "--lenient"},
+            "onepiece":  {"name": "One Piece", "match": "no",     "flags": ""},
+            "riftbound": {"name": "Riftbound", "match": "yes",    "flags": "--lenient"},
+          }
+          pick = list(games) if sys.argv[1] == "all" else [sys.argv[1]]
+          print("matrix=" + json.dumps({"include": [dict(game=g, **games[g]) for g in pick if g in games]}))
+          PY
+
+  sync:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    name: sync (${{ matrix.game }})
+    # One run per game at a time, shared with the manual workflows' group names.
+    concurrency:
+      group: daily-sync-${{ matrix.game }}
+      cancel-in-progress: false
+    env:
+      MONGODB_URI_CATALOG: ${{ secrets.MONGODB_URI_CATALOG }}
+      MONGODB_URI_CATALOG_MTG: ${{ secrets.MONGODB_URI_CATALOG_MTG }}
+      MONGODB_URI_CATALOG_POKEMON: ${{ secrets.MONGODB_URI_CATALOG_POKEMON }}
+      MONGODB_URI_CATALOG_LORCANA: ${{ secrets.MONGODB_URI_CATALOG_LORCANA }}
+      MONGODB_URI_CATALOG_ONEPIECE: ${{ secrets.MONGODB_URI_CATALOG_ONEPIECE }}
+      MONGODB_URI_CATALOG_RIFTBOUND: ${{ secrets.MONGODB_URI_CATALOG_RIFTBOUND }}
+      CATALOG_PER_GAME: ${{ vars.CATALOG_PER_GAME }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - run: npm ci
+
+      - name: Sync catalog
+        if: ${{ needs.plan.outputs.catalog == 'yes' }}
+        env:
+          NAME: ${{ matrix.name }}
+        run: node scripts/sync-catalog.js --prod --games="$NAME" --max-sets-per-game=0 --max-cards-per-set=0
+
+      - name: Match Cardmarket ids
+        if: ${{ !cancelled() && matrix.match == 'yes' }}
+        env:
+          GAME: ${{ matrix.game }}
+          FLAGS: ${{ matrix.flags }}
+        run: node scripts/match-cardmarket.js --game="$GAME" --prod --write $FLAGS
+
+      - name: Sync prices
+        if: ${{ !cancelled() }}
+        env:
+          GAME: ${{ matrix.game }}
+        run: node scripts/sync-prices.js --prod --games="$GAME"

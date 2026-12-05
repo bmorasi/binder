@@ -9,8 +9,6 @@ on:
         default: all
         type: choice
         options: [all, mtg, pokemon, onepiece, lorcana, riftbound]
-  schedule:
-    - cron: "30 5 * * *"
 
 permissions:
   contents: read
@@ -28,7 +26,7 @@ jobs:
           INPUT_GAME: ${{ github.event.inputs.game }}
         run: |
           ALL="mtg,pokemon,onepiece,lorcana,riftbound"
-          if [ "$EVENT" = "schedule" ]; then GAMES="$ALL"; elif [ "$INPUT_GAME" = "all" ]; then GAMES="$ALL"; else GAMES="$INPUT_GAME"; fi
+          if [ "$INPUT_GAME" = "all" ]; then GAMES="$ALL"; else GAMES="$INPUT_GAME"; fi
           python3 - "$GAMES" >> "$GITHUB_OUTPUT" <<'PY'
           import json, sys
           games = [g.strip().lower() for g in sys.argv[1].split(',') if g.strip()]
@@ -46,7 +44,7 @@ jobs:
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     # Never run two syncs of the same game at once.
     concurrency:
-      group: sync-prices-${{ matrix.game }}
+      group: daily-sync-${{ matrix.game }}
       cancel-in-progress: false
     name: sync-prices (${{ matrix.game }})
     env:
