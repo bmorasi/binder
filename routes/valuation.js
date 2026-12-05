@@ -9,7 +9,8 @@ const {
 const { findTcgplayerMarketPrice } = require("../lib/tcgplayer");
 const { toCatalogGameKey } = require("../lib/catalogKeys");
 const { getCatalogModels } = require("../lib/catalogStore");
-const { pickVariantPrice, normalizePriceSource } = require("../lib/priceSource");
+const { pickVariantPrice, normalizePriceSource, currentPriceSource } = require("../lib/priceSource");
+const { loadPokemonProviderPriceSources } = require("../lib/search/pokemonPrices");
 
 // Older snapshots have no priceSource and count as "auto".
 function priceSourceFilter(source) {
@@ -61,6 +62,43 @@ function parseVariantTagFromApiId(apiId) {
 function extractVariantMarketPrice(variant) {
   const hit = pickVariantPrice(variant);
   return hit ? { price: hit.price, currency: hit.currency } : null;
+}
+
+// ── Live price fallback ───────────────────────────────────────────────────────
+// Used when the catalog has no synced price yet (for example a brand-new set).
+// Mirrors what the card details modal shows. Cached so a refresh does not re-hit TCGdex.
+const livePriceCache = new Map();
+const LIVE_PRICE_TTL_MS = 60 * 60 * 1000;
+
+function pickLiveSourcePrice(live, preferred) {
+  const cm = live?.cardmarket?.variants?.normal || null;
+  const cmPrice = cm ? Number(cm.trend ?? cm.avg7 ?? cm.avg1 ?? cm.avg ?? cm.avg30 ?? cm.low ?? cm.market) : NaN;
+  const tcg = live?.tcgplayer?.variants?.normal || null;
+  const tcgPrice = tcg ? Number(tcg.market) : NaN;
+  const options = {
+    cardmarket: Number.isFinite(cmPrice) && cmPrice > 0 ? { price: cmPrice, currency: "EUR" } : null,
+    tcgplayer: Number.isFinite(tcgPrice) && tcgPrice > 0 ? { price: tcgPrice, currency: "USD" } : null,
+  };
+  if (preferred !== "auto" && options[preferred]) return options[preferred];
+  return options.cardmarket || options.tcgplayer || null;
+}
+
+async function lookupLivePrice(card) {
+  if (toCatalogGameKey(card.game) !== "pokemon") return null;
+  const apiId = String(card.apiId || "").trim();
+  if (!apiId) return null;
+  const language = String(card.language || "EN").toUpperCase();
+  const cacheKey = `${apiId}|${language}`;
+  const hit = livePriceCache.get(cacheKey);
+  let live;
+  if (hit && hit.expiresAt > Date.now()) {
+    live = hit.value;
+  } else {
+    live = await loadPokemonProviderPriceSources({ apiId, language }).catch(() => null);
+    livePriceCache.set(cacheKey, { value: live, expiresAt: Date.now() + LIVE_PRICE_TTL_MS });
+    if (livePriceCache.size > 2000) livePriceCache.delete(livePriceCache.keys().next().value);
+  }
+  return pickLiveSourcePrice(live, currentPriceSource());
 }
 
 // ── Database price lookup ─────────────────────────────────────────────────────
@@ -193,8 +231,10 @@ router.get("/api/collection-value", async (req, res) => {
     }
 
     const uniqueList = Array.from(uniqueCards.values()).slice(0, 500);
+    let liveBudget = 60; // cap live provider lookups per request; results are cached for an hour
     const priceTasks = uniqueList.map(card => async () => {
-      const result = await lookupCatalogVariantPrice(card);
+      let result = await lookupCatalogVariantPrice(card);
+      if (result?.miss && liveBudget-- > 0) result = (await lookupLivePrice(card)) || result;
       return { key: `${card.game}|${card.apiId || card.name}`, result };
     });
     const priceResults = await pLimit(priceTasks, 10);
@@ -371,3 +411,4 @@ router.get("/api/tcgplayer/market-price", async (req, res) => {
 });
 
 module.exports = router;
+module.exports.pickLiveSourcePrice = pickLiveSourcePrice;

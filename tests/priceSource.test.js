@@ -36,3 +36,16 @@ test('uses priceStatus when it names the chosen source and sources are empty', (
   const v = { priceStatus: { market: 3, currency: 'EUR', source: 'cardmarket' } };
   assert.strictEqual(pickVariantPrice(v, 'cardmarket').price, 3);
 });
+
+test('pickLiveSourcePrice honours the chosen source and falls back', () => {
+  process.env.MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:1/x';
+  const { pickLiveSourcePrice } = require('../routes/valuation');
+  const live = {
+    cardmarket: { variants: { normal: { trend: 31.18, avg7: 34.59 } } },
+    tcgplayer: { variants: { normal: { market: 40 } } },
+  };
+  assert.deepStrictEqual(pickLiveSourcePrice(live, 'auto'), { price: 31.18, currency: 'EUR' });
+  assert.deepStrictEqual(pickLiveSourcePrice(live, 'tcgplayer'), { price: 40, currency: 'USD' });
+  assert.deepStrictEqual(pickLiveSourcePrice({ tcgplayer: live.tcgplayer }, 'cardmarket'), { price: 40, currency: 'USD' });
+  assert.strictEqual(pickLiveSourcePrice(null, 'auto'), null);
+});
