@@ -286,8 +286,20 @@ async function fetchJson(url, retries = 3) {
 
 async function buildMtgPriceMap() {
   console.log('[mtg] Fetching Scryfall bulk-data index...');
-  const index = await fetchJson('https://api.scryfall.com/bulk-data');
-  const entry = (index.data || []).find(e => e.type === 'default_cards');
+  let entry = null;
+  try {
+    const index = await fetchJson('https://api.scryfall.com/bulk-data');
+    entry = (index.data || []).find(e => e.type === 'default_cards');
+    if (!entry?.download_uri) {
+      console.warn(`[mtg] bulk-data index had no default_cards entry (keys: ${Object.keys(index || {}).join(',')}, types: ${(index.data || []).map(e => e.type).join(',')}); trying direct endpoint`);
+      entry = null;
+    }
+  } catch (err) {
+    console.warn(`[mtg] bulk-data index failed (${err.message}); trying direct endpoint`);
+  }
+  if (!entry) {
+    entry = await fetchJson('https://api.scryfall.com/bulk-data/default-cards');
+  }
   if (!entry?.download_uri) throw new Error('[mtg] default_cards bulk entry not found');
 
   const tmpFile = path.join(__dirname, '../data/scryfall-prices-bulk.json');
@@ -1104,6 +1116,7 @@ async function run() {
       }
 
       console.log(`\nProcessing ${game}...`);
+      try {
       const db = await dbFor(game);
       let priceMap = new Map();
 
@@ -1150,6 +1163,11 @@ async function run() {
 
       if (!config.dryRun) {
         await syncGamePrices(db, game, priceMap, config, stats);
+      }
+      } catch (err) {
+        // One game failing must not abort the others; the run still exits non-zero.
+        console.error(`[${game}] price sync failed: ${err.message || err}`);
+        stats.errors += 1;
       }
     }));
   } finally {
