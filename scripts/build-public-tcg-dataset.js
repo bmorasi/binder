@@ -740,6 +740,18 @@ async function collectPokemon(maxSets, maxCards, config = {}) {
   return { sets: allSets, cards: allCards };
 }
 
+// lorcana-api.com: `Set_Num` is the set's ordinal (same for every card in the set), so the
+// card number comes from `Card_Num` and the unique id from `Card_ID`.
+function lorcanaCardNumber(c = {}) {
+  return String(c.Card_Num ?? c.card_num ?? c.Number ?? c.number ?? '').trim();
+}
+function lorcanaCardId(c = {}, setCode = '') {
+  const direct = String(c.Card_ID || c.card_id || c.id || '').trim();
+  if (direct) return direct;
+  const num = lorcanaCardNumber(c);
+  return num ? `${setCode}-${num}` : '';
+}
+
 async function collectLorcana(maxSets, maxCards, config = {}) {
   const setsData = await fetchJson('https://api.lorcana-api.com/bulk/sets');
   const setOffset = Math.max(0, Number(config.setOffset) || 0);
@@ -768,7 +780,9 @@ async function collectLorcana(maxSets, maxCards, config = {}) {
       if (cardSetCode !== setCode) continue;
       if (setCount >= perSetLimit) break;
       cards.push(normalizeCard({
-        id: String(c.Set_Num || c.id || ''),
+        id: lorcanaCardId(c, setCode),
+        number: lorcanaCardNumber(c),
+        localId: lorcanaCardNumber(c),
         name: c.Name,
         canonicalName: c.Name,
         setName: c.Set_Name,
