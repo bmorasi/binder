@@ -7,6 +7,7 @@
 //   node scripts/sync-catalog.js --prod --games="One Piece"  (targets MONGODB_URI_CATALOG)
 
 require("dotenv").config();
+const { classifyVariant, categoryOrder } = require("../lib/catalogCategories");
 const { resolveCatalogUri } = require('../lib/catalogUri');
 const mongoose = require("mongoose");
 const {
@@ -411,6 +412,13 @@ function buildVariantDoc(card, keys) {
     ? card.artVariant.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
     : "v1";
   const imageOverride = card.imageUrl ? { normal: String(card.imageUrl).trim() } : undefined;
+  const category = classifyVariant({
+    game: keys.game,
+    name: card.name,
+    artVersion: normalizedArtVersion,
+    rarity: card.rarity,
+    number: card.localId || card.number || keys.number,
+  });
   const initialMarket = toPositiveNumber(card.marketPrice);
   const initialCurrency = String(card.marketPriceCurrency || '').trim().toUpperCase();
   const initialSource = String(card.marketPriceSource || (keys.game === 'riftbound' ? 'riftcodex' : 'catalog')).trim().toLowerCase();
@@ -425,7 +433,8 @@ function buildVariantDoc(card, keys) {
     artVersion: normalizedArtVersion,
     artVariantLabel: String(card.artVariant || "").trim(),
     variantLabel: [langUpper, card.foil ? "Foil" : "Normal", card.artVariant || ""].filter(Boolean).join(" "),
-    displayOrder: 10,
+    category,
+    displayOrder: categoryOrder(category),
     imageOverride,
     price: initialMarket ? {
       sources: {
@@ -644,6 +653,7 @@ async function buildUpsertOperations(rawCard, writeCache = null) {
           artVersion: variantDoc.artVersion,
           artVariantLabel: variantDoc.artVariantLabel,
           variantLabel: variantDoc.variantLabel,
+          category: variantDoc.category,
           displayOrder: variantDoc.displayOrder,
           imageOverride: variantDoc.imageOverride,
         }),
