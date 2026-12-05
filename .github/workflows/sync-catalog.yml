@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       games:
-        description: Comma-separated games list
+        description: Comma-separated games (mtg, pokemon, lorcana, onepiece, riftbound)
         required: true
-        default: MTG
+        default: riftbound
         type: string
   schedule:
     - cron: "0 3 1 * *"
@@ -15,10 +15,56 @@ on:
     - cron: "20 4 1 * *"
     - cron: "40 4 1 * *"
 
+permissions:
+  contents: read
+
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          INPUT_GAMES: ${{ github.event.inputs.games }}
+        run: |
+          if [ "$EVENT" = "schedule" ]; then
+            case "$SCHEDULE" in
+              "0 3 1 * *") GAMES="mtg" ;;
+              "40 3 1 * *") GAMES="pokemon" ;;
+              "0 4 1 * *") GAMES="lorcana" ;;
+              "20 4 1 * *") GAMES="onepiece" ;;
+              "40 4 1 * *") GAMES="riftbound" ;;
+              *) echo "Unknown schedule: $SCHEDULE"; exit 1 ;;
+            esac
+          else
+            GAMES="$INPUT_GAMES"
+          fi
+          python3 - "$GAMES" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, sys
+          # matrix key -> name the script expects
+          names = {"mtg": "MTG", "pokemon": "Pokémon", "lorcana": "Lorcana", "onepiece": "One Piece", "riftbound": "Riftbound"}
+          norm = lambda g: g.strip().lower().replace(" ", "").replace("é", "e")
+          games = [norm(g) for g in sys.argv[1].split(",") if g.strip()]
+          games = [g for g in dict.fromkeys(games) if g in names]
+          print("matrix=" + json.dumps({"include": [{"game": g, "name": names[g]} for g in games]}))
+          PY
+
   sync-catalog:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    # Never run two syncs of the same game at once.
+    concurrency:
+      group: sync-catalog-${{ matrix.game }}
+      cancel-in-progress: false
+    name: sync-catalog (${{ matrix.game }})
     env:
       MONGODB_URI_CATALOG: ${{ secrets.MONGODB_URI_CATALOG }}
       MONGODB_URI_CATALOG_MTG: ${{ secrets.MONGODB_URI_CATALOG_MTG }}
@@ -36,31 +82,13 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Run scheduled catalog sync
-        if: github.event_name == 'schedule'
-        run: |
-          case "${{ github.event.schedule }}" in
-            "0 3 1 * *") GAME="MTG" ;;
-            "40 3 1 * *") GAME="Pokémon" ;;
-            "0 4 1 * *") GAME="Lorcana" ;;
-            "20 4 1 * *") GAME="One Piece" ;;
-            "40 4 1 * *") GAME="Riftbound" ;;
-            *)
-              echo "Unknown schedule: ${{ github.event.schedule }}"
-              exit 1
-              ;;
-          esac
-
-          node scripts/sync-catalog.js --prod --games="$GAME" --max-sets-per-game=0 --max-cards-per-set=0
-
-      - name: Run manual catalog sync
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          GAMES="${{ github.event.inputs.games }}"
-          node scripts/sync-catalog.js --prod --games="$GAMES" --max-sets-per-game=0 --max-cards-per-set=0
+      - name: Sync catalog
+        env:
+          GAME: ${{ matrix.name }}
+        run: node scripts/sync-catalog.js --prod --games="$GAME" --max-sets-per-game=0 --max-cards-per-set=0
