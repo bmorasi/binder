@@ -53,9 +53,8 @@ jobs:
           games = {
             "mtg":       {"name": "MTG",       "match": "no",     "flags": ""},
             "pokemon":   {"name": "Pokémon",   "match": "no",     "flags": ""},
-            # Switch onepiece to "yes" once a Setup Game dry run looks right.
             "lorcana":   {"name": "Lorcana",   "match": "yes",    "flags": "--lenient"},
-            "onepiece":  {"name": "One Piece", "match": "no",     "flags": ""},
+            "onepiece":  {"name": "One Piece", "match": "yes",    "flags": "--lenient"},
             "riftbound": {"name": "Riftbound", "match": "yes",    "flags": "--lenient"},
           }
           pick = list(games) if sys.argv[1] == "all" else [sys.argv[1]]
