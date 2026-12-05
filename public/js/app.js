@@ -252,18 +252,27 @@ function App() {
     };
 
     try {
-      // 1) Free path: read the card on this device (OCR) and match the text on the server.
+      // 1) Free path: find and read each card on this device (OCR), match the text on the server.
       let ocrResponse = null;
       try {
-        const text = await API.ocrCardImage(file, (status, progress) => {
+        const texts = await API.ocrCardImage(file, (status, progress) => {
           setScannerTask(prev => {
             if (prev.id !== activeId) return prev;
             return { ...prev, status: 'running', progress: Math.max(prev.progress, Math.round(4 + progress * 40)), message: 'Reading card...' };
           });
         });
-        if (text && text.trim().length > 3) {
+        const found = [];
+        for (const text of texts) {
+          if (!text || text.trim().length <= 3) continue;
           const r = await API.scanCardText(text, game);
-          if ((r?.bestConfidence || 0) >= 0.75 && Array.isArray(r.detections) && r.detections.length) ocrResponse = r;
+          if (r?.accepted && Array.isArray(r.detections) && r.detections.length) found.push(r);
+        }
+        if (found.length) {
+          ocrResponse = {
+            ...found[0],
+            detections: found.flatMap(r => r.detections),
+            bestConfidence: Math.max(...found.map(r => r.bestConfidence || 0)),
+          };
         }
       } catch { /* fall back to the paid reader */ }
 

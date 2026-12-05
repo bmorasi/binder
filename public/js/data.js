@@ -308,28 +308,78 @@ const API = {
     form.append('lang', lang);
     return requestJson('/api/scan-card', { method: 'POST', body: form });
   },
-  // Free on-device OCR (Tesseract.js, loaded on demand). Returns the text it read, or '' if OCR is unavailable.
+  // Free on-device reading: find each card in the photo (OpenCV.js), flatten it, and OCR the
+  // card (Tesseract.js). Returns one text per card found; [] when OCR is unavailable.
   ocrCardImage: async (file, onStatus) => {
+    const loadScript = (src) => new Promise((resolve, reject) => {
+      const el = document.createElement('script');
+      el.src = src; el.async = true; el.onload = resolve; el.onerror = reject;
+      document.head.appendChild(el);
+    });
+    const status = (m, p = 0) => { if (typeof onStatus === 'function') onStatus(m, p); };
     try {
-      if (!window.Tesseract) {
-        await new Promise((resolve, reject) => {
-          const el = document.createElement('script');
-          el.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-          el.onload = resolve; el.onerror = reject;
-          document.head.appendChild(el);
-        });
-      }
-      const worker = await window.Tesseract.createWorker('eng', 1, {
-        logger: (m) => { if (typeof onStatus === 'function' && m?.status) onStatus(m.status, m.progress || 0); },
-      });
+      // 1) Photo -> pixels (max 2000px on the long side)
+      const bitmap = await createImageBitmap(file);
+      const k = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(bitmap.width * k); canvas.height = Math.round(bitmap.height * k);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+      // 2) Card detection (best effort: without it the whole photo is read)
+      let cardCanvases = [];
       try {
-        await worker.setParameters({ tessedit_pageseg_mode: '11' }); // sparse text: find text anywhere
-        const { data } = await worker.recognize(file);
-        return String(data?.text || '');
+        status('Finding card', 0.05);
+        if (!window.cv) await loadScript('https://docs.opencv.org/4.10.0/opencv.js');
+        let cv = window.cv;
+        if (cv && typeof cv.then === 'function') cv = await cv;
+        else if (cv && !cv.Mat) await new Promise((resolve) => { cv.onRuntimeInitialized = resolve; });
+        window.cv = cv;
+        const quads = window.CardVision.detectCards(cv, img.data, img.width, img.height);
+        cardCanvases = quads.map((q) => {
+          const w = window.CardVision.warpCard(cv, img.data, img.width, img.height, q);
+          const c = document.createElement('canvas'); c.width = w.width; c.height = w.height;
+          c.getContext('2d').putImageData(new ImageData(w.data, w.width, w.height), 0, 0);
+          return c;
+        });
+      } catch { cardCanvases = []; }
+      if (!cardCanvases.length) cardCanvases = [canvas];
+
+      // 3) OCR: name/number bands first (cleaner text), then the whole card
+      if (!window.Tesseract) await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+      const worker = await window.Tesseract.createWorker('eng', 1, {
+        logger: (m) => { if (m?.status) status(m.status, m.progress || 0); },
+      });
+      const crop = (src, y0, y1) => {
+        const c = document.createElement('canvas');
+        c.width = src.width * 2; c.height = Math.max(8, Math.round(src.height * (y1 - y0) * 2));
+        const g = c.getContext('2d');
+        g.filter = 'grayscale(1) contrast(1.4)';
+        g.drawImage(src, 0, src.height * y0, src.width, src.height * (y1 - y0), 0, 0, c.width, c.height);
+        return c;
+      };
+      const texts = [];
+      try {
+        for (const card of cardCanvases) {
+          let text = '';
+          await worker.setParameters({ tessedit_pageseg_mode: '6' });
+          const whole = card === canvas;
+          const bands = whole ? [] : [[0, 0.16], [0.55, 0.75], [0.72, 0.92], [0.88, 1]];
+          for (const [y0, y1] of bands) {
+            const { data } = await worker.recognize(crop(card, y0, y1));
+            text += String(data?.text || '') + '\n';
+          }
+          await worker.setParameters({ tessedit_pageseg_mode: '11' });
+          const { data } = await worker.recognize(card);
+          text += String(data?.text || '');
+          texts.push(text);
+        }
       } finally {
         await worker.terminate();
       }
-    } catch { return ''; }
+      return texts;
+    } catch { return []; }
   },
   scanCardText: (text, game = '') => requestJson('/api/scan-text', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, game }),
