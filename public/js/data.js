@@ -308,6 +308,32 @@ const API = {
     form.append('lang', lang);
     return requestJson('/api/scan-card', { method: 'POST', body: form });
   },
+  // Free on-device OCR (Tesseract.js, loaded on demand). Returns the text it read, or '' if OCR is unavailable.
+  ocrCardImage: async (file, onStatus) => {
+    try {
+      if (!window.Tesseract) {
+        await new Promise((resolve, reject) => {
+          const el = document.createElement('script');
+          el.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+          el.onload = resolve; el.onerror = reject;
+          document.head.appendChild(el);
+        });
+      }
+      const worker = await window.Tesseract.createWorker('eng', 1, {
+        logger: (m) => { if (typeof onStatus === 'function' && m?.status) onStatus(m.status, m.progress || 0); },
+      });
+      try {
+        await worker.setParameters({ tessedit_pageseg_mode: '11' }); // sparse text: find text anywhere
+        const { data } = await worker.recognize(file);
+        return String(data?.text || '');
+      } finally {
+        await worker.terminate();
+      }
+    } catch { return ''; }
+  },
+  scanCardText: (text, game = '') => requestJson('/api/scan-text', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, game }),
+  }),
   scanCardWithProgress: (file, game = '', lang = 'EN', onProgress) => new Promise(async (resolve, reject) => {
     const form = new FormData();
     form.append('image', file);
