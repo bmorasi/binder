@@ -6,7 +6,7 @@ require('dotenv').config();
 const mongoose = require('mongoose');
 const { GAME_IDS } = require('../lib/cardmarket');
 const { resolveCatalogUri } = require('../lib/catalogUri');
-const { matchByNumber, matchByNameAndSet } = require('../lib/cardmarketMatch');
+const { matchByNumber, matchByNameAndSet, versionRank } = require('../lib/cardmarketMatch');
 
 const BASE = 'https://downloads.s3.cardmarket.com/productCatalog/productList';
 const HEADERS = { 'User-Agent': 'BinderSync/1.0 (+https://github.com/bmorasi/binder)', Accept: 'application/json' };
@@ -64,6 +64,20 @@ async function main() {
     }
     const totalVariants = entries.reduce((n, e) => n + e.variants.length, 0);
     console.log(`[${game}] strategy=${STRATEGY[game]}: matched ${result.matches.length} of ${totalVariants} variants (${(100 * result.matches.length / Math.max(1, totalVariants)).toFixed(1)}%)`);
+    if (STRATEGY[game] === 'name') {
+      // Coverage per kind of version, so a gap in e.g. overnumbered or signature cards is visible.
+      const kinds = ['base', 'alternate art', 'overnumbered', 'signature', 'other'];
+      const matchedKeys = new Set(result.matches.map((m) => m.variantKey));
+      const byKind = Object.fromEntries(kinds.map((k) => [k, { cards: 0, matched: 0 }]));
+      for (const e of entries) {
+        const kind = kinds[versionRank(e.name)];
+        for (const v of e.variants) { byKind[kind].cards += 1; if (matchedKeys.has(v.variantKey)) byKind[kind].matched += 1; }
+      }
+      console.log(`[${game}] matched by version type:`, JSON.stringify(byKind));
+      const sample = entries.filter((e) => versionRank(e.name) >= 2).slice(0, 8)
+        .map((e) => ({ set: e.setKey, number: e.number, name: e.name, ids: e.variants.map((v) => v.variantKey).map((k) => result.matches.find((m) => m.variantKey === k)?.idProduct || null) }));
+      console.log(`[${game}] sample overnumbered/signature rows:`, JSON.stringify(sample));
+    }
     const reasons = new Map();
     for (const u of result.unmatched) reasons.set(u.reason.replace(/\d+/g, 'N'), (reasons.get(u.reason.replace(/\d+/g, 'N')) || 0) + 1);
     console.log(`[${game}] unmatched cards: ${result.unmatched.length}`, Object.fromEntries(reasons));
