@@ -1796,6 +1796,42 @@ router.post("/api/scan-card", upload.single("image"), async (req, res) => {
   }
 });
 
+// Free scan path: the browser reads the card with on-device OCR and sends only the text.
+// No paid vision call and no daily scan is used; the client falls back to /api/scan-card when
+// this is not confident enough.
+router.post("/api/scan-text", async (req, res) => {
+  if (!req.principal || req.principal.isAnonymous) {
+    return res.status(401).json({ error: "Sign in to use the scanner" });
+  }
+  const text = String(req.body?.text || "").slice(0, 20000);
+  const game = String(req.body?.game || "");
+  if (text.trim().length < 3) return res.status(400).json({ error: "No text to match" });
+  try {
+    const { parseOcrText } = require("../lib/search/ocrParse");
+    const { matchExtraction } = require("../lib/search/scanMatch");
+    const parsed = parseOcrText(text);
+    const candidates = parsed.names.length
+      ? parsed.names.map((name) => ({ name, code: parsed.code, number: parsed.number, game: parsed.game }))
+      : (parsed.code ? [{ name: "", code: parsed.code, number: parsed.number, game: parsed.game }] : []);
+    if (!candidates.length) return res.json({ source: "ocr", detections: [], bestConfidence: 0, bestConfidencePct: 0 });
+
+    const results = await Promise.all(candidates.map((extracted) =>
+      matchExtraction(extracted, { hintedGame: game, search: searchCardsByGame })
+    ));
+    results.sort((a, b) => b.bestConfidence - a.bestConfidence);
+    const best = results[0];
+    res.json({
+      source: "ocr", detections: [best],
+      game: best.extracted.game || game || "all",
+      queryUsed: best.effectiveQueries[0] || "", queries: best.effectiveQueries,
+      matches: best.matches, bestConfidence: best.bestConfidence, bestConfidencePct: best.bestConfidencePct,
+    });
+  } catch (err) {
+    console.error("[scan-text] error:", err.message);
+    res.status(500).json({ error: "Card scan failed", detail: err.message });
+  }
+});
+
 router.post("/api/broken-link", async (req, res) => {
   try {
     const { game = "", cardName = "", setCode = "", cardmarketUrl = "", userId = "" } = req.body || {};

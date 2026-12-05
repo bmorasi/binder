@@ -252,7 +252,23 @@ function App() {
     };
 
     try {
-      const response = await API.scanCardWithProgress(file, game, lang, (pct) => {
+      // 1) Free path: read the card on this device (OCR) and match the text on the server.
+      let ocrResponse = null;
+      try {
+        const text = await API.ocrCardImage(file, (status, progress) => {
+          setScannerTask(prev => {
+            if (prev.id !== activeId) return prev;
+            return { ...prev, status: 'running', progress: Math.max(prev.progress, Math.round(4 + progress * 40)), message: 'Reading card...' };
+          });
+        });
+        if (text && text.trim().length > 3) {
+          const r = await API.scanCardText(text, game);
+          if ((r?.bestConfidence || 0) >= 0.75 && Array.isArray(r.detections) && r.detections.length) ocrResponse = r;
+        }
+      } catch { /* fall back to the paid reader */ }
+
+      // 2) Fallback: the vision model (counts against the daily scan limit).
+      const response = ocrResponse || await API.scanCardWithProgress(file, game, lang, (pct) => {
         setScannerTask(prev => {
           if (prev.id !== activeId) return prev;
           const nextProgress = Math.max(4, Math.min(72, Math.round((pct / 100) * 72)));
