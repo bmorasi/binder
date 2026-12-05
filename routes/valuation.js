@@ -315,7 +315,10 @@ router.post("/api/collection-value/snapshot", async (req, res) => {
     const userId = resolveUserId(req);
     if (!userId) return res.status(400).json({ error: "Missing userId" });
 
-    const { totalUSD = 0, totalEUR = 0, perGame = {}, cardCount = 0, pricedCount = 0 } = req.body;
+    const { perGame = {}, cardCount = 0, pricedCount = 0 } = req.body;
+    // A collection can never be worth less than nothing.
+    const totalUSD = Math.max(0, Number(req.body.totalUSD) || 0);
+    const totalEUR = Math.max(0, Number(req.body.totalEUR) || 0);
     const listType = ["collection", "wishlist", "list"].includes(req.body.listType) ? req.body.listType : "collection";
     const listId   = String(req.body.listId || "").trim();
     const priceSource = normalizePriceSource(req.body.priceSource);
@@ -334,8 +337,8 @@ router.post("/api/collection-value/snapshot", async (req, res) => {
 
     const snapshot = await CollectionSnapshot.create({
       userId, listType, listId, priceSource,
-      totalUSD: Number(totalUSD) || 0,
-      totalEUR: Number(totalEUR) || 0,
+      totalUSD,
+      totalEUR,
       perGame:  typeof perGame === "object" ? perGame : {},
       cardCount: Number(cardCount) || 0,
       pricedCount: Number(pricedCount) || 0,

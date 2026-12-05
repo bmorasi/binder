@@ -4,6 +4,7 @@ function CardItem({ card, onEdit, onDelete, isNew, isWishlist = false, onPreview
   const hasPrice = Number.isFinite(unit) && unit > 0;
   const unitConverted = hasPrice ? convertCurrencyAmount(unit, card.marketPriceCurrency || 'USD', String(currency).toUpperCase(), exchangeRates) : 0;
   const qty = card.quantity || 1;
+  const change = hasPrice ? computeCardPriceChange(card, currency, exchangeRates) : null;
   const open = () => onPreview && onPreview(card);
   return (
     <div className={`card-item card-clickable${isNew ? ' new-flash' : ''}`}
@@ -42,6 +43,9 @@ function CardItem({ card, onEdit, onDelete, isNew, isWishlist = false, onPreview
         {hasPrice && (
           <div className="card-price" title={card.marketPriceSource || ''}>
             {formatDisplayCurrency(unitConverted, currency)}
+            {change && Math.abs(change.delta) >= 0.005 && (
+              <span className={`price-change ${change.delta > 0 ? 'up' : 'down'}`} title={`Since ${change.since.toLocaleDateString()}`}> {formatPriceChange(change, currency)}</span>
+            )}
             {!isWL && qty > 1 && <span className="card-price-total"> · {formatDisplayCurrency(unitConverted * qty, currency)} total</span>}
           </div>
         )}
