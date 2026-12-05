@@ -37,8 +37,9 @@ on:
 permissions:
   contents: read
 
+# Shares the sync's group for a single game, so nothing here (prune especially) runs mid-sync.
 concurrency:
-  group: catalog-maintenance
+  group: ${{ github.event.inputs.game == 'all' && 'catalog-maintenance' || format('daily-sync-{0}', github.event.inputs.game) }}
   cancel-in-progress: false
 
 jobs:

@@ -421,7 +421,7 @@ function buildVariantDoc(card, keys) {
     name: card.name,
     artVersion: normalizedArtVersion,
     rarity: card.rarity,
-    number: card.localId || card.number || keys.number,
+    number: [card.localId, card.cardSetId, card.apiId, card.number, keys.number].filter(Boolean).join(' '),
   });
   const initialMarket = toPositiveNumber(card.marketPrice);
   const initialCurrency = String(card.marketPriceCurrency || '').trim().toUpperCase();
