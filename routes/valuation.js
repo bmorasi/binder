@@ -84,7 +84,7 @@ async function lookupCatalogVariantPrice(card) {
       providerIdCandidates.push(`${setCode}-${number}`);
     }
 
-    if (!providerIdCandidates.length) return null;
+    if (!providerIdCandidates.length) return { miss: "no id, set code or number on the card" };
 
     const orConditions = [];
     for (const candidate of providerIdCandidates) {
@@ -110,19 +110,21 @@ async function lookupCatalogVariantPrice(card) {
       }).lean();
     }
 
-    if (!printingDoc) return null;
+    if (!printingDoc) return { miss: "card not found in the catalog" };
 
     const requestedTag = parseVariantTagFromApiId(apiId);
     const requestedFinish = requestedTag?.finish || (foil ? "foil" : "normal");
 
-    const candidates = await CatalogVariant.find({
+    let candidates = await CatalogVariant.find({
       printingKey: printingDoc.printingKey,
       language: { $in: [language, language.toLowerCase()] },
     }).lean();
 
+    // No variant in the card's language: price from any language of the same printing.
     if (!candidates.length) {
-      return null;
+      candidates = await CatalogVariant.find({ printingKey: printingDoc.printingKey }).lean();
     }
+    if (!candidates.length) return { miss: "catalog has no variants for this card" };
 
     // 1) Exact/near-exact variant tag match from apiId (most reliable).
     if (requestedTag) {
@@ -153,10 +155,10 @@ async function lookupCatalogVariantPrice(card) {
       if (matchedPrice) return matchedPrice;
     }
 
-    return null;
+    return { miss: "no price synced for this card yet" };
   } catch (err) {
     console.error("[lookupCatalogVariantPrice] error:", err.message);
-    return null;
+    return { miss: "price lookup failed" };
   }
 }
 
@@ -198,8 +200,11 @@ router.get("/api/collection-value", async (req, res) => {
     const priceResults = await pLimit(priceTasks, 10);
 
     const priceMap = new Map();
+    const missReasons = new Map();
     for (const r of priceResults) {
-      if (r?.result) priceMap.set(r.key, r.result);
+      if (!r?.result) continue;
+      if (r.result.miss) missReasons.set(r.key, r.result.miss);
+      else priceMap.set(r.key, r.result);
     }
 
     let totalUSD = 0;
@@ -231,6 +236,19 @@ router.get("/api/collection-value", async (req, res) => {
       }
     }
 
+    const unpriced = [];
+    const seenUnpriced = new Set();
+    for (const card of collectionCards) {
+      const key = `${card.game}|${card.apiId || card.name}`;
+      if (priceMap.has(key) || seenUnpriced.has(key)) continue;
+      seenUnpriced.add(key);
+      unpriced.push({
+        name: card.name, game: card.game, setCode: card.setCode || "", number: card.number || "",
+        reason: missReasons.get(key) || "not looked up (list is over 500 unique cards)",
+      });
+      if (unpriced.length >= 50) break;
+    }
+
     totalUSD = Math.round(totalUSD * 100) / 100;
     totalEUR = Math.round(totalEUR * 100) / 100;
     for (const g of Object.keys(perGame)) {
@@ -242,7 +260,7 @@ router.get("/api/collection-value", async (req, res) => {
       totalUSD, totalEUR, perGame,
       listType: reqListType, listId: reqListId,
       cardCount: collectionCards.length, pricedCount,
-      uniquePriced: priceMap.size, breakdown,
+      uniquePriced: priceMap.size, breakdown, unpriced,
     });
   } catch (err) {
     console.error("[collection-value] error:", err.message);

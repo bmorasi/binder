@@ -269,6 +269,16 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
           {data && (
             <div style={{ fontSize: '11px', color: 'var(--text2, #8892a4)', marginTop: '3px' }}>
               {data.pricedCount} / {data.cardCount} cards priced
+              {Array.isArray(data.unpriced) && data.unpriced.length > 0 && (
+                <details style={{ marginTop: '4px' }}>
+                  <summary style={{ cursor: 'pointer' }}>Why are some cards not priced?</summary>
+                  <ul style={{ margin: '4px 0 0', paddingLeft: '16px' }}>
+                    {data.unpriced.map((u, i) => (
+                      <li key={i}>{u.name}{u.setCode ? ` (${u.setCode}${u.number ? ' ' + u.number : ''})` : ''}: {u.reason}</li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             </div>
           )}
           {!data && history.length > 0 && (
