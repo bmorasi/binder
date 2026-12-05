@@ -115,3 +115,21 @@ test('matchByNameAndSet accepts a name that is the Cardmarket name minus a prefi
   const { matches } = m.matchByNameAndSet(cards, products);
   assert.deepStrictEqual(Object.fromEntries(matches.map((x) => [x.variantKey, x.idProduct])), { a: '1', b: '2', c: '3' });
 });
+
+test('matchByNameAndSet lines versions up base < alt art < overnumbered < signature, whatever their numbers', () => {
+  const products = [30, 10, 40, 20].map((id) => ({ idProduct: id, idExpansion: 1, name: 'Jinx, Loose Cannon' }));
+  const cards = [
+    { setKey: 's', number: '229', name: 'Jinx, Loose Cannon (Signature)', variants: [{ variantKey: 'sig' }] },
+    { setKey: 's', number: '229', name: 'Jinx, Loose Cannon (Overnumbered)', variants: [{ variantKey: 'over' }] },
+    { setKey: 's', number: '40a', name: 'Jinx, Loose Cannon (Alternate Art)', variants: [{ variantKey: 'alt' }] },
+    { setKey: 's', number: '40', name: 'Jinx, Loose Cannon', variants: [{ variantKey: 'base' }] },
+  ];
+  const { matches } = m.matchByNameAndSet(cards, products);
+  assert.deepStrictEqual(Object.fromEntries(matches.map((x) => [x.variantKey, x.idProduct])), { base: '10', alt: '20', over: '30', sig: '40' });
+});
+
+test('matchByNameAndSet lenient never gives a signature or alt art the base listing', () => {
+  const products = [{ idProduct: 4, idExpansion: 1, name: 'Ahri Inquisitive' }, { idProduct: 9, idExpansion: 1, name: 'Ahri Inquisitive' }];
+  const cards = [{ setKey: 's', number: '1', name: 'Ahri Inquisitive (Signature)', variants: [{ variantKey: 'a' }] }];
+  assert.strictEqual(m.matchByNameAndSet(cards, products, { lenient: true }).matches.length, 0);
+});
