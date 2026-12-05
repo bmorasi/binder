@@ -1,0 +1,65 @@
+name: Catalog Maintenance
+
+# Updates stored catalog data in place, without a full catalog re-sync.
+# Run with write=false first and read the report in the run summary; then again with write=true.
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: What to update
+        required: true
+        default: categorize
+        type: choice
+        options: [categorize]
+      game:
+        description: Game
+        required: true
+        default: all
+        type: choice
+        options: [all, mtg, pokemon, lorcana, onepiece, riftbound]
+      write:
+        description: Store the changes (off = report only)
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-maintenance
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    name: ${{ github.event.inputs.task }} (${{ github.event.inputs.game }})
+    env:
+      MONGODB_URI_CATALOG: ${{ secrets.MONGODB_URI_CATALOG }}
+      MONGODB_URI_CATALOG_MTG: ${{ secrets.MONGODB_URI_CATALOG_MTG }}
+      MONGODB_URI_CATALOG_POKEMON: ${{ secrets.MONGODB_URI_CATALOG_POKEMON }}
+      MONGODB_URI_CATALOG_LORCANA: ${{ secrets.MONGODB_URI_CATALOG_LORCANA }}
+      MONGODB_URI_CATALOG_ONEPIECE: ${{ secrets.MONGODB_URI_CATALOG_ONEPIECE }}
+      MONGODB_URI_CATALOG_RIFTBOUND: ${{ secrets.MONGODB_URI_CATALOG_RIFTBOUND }}
+      CATALOG_PER_GAME: ${{ vars.CATALOG_PER_GAME }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Run
+        env:
+          TASK: ${{ github.event.inputs.task }}
+          GAME: ${{ github.event.inputs.game }}
+          WRITE: ${{ github.event.inputs.write }}
+        run: |
+          ARGS="--games=$GAME --prod"
+          if [ "$WRITE" = "true" ]; then ARGS="$ARGS --write"; fi
+          case "$TASK" in
+            categorize) node scripts/categorize-catalog.js $ARGS ;;
+            *) echo "Unknown task $TASK"; exit 1 ;;
+          esac
