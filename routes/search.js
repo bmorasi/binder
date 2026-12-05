@@ -1,6 +1,7 @@
 // ─── Routes: Card search, scan, sets, set-cards, card-prices ─────────────────
 
 const { Router } = require("express");
+const { variantRarity } = require("../lib/catalogRarity");
 const { getIdentity }     = require("../lib/cardIdentity");
 const { getEnSetsForJp }  = require("../lib/pokemonSetPairs");
 const { upload, uploadToR2 } = require("../lib/r2");
@@ -175,7 +176,7 @@ function buildVariantOutputRow({
     imageUrl,
     color: String(card.color || ""),
     typeLine: String(printing.metadata?.typeLine || card.cardType || ""),
-    rarity: String(variant.rarity || card.rarityHint || ""),
+    rarity: variantRarity(variant, card),
     number: String(printing.number || ""),
     description: String(localizedEffect || ""),
     cost: card.cost != null ? card.cost : (card.gameplayAttributes?.energy != null ? card.gameplayAttributes.energy : null),
@@ -1038,7 +1039,7 @@ async function searchCardsByGameFromCatalog(q, game = "MTG", requestedLanguage =
           language: languageUpper,
           imageUrl,
           typeLine: printing.metadata?.typeLine || card.cardType || "",
-          rarity: variant.rarity || card.rarityHint || "",
+          rarity: variantRarity(variant, card),
           number: printing.number || "",
           description: getLocalizedText(card.effects, languageLower) || getLocalizedText(card.effects, "en") || "",
           marketPrice: null,
@@ -1089,7 +1090,7 @@ async function searchCardsByGameFromCatalog(q, game = "MTG", requestedLanguage =
           language: languageUpper,
           imageUrl,
           typeLine: printing.metadata?.typeLine || card.cardType || '',
-          rarity: variant.rarity || card.rarityHint || '',
+          rarity: variantRarity(variant, card),
           number: printing.number || '',
           description: getLocalizedText(card.effects, languageLower) || getLocalizedText(card.effects, 'en') || '',
           marketPrice: null,
@@ -1180,7 +1181,7 @@ async function searchCardsByGameFromCatalog(q, game = "MTG", requestedLanguage =
         language: langUpper,
         imageUrl,
         typeLine: String(printing.metadata?.typeLine || card.cardType || ""),
-        rarity: String(variant.rarity || card.rarityHint || ""),
+        rarity: variantRarity(variant, card),
         number: String(printing.number || ""),
         description: String(localizedEffect || ""),
         marketPrice: null,

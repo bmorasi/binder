@@ -1,6 +1,7 @@
 // ─── Routes: Card CRUD, Stats, pHash ─────────────────────────────────────────
 
 const { Router } = require("express");
+const { variantRarity } = require("../lib/catalogRarity");
 const { Card, ListModel, CardImageHash } = require("../lib/db");
 const { decodeHistory } = require("../lib/priceHistory");
 const { dhash: computeDhash, hammingDistance, THRESHOLD } = require("../lib/phash");
@@ -82,7 +83,7 @@ function buildEnrichedVariant({ variant, printing, catalogCard, setDoc, language
         || ""
       ),
       typeLine: String(printing.metadata?.typeLine || catalogCard.cardType || ""),
-      rarity: String(variant.rarity || catalogCard.rarityHint || ""),
+      rarity: variantRarity(variant, catalogCard),
       description: getLocalizedText(catalogCard.effects, language.toLowerCase()) || "",
       englishName: getLocalizedText(catalogCard.names, "en") || catalogCard.canonicalName || "",
       apiId: publicApiId || providerApiId || "",

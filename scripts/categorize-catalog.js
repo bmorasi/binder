@@ -1,5 +1,6 @@
 // Sets the standard version category (lib/catalogCategories.js) and the matching
-// displayOrder on existing catalog variants, and the set type on catalog sets,
+// displayOrder, rarity label/rank on existing catalog variants, the primary card type on
+// catalog cards and the set type on catalog sets,
 // without a full catalog re-sync.
 //   node scripts/categorize-catalog.js --games=onepiece,riftbound [--prod] [--write]
 // Default is a dry run that prints, per game, how each raw art version is categorised,
@@ -8,6 +9,7 @@ require('dotenv').config();
 const mongoose = require('mongoose');
 const { resolveCatalogUri, KNOWN_GAMES } = require('../lib/catalogUri');
 const { classifyVariant, categoryOrder, CATEGORIES, classifySet, SET_TYPES } = require('../lib/catalogCategories');
+const { normalizeRarity, primaryCardType, variantRarity } = require('../lib/catalogRarity');
 
 function arg(name, fallback = '') {
   const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
@@ -27,11 +29,13 @@ async function runGame(game, { prod, write }) {
   try {
     const [printings, variants, cards] = await Promise.all([
       db.collection('catalog_printings').find({ game }, { projection: { printingKey: 1, oracleKey: 1, number: 1, metadata: 1 } }).toArray(),
-      db.collection('catalog_variants').find({ game }, { projection: { variantKey: 1, printingKey: 1, artVersion: 1, rarity: 1, category: 1, displayOrder: 1 } }).toArray(),
-      db.collection('catalog_cards').find({ game }, { projection: { oracleKey: 1, canonicalName: 1, names: 1 } }).toArray(),
+      db.collection('catalog_variants').find({ game }, { projection: { variantKey: 1, printingKey: 1, artVersion: 1, rarity: 1, category: 1, displayOrder: 1, rarityLabel: 1, rarityRank: 1 } }).toArray(),
+      db.collection('catalog_cards').find({ game }, { projection: { oracleKey: 1, canonicalName: 1, names: 1, rarityHint: 1, cardType: 1, primaryType: 1 } }).toArray(),
     ]);
     const nameByOracle = new Map(cards.map((c) => [c.oracleKey, c.canonicalName || c.names?.en || '']));
     const printingByKey = new Map(printings.map((p) => [p.printingKey, p]));
+    const cardByOracle = new Map(cards.map((c) => [c.oracleKey, c]));
+    const rarityMap = new Map(); // "raw -> label" -> count
 
     const counts = Object.fromEntries(CATEGORIES.map((c) => [c, 0]));
     const byArt = new Map(); // "category <- artVersion" -> count
@@ -49,8 +53,12 @@ async function runGame(game, { prod, write }) {
       const artKey = `${category} <- ${v.artVersion || 'v1'}${category !== 'base' && (!v.artVersion || v.artVersion === 'v1') ? ` (rarity ${v.rarity || '?'})` : ''}`;
       byArt.set(artKey, (byArt.get(artKey) || 0) + 1);
       const displayOrder = categoryOrder(category);
-      if (v.category !== category || v.displayOrder !== displayOrder) {
-        ops.push({ updateOne: { filter: { game, variantKey: v.variantKey }, update: { $set: { category, displayOrder } } } });
+      const rawRarity = variantRarity(v, cardByOracle.get(p.oracleKey) || {});
+      const { label: rarityLabel, rank: rarityRank } = normalizeRarity(rawRarity);
+      const rk = `${rawRarity || '(none)'} -> ${rarityLabel || '(none)'}`;
+      rarityMap.set(rk, (rarityMap.get(rk) || 0) + 1);
+      if (v.category !== category || v.displayOrder !== displayOrder || v.rarityLabel !== rarityLabel || v.rarityRank !== rarityRank) {
+        ops.push({ updateOne: { filter: { game, variantKey: v.variantKey }, update: { $set: { category, displayOrder, rarityLabel, rarityRank } } } });
       }
     }
 
@@ -64,6 +72,28 @@ async function runGame(game, { prod, write }) {
       '| Category | Variants |', '| --- | --- |', ...Object.entries(counts).map(([c, n]) => `| ${c} | ${n} |`), '',
       '<details><summary>Labels</summary>', '', '| Variants | Category <- art version |', '| --- | --- |',
       ...labels.slice(0, 300).map(([k, n]) => `| ${n} | ${k.replace(/\|/g, '/')} |`), '', '</details>', '',
+    ].join('\n'));
+
+    // Rarity and card type reports.
+    const rarityRows = [...rarityMap.entries()].sort((a, b) => b[1] - a[1]);
+    console.log(`[${game}] rarities (raw -> label):`);
+    for (const [k, n] of rarityRows.slice(0, 60)) console.log(`  ${String(n).padStart(5)}  ${k}`);
+    const typeMap = new Map();
+    const cardOps = [];
+    for (const c of cards) {
+      const primaryType = primaryCardType(game, c.cardType);
+      const tk = `${c.cardType || '(none)'} -> ${primaryType || '(none)'}`;
+      typeMap.set(tk, (typeMap.get(tk) || 0) + 1);
+      if ((c.primaryType || '') !== primaryType) cardOps.push({ updateOne: { filter: { game, oracleKey: c.oracleKey }, update: { $set: { primaryType } } } });
+    }
+    const typeRows = [...typeMap.entries()].sort((a, b) => b[1] - a[1]);
+    const byPrimary = {};
+    for (const [k, n] of typeRows) { const t = k.split(' -> ')[1]; byPrimary[t] = (byPrimary[t] || 0) + n; }
+    console.log(`[${game}] ${cards.length} cards by primary type:`, JSON.stringify(byPrimary));
+    for (const [k, n] of typeRows.slice(0, 30)) console.log(`  ${String(n).padStart(5)}  ${k}`);
+    summary([
+      `### ${game}: rarities`, '', '| Variants | Raw -> label |', '| --- | --- |', ...rarityRows.slice(0, 100).map(([k, n]) => `| ${n} | ${k.replace(/\|/g, '/')} |`), '',
+      `### ${game}: card types (${cardOps.length} cards to update)`, '', '| Cards | Raw -> primary type |', '| --- | --- |', ...typeRows.slice(0, 100).map(([k, n]) => `| ${n} | ${k.replace(/\|/g, '/')} |`), '',
     ].join('\n'));
 
     // Set types. MTG uses Scryfall's set_type, which only the catalog sync has: keep what it stored.
@@ -88,7 +118,11 @@ async function runGame(game, { prod, write }) {
       '<details><summary>Sets</summary>', '', '| Type | Code | Name |', '| --- | --- | --- |', ...setRows.sort(), '', '</details>', '',
     ].join('\n'));
 
-    if (!write) { console.log(`[${game}] dry run: ${ops.length} variants and ${setOps.length} sets would change.`); return; }
+    if (!write) { console.log(`[${game}] dry run: ${ops.length} variants, ${cardOps.length} cards and ${setOps.length} sets would change.`); return; }
+    for (let i = 0; i < cardOps.length; i += 500) {
+      await db.collection('catalog_cards').bulkWrite(cardOps.slice(i, i + 500), { ordered: false });
+    }
+    if (cardOps.length) console.log(`[${game}] wrote primaryType to ${cardOps.length} cards.`);
     if (setOps.length) {
       const out = await db.collection('catalog_sets').bulkWrite(setOps, { ordered: false });
       console.log(`[${game}] wrote setType to ${out.modifiedCount} sets.`);

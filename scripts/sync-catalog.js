@@ -8,6 +8,7 @@
 
 require("dotenv").config();
 const { classifyVariant, categoryOrder, classifySet } = require("../lib/catalogCategories");
+const { normalizeRarity, primaryCardType } = require("../lib/catalogRarity");
 const { resolveCatalogUri } = require('../lib/catalogUri');
 const mongoose = require("mongoose");
 const {
@@ -355,6 +356,7 @@ function buildCardDoc(card, keys) {
       .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(),
     rarityHint: String(card.rarity || "").trim(),
     cardType: String(card.typeLine || "").trim(),
+    primaryType: primaryCardType(keys.game, card.typeLine),
     names: { [langKey]: String(card.name || "").trim() },
     effects: { [langKey]: String(card.description || "").trim() },
     imageUrls: card.imageUrl ? { [langKey]: String(card.imageUrl).trim() } : {},
@@ -437,6 +439,8 @@ function buildVariantDoc(card, keys) {
     variantLabel: [langUpper, card.foil ? "Foil" : "Normal", card.artVariant || ""].filter(Boolean).join(" "),
     category,
     displayOrder: categoryOrder(category),
+    rarityLabel: normalizeRarity(card.rarity).label,
+    rarityRank: normalizeRarity(card.rarity).rank,
     imageOverride,
     price: initialMarket ? {
       sources: {
@@ -594,6 +598,7 @@ async function buildUpsertOperations(rawCard, writeCache = null) {
             normalizedName: cardDoc.normalizedName,
             rarityHint: cardDoc.rarityHint,
             cardType: cardDoc.cardType,
+            primaryType: cardDoc.primaryType,
             providerIds: cardDoc.providerIds,
             aliases: cardDoc.aliases,
             searchTokens: cardDoc.searchTokens,
@@ -658,6 +663,8 @@ async function buildUpsertOperations(rawCard, writeCache = null) {
           variantLabel: variantDoc.variantLabel,
           category: variantDoc.category,
           displayOrder: variantDoc.displayOrder,
+          rarityLabel: variantDoc.rarityLabel,
+          rarityRank: variantDoc.rarityRank,
           imageOverride: variantDoc.imageOverride,
         }),
         $setOnInsert: { createdAt: new Date() },
