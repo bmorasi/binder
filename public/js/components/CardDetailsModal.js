@@ -575,7 +575,15 @@ function chooseBestEnrichedCard(target, results) {
     'One Piece': 'OnePiece', onepiece: 'OnePiece',
     }[displayCard.game] || 'Magic';
 
-  const cardmarketQuery = [displayCard.name, displayCard.setCode || displayCard.set].filter(Boolean).join(' ').trim();
+  // Cardmarket's search matches on the card name only: a set code or "Name - Title" punctuation
+  // (their names read "Sett, The Boss") makes it return nothing. Drop "(Signature)"-style tags too.
+  const cardmarketQuery = String(displayCard.name || '')
+    .replace(/\s*\/\/.*$/, '')
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .replace(/\s+-\s+/g, ' ')
+    .replace(/[,:;!?"]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   const cardmarketUrl = displayCard.cardmarketUrl || `https://www.cardmarket.com/en/${cardmarketGamePath}/Products/Search?searchString=${encodeURIComponent(cardmarketQuery)}`;
 
   async function handleReportBrokenLink(e) {
