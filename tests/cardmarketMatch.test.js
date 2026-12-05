@@ -76,3 +76,20 @@ test('matchByNumber lenient assigns only the base art when counts differ', () =>
   const many = [{ number: 'OP01-001', name: 'A', variants: [{ variantKey: 'a', artVersion: 'v1' }, { variantKey: 'b', artVersion: 'p1' }, { variantKey: 'c', artVersion: 'p2' }] }];
   assert.strictEqual(m.matchByNumber(many, products.slice(0, 1), { lenient: true }).matches.length, 1);
 });
+
+test('matchByNameAndSet pools alt-art and signature rows under the plain name', () => {
+  assert.strictEqual(m.baseCardName('Jinx - Loose Cannon (Signature)'), 'Jinx - Loose Cannon');
+  assert.strictEqual(m.baseCardName('Recruit (271) // Buff'), 'Recruit');
+  const products = [
+    { idProduct: 30, idExpansion: 1, name: 'Jinx, Loose Cannon' },
+    { idProduct: 10, idExpansion: 1, name: 'Jinx, Loose Cannon' },
+    { idProduct: 20, idExpansion: 1, name: 'Jinx, Loose Cannon' },
+  ];
+  const cards = [
+    { setKey: 's', number: '299', name: 'Jinx, Loose Cannon (Signature)', variants: [{ variantKey: 'sig' }] },
+    { setKey: 's', number: '10', name: 'Jinx, Loose Cannon', variants: [{ variantKey: 'base' }] },
+    { setKey: 's', number: '250', name: 'Jinx, Loose Cannon (Alternate Art)', variants: [{ variantKey: 'alt' }] },
+  ];
+  const { matches } = m.matchByNameAndSet(cards, products);
+  assert.deepStrictEqual(Object.fromEntries(matches.map((x) => [x.variantKey, x.idProduct])), { base: '10', alt: '20', sig: '30' });
+});
