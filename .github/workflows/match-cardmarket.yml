@@ -7,12 +7,6 @@ on:
         required: true
         type: choice
         options: [onepiece, lorcana, riftbound]
-      target:
-        description: Database to use
-        required: true
-        default: dev
-        type: choice
-        options: [dev, prod]
       write:
         description: Store the ids (otherwise a dry run that only reports)
         required: true
@@ -28,7 +22,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      MONGODB_URI_DEV_CATALOG: ${{ secrets.MONGODB_URI_DEV_CATALOG }}
       MONGODB_URI_CATALOG: ${{ secrets.MONGODB_URI_CATALOG }}
       MONGODB_URI_CATALOG_MTG: ${{ secrets.MONGODB_URI_CATALOG_MTG }}
       MONGODB_URI_CATALOG_POKEMON: ${{ secrets.MONGODB_URI_CATALOG_POKEMON }}
@@ -47,8 +40,7 @@ jobs:
       - run: npm ci
       - name: Match
         run: |
-          ARGS="--game=${{ github.event.inputs.game }}"
-          if [ "${{ github.event.inputs.target }}" = "prod" ]; then ARGS="$ARGS --prod"; fi
+          ARGS="--game=${{ github.event.inputs.game }} --prod"
           if [ "${{ github.event.inputs.lenient }}" = "true" ]; then ARGS="$ARGS --lenient"; fi
           if [ "${{ github.event.inputs.write }}" = "true" ]; then ARGS="$ARGS --write"; fi
           node scripts/match-cardmarket.js $ARGS
