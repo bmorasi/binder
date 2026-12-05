@@ -17,11 +17,8 @@ const { encodeEntry, decodeEntry } = require('../lib/priceHistory');
 const { fetchPriceGuide, buildCardmarketSource } = require('../lib/cardmarket');
 const { resolveCatalogUri } = require('../lib/catalogUri');
 const mongoose = require('mongoose');
-const { createWriteStream, createReadStream } = require('fs');
 const path = require('path');
-const { pipeline } = require('stream/promises');
-const { Readable } = require('stream');
-const JSONStream = require('JSONStream');
+const { downloadBulk, iterateBulkCards } = require('../lib/scryfallBulk');
 const { parseCard: parseOnePieceCard, slugifyVariant } = require('../lib/onePieceVariants');
 
 // ── Tiny utilities ────────────────────────────────────────────────────────────
@@ -285,74 +282,32 @@ async function fetchJson(url, retries = 3) {
 // ── Price map builders ────────────────────────────────────────────────────────
 
 async function buildMtgPriceMap() {
-  console.log('[mtg] Fetching Scryfall bulk-data index...');
-  const downloadUrlOf = (e) => {
-    if (!e || typeof e !== 'object') return '';
-    for (const k of ['download_uri', 'download_url', 'downloadUri', 'url']) {
-      if (typeof e[k] === 'string' && /^https?:/.test(e[k])) return e[k];
-    }
-    return Object.values(e).find(v => typeof v === 'string' && /^https?:\/\/.+\.json$/.test(v)) || '';
-  };
-  let entry = null;
-  try {
-    const index = await fetchJson('https://api.scryfall.com/bulk-data');
-    const found = (index.data || []).find(e => e.type === 'default_cards');
-    if (downloadUrlOf(found)) entry = found;
-    else console.warn(`[mtg] index entry unusable; entry keys: ${found ? Object.keys(found).join(',') : '(none)'}; trying direct endpoint`);
-  } catch (err) {
-    console.warn(`[mtg] bulk-data index failed (${err.message}); trying direct endpoint`);
-  }
-  if (!entry) {
-    const direct = await fetchJson('https://api.scryfall.com/bulk-data/default-cards');
-    if (!downloadUrlOf(direct)) throw new Error(`[mtg] no bulk download URL (direct endpoint keys: ${Object.keys(direct || {}).join(',')})`);
-    entry = direct;
-  }
-  entry = { ...entry, download_uri: downloadUrlOf(entry) };
-
-  const tmpFile = path.join(__dirname, '../data/scryfall-prices-bulk.json');
-  console.log(`[mtg] Downloading bulk card file to ${tmpFile}...`);
-  const res = await fetch(entry.download_uri, { headers: HTTP_HEADERS });
-  if (!res.ok) throw new Error(`[mtg] Bulk download failed: HTTP ${res.status}`);
-
-  const writeStream = createWriteStream(tmpFile);
-  const nodeReadable = Readable.fromWeb(res.body);
-  await pipeline(nodeReadable, writeStream);
-  console.log('[mtg] Download complete.');
-
-  console.log('[mtg] Streaming bulk file to build price map...');
+  console.log('[mtg] Fetching Scryfall bulk-data index and downloading default cards...');
+  const tmpFile = await downloadBulk('default_cards', path.join(__dirname, '../data/scryfall-prices-bulk'), { fetchJson, headers: HTTP_HEADERS });
+  console.log(`[mtg] Download complete (${tmpFile}). Streaming to build price map...`);
   const priceMap = new Map();
   let total = 0, priced = 0;
 
-  await new Promise((resolve, reject) => {
-    const readStream = createReadStream(tmpFile);
-    const parser = JSONStream.parse('*');
-    readStream.pipe(parser);
-    parser.on('data', card => {
-      total++;
-      if (!card.id) return;
-      const p = card.prices || {};
-      const usd = parsePositiveNumber(p.usd);
-      const usdFoil = parsePositiveNumber(p.usd_foil);
-      const eur = parsePositiveNumber(p.eur);
-      const tix = parsePositiveNumber(p.tix);
-      const market = usd || usdFoil || eur;
-      if (!market) return;
-      priceMap.set(card.id, {
-        source: (usd || usdFoil) ? 'tcgplayer' : 'cardmarket',
-        currency: (usd || usdFoil) ? 'USD' : 'EUR',
-        market,
-        details: compactObject({ usd, usdFoil, eur, tix }),
-        cardmarketId: card.cardmarket_id ? String(card.cardmarket_id) : '',
-      });
-      priced++;
+  for await (const card of iterateBulkCards(tmpFile)) {
+    total++;
+    if (!card.id) continue;
+    const p = card.prices || {};
+    const usd = parsePositiveNumber(p.usd);
+    const usdFoil = parsePositiveNumber(p.usd_foil);
+    const eur = parsePositiveNumber(p.eur);
+    const tix = parsePositiveNumber(p.tix);
+    const market = usd || usdFoil || eur;
+    if (!market) continue;
+    priceMap.set(card.id, {
+      source: (usd || usdFoil) ? 'tcgplayer' : 'cardmarket',
+      currency: (usd || usdFoil) ? 'USD' : 'EUR',
+      market,
+      details: compactObject({ usd, usdFoil, eur, tix }),
+      cardmarketId: card.cardmarket_id ? String(card.cardmarket_id) : '',
     });
-    parser.on('end', () => {
-      console.log(`[mtg] Price map: ${priced} / ${total} cards have prices`);
-      resolve();
-    });
-    parser.on('error', reject);
-    readStream.on('error', reject);
-  });
+    priced++;
+  }
+  console.log(`[mtg] Price map: ${priced} / ${total} cards have prices`);
 
   await require('fs/promises').unlink(tmpFile).catch(() => {});
   return enrichWithCardmarket('mtg', priceMap);

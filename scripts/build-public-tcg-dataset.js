@@ -10,7 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { pipeline } = require('stream/promises');
 const { Readable } = require('stream');
-const JSONStream = require('JSONStream');
+const { downloadBulk, iterateBulkCards } = require('../lib/scryfallBulk');
 
 const { parseCard: parseOnePieceCard, groupVariants: groupOnePieceVariants } = require('../lib/onePieceVariants');
 const { getOnePieceReleaseDate, normalizeOnePieceSetCode } = require('../lib/onePieceSets');
@@ -408,44 +408,21 @@ async function collectMtg(maxSets, maxCards, config = {}) {
   const requiredSetCount = targetSetCount === Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : setOffset + targetSetCount;
 
   // 1. Download bulk file to disk (stream to avoid memory)
-  console.log('[MTG] Fetching Scryfall bulk-data index...');
-  const index = await fetchJson('https://api.scryfall.com/bulk-data');
-  const entry = (index.data || []).find(e => e.type === 'default_cards');
-  if (!entry?.download_uri) throw new Error('[MTG] default_cards bulk entry not found');
+  console.log('[MTG] Downloading Scryfall default cards bulk file...');
+  const tmpFile = await downloadBulk('default_cards', path.join(__dirname, '../data/scryfall-bulk'), { fetchJson, headers: HTTP_HEADERS });
+  console.log(`[MTG] Download complete (${tmpFile}).`);
 
-  const tmpFile = path.join(__dirname, '../data/scryfall-bulk.json');
-  console.log(`[MTG] Downloading bulk card file to ${tmpFile}...`);
-  const res = await fetch(entry.download_uri, { headers: HTTP_HEADERS });
-  if (!res.ok) throw new Error(`[MTG] Bulk download failed: HTTP ${res.status}`);
-
-  // Convert web stream to Node stream and pipe to file
-  const writeStream = createWriteStream(tmpFile);
-  const nodeReadable = Readable.fromWeb(res.body);
-  await pipeline(nodeReadable, writeStream);
-  console.log('[MTG] Download complete.');
-
-  // 2. First pass: discover set codes (stream and stop after the requested window)
+  // 2. First pass: discover set codes (stop after the requested window)
   console.log('[MTG] First pass – discovering sets...');
   const setCodesSet = new Set();
-  await new Promise((resolve, reject) => {
-    const readStream = createReadStream(tmpFile);
-    const parser = JSONStream.parse('*');
-    readStream.pipe(parser);
-    parser.on('data', card => {
-      if (!card.set) return;
-      const code = String(card.set).toUpperCase();
-      if (!setCodesSet.has(code)) {
-        setCodesSet.add(code);
-        if (setCodesSet.size >= requiredSetCount) {
-          readStream.destroy();
-          resolve();
-        }
-      }
-    });
-    parser.on('end', resolve);
-    parser.on('error', reject);
-    readStream.on('error', reject);
-  });
+  for await (const card of iterateBulkCards(tmpFile)) {
+    if (!card.set) continue;
+    const code = String(card.set).toUpperCase();
+    if (!setCodesSet.has(code)) {
+      setCodesSet.add(code);
+      if (setCodesSet.size >= requiredSetCount) break;
+    }
+  }
 
   const setCodes = getWindowedItems(Array.from(setCodesSet), setOffset, targetSetCount);
   console.log(`[MTG] Found ${setCodes.length} sets (offset ${setOffset}, limit ${targetSetCount === Number.MAX_SAFE_INTEGER ? 'all' : targetSetCount})`);
@@ -458,55 +435,47 @@ async function collectMtg(maxSets, maxCards, config = {}) {
   console.log('[MTG] Second pass – collecting cards...');
   const cards = [];
   const countsBySet = new Map();
-  await new Promise((resolve, reject) => {
-    const readStream2 = createReadStream(tmpFile);
-    const parser2 = JSONStream.parse('*');
-    readStream2.pipe(parser2);
-    parser2.on('data', card => {
-      const setCode = String(card.set || '').toUpperCase();
-      if (!setMap.has(setCode)) return;
+  for await (const card of iterateBulkCards(tmpFile)) {
+    const setCode = String(card.set || '').toUpperCase();
+    if (!setMap.has(setCode)) continue;
 
-      const currentCount = countsBySet.get(setCode) || 0;
-      if (currentCount >= perSetLimit) return;
+    const currentCount = countsBySet.get(setCode) || 0;
+    if (currentCount >= perSetLimit) continue;
 
-      if (currentCount === 0) {
-        const setInfo = setMap.get(setCode);
-        setInfo.name = card.set_name;
-        setInfo.releaseDate = card.released_at;
-        setInfo.logoUrl = card.set_icon_svg_uri;
-      }
+    if (currentCount === 0) {
+      const setInfo = setMap.get(setCode);
+      setInfo.name = card.set_name;
+      setInfo.releaseDate = card.released_at;
+      setInfo.logoUrl = card.set_icon_svg_uri;
+    }
 
-      countsBySet.set(setCode, currentCount + 1);
+    countsBySet.set(setCode, currentCount + 1);
 
-      const imageUrl = card.image_uris?.normal || card.card_faces?.[0]?.image_uris?.normal || '';
-      cards.push(normalizeCard({
-        apiId: card.id,
-        name: card.printed_name || card.name,
-        canonicalName: card.name,
-        enId: card.id,
-        set: card.set_name,
-        setCode: String(card.set || '').toUpperCase(),
-        language: card.lang || 'en',
-        imageUrl,
-        type_line: card.type_line,
-        rarity: card.rarity,
-        collector_number: card.collector_number,
-        oracle_text: card.oracle_text,
-        releaseDate: card.released_at,
-        prices: card.prices,
-        cmc: card.cmc,
-        statPower: card.power,
-      }, 'MTG', 'scryfall', card.lang || 'en', {
-        setCode,
-        setName: card.set_name,
-        releaseDate: card.released_at,
-        setLogo: card.set_icon_svg_uri,
-      }));
-    });
-    parser2.on('end', resolve);
-    parser2.on('error', reject);
-    readStream2.on('error', reject);
-  });
+    const imageUrl = card.image_uris?.normal || card.card_faces?.[0]?.image_uris?.normal || '';
+    cards.push(normalizeCard({
+      apiId: card.id,
+      name: card.printed_name || card.name,
+      canonicalName: card.name,
+      enId: card.id,
+      set: card.set_name,
+      setCode: String(card.set || '').toUpperCase(),
+      language: card.lang || 'en',
+      imageUrl,
+      type_line: card.type_line,
+      rarity: card.rarity,
+      collector_number: card.collector_number,
+      oracle_text: card.oracle_text,
+      releaseDate: card.released_at,
+      prices: card.prices,
+      cmc: card.cmc,
+      statPower: card.power,
+    }, 'MTG', 'scryfall', card.lang || 'en', {
+      setCode,
+      setName: card.set_name,
+      releaseDate: card.released_at,
+      setLogo: card.set_icon_svg_uri,
+    }));
+  }
 
   // Clean up temp file
   await fs.unlink(tmpFile).catch(() => {});
