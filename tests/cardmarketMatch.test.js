@@ -75,6 +75,16 @@ test('matchByNumber lenient assigns only the base art when counts differ', () =>
   assert.deepStrictEqual(m.matchByNumber(cards, products, { lenient: true }).matches, [{ variantKey: 'a', idProduct: '4' }]);
   const many = [{ number: 'OP01-001', name: 'A', variants: [{ variantKey: 'a', artVersion: 'v1' }, { variantKey: 'b', artVersion: 'p1' }, { variantKey: 'c', artVersion: 'p2' }] }];
   assert.strictEqual(m.matchByNumber(many, products.slice(0, 1), { lenient: true }).matches.length, 1);
+  assert.deepStrictEqual(m.matchByNumber(many, products, { lenient: true }).matches, [{ variantKey: 'a', idProduct: '4' }]);
+});
+
+test('matchByNumber lenient gives a lone alt art the higher of two listings', () => {
+  const products = [{ idProduct: 5, idExpansion: 1, name: 'A (OP01-001)' }, { idProduct: 4, idExpansion: 1, name: 'A (OP01-001)' }];
+  const alt = [{ number: 'OP01-001', name: 'A', variants: [{ variantKey: 'x', artVersion: 'p2' }] }];
+  assert.strictEqual(m.matchByNumber(alt, products).matches.length, 0);
+  assert.deepStrictEqual(m.matchByNumber(alt, products, { lenient: true }).matches, [{ variantKey: 'x', idProduct: '5' }]);
+  const three = [...products, { idProduct: 6, idExpansion: 1, name: 'A (OP01-001)' }];
+  assert.strictEqual(m.matchByNumber(alt, three, { lenient: true }).matches.length, 0);
 });
 
 test('matchByNameAndSet pools alt-art and signature rows under the plain name', () => {
