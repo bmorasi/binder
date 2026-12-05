@@ -1039,6 +1039,28 @@ async function runPriceSyncChunk(options = {}) {
   }
 }
 
+// Markdown table on the GitHub Actions run page (no-op outside Actions).
+function writeStepSummary(envLabel, stats) {
+  const file = process.env.GITHUB_STEP_SUMMARY;
+  if (!file) return;
+  const rows = Object.entries(stats.games).map(([game, gs]) => {
+    const pct = gs.total ? Math.round((gs.updated / gs.total) * 100) : 0;
+    return `| ${game} | ${gs.total} | ${gs.updated} (${pct}%) | ${gs.skipped} | ${gs.failed ? `failed: ${String(gs.failed).replace(/\|/g, '/')}` : 'ok'} |`;
+  });
+  const md = [`### Price sync (${envLabel})`, '', '| Game | Variants | Priced | No price | Status |', '| --- | ---: | ---: | ---: | --- |', ...rows, ''].join('\n');
+  try { require('fs').appendFileSync(file, md + '\n'); } catch (_err) { /* summary is best effort */ }
+}
+
+// host/database of a Mongo URI without credentials
+function describeUri(uri) {
+  try {
+    const u = new URL(String(uri).replace(/^mongodb(\+srv)?:/, 'https:'));
+    return `${u.hostname}${u.pathname}`;
+  } catch (_err) {
+    return '(invalid uri)';
+  }
+}
+
 // ── Entry point ───────────────────────────────────────────────────────────────
 async function run() {
   const config = parseArgs(process.argv);
@@ -1047,13 +1069,24 @@ async function run() {
     process.exit(1);
   }
 
-  console.log('\n── Sync Prices (dev) ─────────────────────────────────────');
-  console.log('  Target      :', config.uri ? config.uri.replace(/:\/\/.*@/, '://***@') : '(dry-run)');
+  const envLabel = config.prod ? 'PRODUCTION' : 'DEV';
+  console.log(`\n── Sync Prices (${envLabel}) ─────────────────────────────────────`);
   console.log('  Games       :', config.games.join(', '));
+  if (config.dryRun) {
+    console.log('  Target      : (dry-run)');
+  } else {
+    for (const g of config.games) {
+      const normalized = String(g || '').trim().toLowerCase();
+      try {
+        console.log(`  Target ${normalized.padEnd(9)}:`, describeUri(resolveCatalogUri(normalized, { prod: config.prod, explicitUri: config.explicitUri })));
+      } catch (err) {
+        console.log(`  Target ${normalized.padEnd(9)}: unresolved (${err.message})`);
+      }
+    }
+  }
   console.log('  Concurrency :', config.concurrency, '(per-card API fetches)');
   console.log('  Write conc. :', config.writeConcurrency, '(DB bulkWrite workers)');
   console.log('  Batch size  :', config.bulkBatchSize);
-  console.log('  Target      :', config.prod ? 'PRODUCTION' : 'DEV');
   console.log('  Mode        :', config.dryRun ? 'dry-run' : 'write');
   if (config.debug) console.log('  Debug       : on');
   console.log('─────────────────────────────────────────────────────────\n');
@@ -1130,6 +1163,7 @@ async function run() {
         // One game failing must not abort the others; the run still exits non-zero.
         console.error(`[${game}] price sync failed: ${err.message || err}`);
         stats.errors += 1;
+        stats.games[game] = { ...(stats.games[game] || { total: 0, updated: 0, skipped: 0 }), failed: String(err.message || err) };
       }
     }));
   } finally {
@@ -1143,8 +1177,10 @@ async function run() {
   if (Object.keys(stats.games).length) {
     console.log('\n  By game');
     for (const [game, gs] of Object.entries(stats.games)) {
-      console.log(`    ${game.padEnd(14)} total=${gs.total}  updated=${gs.updated}  skipped=${gs.skipped}`);
+      const pct = gs.total ? Math.round((gs.updated / gs.total) * 100) : 0;
+      console.log(`    ${game.padEnd(14)} total=${gs.total}  priced=${gs.updated} (${pct}%)  no-price=${gs.skipped}${gs.failed ? `  FAILED: ${gs.failed}` : ''}`);
     }
+    writeStepSummary(envLabel, stats);
   }
   console.log('─────────────────────────────────────────────────────────\n');
   if (stats.errors > 0) { console.log('  Completed with errors.\n'); process.exit(1); }

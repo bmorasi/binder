@@ -6,7 +6,7 @@ on:
       target:
         description: Run target environment
         required: true
-        default: both
+        default: prod
         type: choice
         options:
           - dev
@@ -21,10 +21,52 @@ on:
     - cron: "0 5 * * *"
     - cron: "30 5 * * *"
 
+permissions:
+  contents: read
+
 jobs:
-  sync-prices:
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          INPUT_TARGET: ${{ github.event.inputs.target }}
+          INPUT_GAMES: ${{ github.event.inputs.games }}
+        run: |
+          ALL="mtg,pokemon,onepiece,lorcana,riftbound"
+          if [ "$EVENT" = "schedule" ]; then
+            GAMES="$ALL"
+            if [ "$SCHEDULE" = "0 5 * * *" ]; then TARGETS="dev"; else TARGETS="prod"; fi
+          else
+            GAMES="$INPUT_GAMES"
+            if [ "$INPUT_TARGET" = "both" ]; then TARGETS="dev,prod"; else TARGETS="$INPUT_TARGET"; fi
+          fi
+          python3 - "$GAMES" "$TARGETS" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, sys
+          games = [g.strip().lower() for g in sys.argv[1].split(',') if g.strip()]
+          targets = [t.strip() for t in sys.argv[2].split(',') if t.strip()]
+          allowed = {"mtg", "pokemon", "onepiece", "lorcana", "riftbound"}
+          games = [g for g in games if g in allowed]
+          print("matrix=" + json.dumps({"include": [{"game": g, "target": t} for t in targets for g in games]}))
+          PY
+
+  sync-prices:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    # Never run two syncs of the same game and target at once.
+    concurrency:
+      group: sync-prices-${{ matrix.target }}-${{ matrix.game }}
+      cancel-in-progress: false
+    name: sync-prices (${{ matrix.game }}, ${{ matrix.target }})
     env:
       MONGODB_URI_DEV_CATALOG: ${{ secrets.MONGODB_URI_DEV_CATALOG }}
       MONGODB_URI_CATALOG: ${{ secrets.MONGODB_URI_CATALOG }}
@@ -43,31 +85,19 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Run scheduled sync (dev)
-        if: github.event_name == 'schedule' && github.event.schedule == '0 5 * * *'
-        run: node scripts/sync-prices.js --games="mtg,pokemon,onepiece,lorcana,riftbound"
-
-      - name: Run scheduled sync (prod)
-        if: github.event_name == 'schedule' && github.event.schedule == '30 5 * * *'
-        run: node scripts/sync-prices.js --prod --games="mtg,pokemon,onepiece,lorcana,riftbound"
-
-      - name: Run manual sync
-        if: github.event_name == 'workflow_dispatch'
+      - name: Sync prices
+        env:
+          GAME: ${{ matrix.game }}
+          TARGET: ${{ matrix.target }}
         run: |
-          TARGET="${{ github.event.inputs.target }}"
-          GAMES="${{ github.event.inputs.games }}"
-
-          if [ "$TARGET" = "dev" ]; then
-            node scripts/sync-prices.js --games="$GAMES"
-          elif [ "$TARGET" = "prod" ]; then
-            node scripts/sync-prices.js --prod --games="$GAMES"
+          if [ "$TARGET" = "prod" ]; then
+            node scripts/sync-prices.js --prod --games="$GAME"
           else
-            node scripts/sync-prices.js --games="$GAMES"
-            node scripts/sync-prices.js --prod --games="$GAMES"
+            node scripts/sync-prices.js --games="$GAME"
           fi
