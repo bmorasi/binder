@@ -3,11 +3,6 @@ name: Sync Catalog
 on:
   workflow_dispatch:
     inputs:
-      prod:
-        description: Use production catalog database
-        required: true
-        default: true
-        type: boolean
       games:
         description: Comma-separated games list
         required: true
@@ -25,7 +20,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      MONGODB_URI_DEV_CATALOG: ${{ secrets.MONGODB_URI_DEV_CATALOG }}
       MONGODB_URI_CATALOG: ${{ secrets.MONGODB_URI_CATALOG }}
       MONGODB_URI_CATALOG_MTG: ${{ secrets.MONGODB_URI_CATALOG_MTG }}
       MONGODB_URI_CATALOG_POKEMON: ${{ secrets.MONGODB_URI_CATALOG_POKEMON }}
@@ -69,8 +63,4 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         run: |
           GAMES="${{ github.event.inputs.games }}"
-          if [ "${{ github.event.inputs.prod }}" = "true" ]; then
-            node scripts/sync-catalog.js --prod --games="$GAMES" --max-sets-per-game=0 --max-cards-per-set=0
-          else
-            node scripts/sync-catalog.js --games="$GAMES" --max-sets-per-game=0 --max-cards-per-set=0
-          fi
+          node scripts/sync-catalog.js --prod --games="$GAMES" --max-sets-per-game=0 --max-cards-per-set=0
