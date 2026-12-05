@@ -1,23 +1,25 @@
 #!/usr/bin/env node
 // Read-only report of where catalog storage goes. Safe to run on production.
 //
-//   node scripts/storage-report.js [--prod] [--uri=<mongo uri>]
+//   node scripts/storage-report.js [--prod] [--games=all|mtg,pokemon] [--uri=<mongo uri>]
+// Visits each database once (per-game catalogs when CATALOG_PER_GAME=1, else the shared one).
 require('dotenv').config();
 const mongoose = require('mongoose');
+const { catalogTargets, parseGames, describeHost } = require('../lib/catalogUri');
+const { findOrphans } = require('../lib/catalogOrphans');
 
 const prod = process.argv.includes('--prod');
 const uriArg = (process.argv.find((a) => a.startsWith('--uri=')) || '').slice(6);
-const uri = uriArg || (prod ? process.env.MONGODB_URI_CATALOG : (process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG)) || '';
+const gamesArg = (process.argv.find((a) => a.startsWith('--games=')) || '').slice(8) || 'all';
 
 const mb = (n) => `${(Number(n || 0) / 1024 / 1024).toFixed(1)} MB`;
 const COLLECTIONS = ['catalog_sets', 'catalog_cards', 'catalog_printings', 'catalog_variants'];
 
-async function main() {
-  if (!uri) { console.error('No MongoDB URI (set MONGODB_URI_CATALOG or pass --uri=).'); process.exit(1); }
+async function reportTarget({ uri, games }) {
   const conn = await mongoose.createConnection(uri).asPromise();
   const db = conn.db;
   try {
-    console.log(`\nCatalog storage report (${prod ? 'PRODUCTION' : 'dev'})`);
+    console.log(`\n══ ${describeHost(uri)}  (games: ${games.join(', ')}) ${prod ? 'PRODUCTION' : 'dev'}`);
     const dbStats = await db.command({ dbStats: 1 });
     console.log(`Database: data ${mb(dbStats.dataSize)}, storage ${mb(dbStats.storageSize)}, indexes ${mb(dbStats.indexSize)}`);
     const logical = Number(dbStats.dataSize) + Number(dbStats.indexSize);
@@ -57,8 +59,30 @@ async function main() {
         console.log(`  links          ${Math.round(r.links)}B (${pct(r.links)})`);
       }
     }
+
+    // Per game: document counts, version categories, and rows that point at nothing.
+    for (const game of games) {
+      const count = (name, filter = {}) => (names.has(name) ? db.collection(name).countDocuments({ game, ...filter }) : 0);
+      const [sets, cards, printings, variants, priced, uncategorized] = await Promise.all([
+        count('catalog_sets'), count('catalog_cards'), count('catalog_printings'), count('catalog_variants'),
+        count('catalog_variants', { 'price.sources': { $exists: true, $ne: {} } }),
+        count('catalog_variants', { $or: [{ category: { $exists: false } }, { category: '' }] }),
+      ]);
+      if (!cards && !variants) continue;
+      console.log(`\n[${game}] sets=${sets} cards=${cards} printings=${printings} variants=${variants} priced=${priced} uncategorized=${uncategorized}`);
+      const orphans = await findOrphans(db, game);
+      const orphanVariants = orphans.variantPrintingKeys.length
+        ? await db.collection('catalog_variants').countDocuments({ game, printingKey: { $in: orphans.variantPrintingKeys } }) : 0;
+      console.log(`[${game}] orphans: variants without printing=${orphanVariants}, printings without variants=${orphans.printingKeys.length}, cards without printings=${orphans.oracleKeys.length}`);
+    }
   } finally {
     await conn.close();
   }
+}
+
+async function main() {
+  const targets = catalogTargets(parseGames(gamesArg), { prod, explicitUri: uriArg });
+  if (!targets.length) { console.error('No MongoDB URI (set MONGODB_URI_CATALOG[_<GAME>] or pass --uri=).'); process.exit(1); }
+  for (const target of targets) await reportTarget(target);
 }
 main().catch((e) => { console.error('Fatal:', e.message || e); process.exit(1); });
