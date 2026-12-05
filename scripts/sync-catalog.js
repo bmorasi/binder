@@ -123,9 +123,7 @@ function parseArgs(argv) {
     setFetchConcurrency: getConcurrency(envSetFetchConcurrency, 6),
     localeConcurrency: getConcurrency(envLocaleConcurrency, 3),
     continueOnError: !argv.includes("--fail-fast"),
-    uri: envUri || (isProd
-      ? (process.env.MONGODB_URI_CATALOG || "")
-      : (process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG || "")),
+    uri: envUri || process.env.MONGODB_URI_CATALOG || "",
     explicitUri: envUri,
     prod: isProd,
   };
@@ -706,6 +704,29 @@ function printSummary(stats) {
   }
 }
 
+// host/database of a Mongo URI without credentials
+function describeUri(uri) {
+  try {
+    const u = new URL(String(uri).replace(/^mongodb(\+srv)?:/, "https:"));
+    return `${u.hostname}${u.pathname}`;
+  } catch (_err) {
+    return "(invalid uri)";
+  }
+}
+
+// Markdown table on the GitHub Actions run page (no-op outside Actions).
+function writeStepSummary(envLabel, stats) {
+  const file = process.env.GITHUB_STEP_SUMMARY;
+  if (!file) return;
+  const rows = Object.entries(stats.games).map(([game, gs]) => {
+    const v = gs.catalog_variants || {};
+    const status = gs.failed ? `failed: ${String(gs.failed).replace(/\|/g, "/")}` : "ok";
+    return `| ${game} | ${gs.fetched} | ${gs.processed} | ${v.inserted || 0} | ${v.updated || 0} | ${status} |`;
+  });
+  const md = [`### Catalog sync (${envLabel})`, "", "| Game | Fetched | Processed | Variants new | Variants changed | Status |", "| --- | ---: | ---: | ---: | ---: | --- |", ...rows, ""].join("\n");
+  try { require("fs").appendFileSync(file, md + "\n"); } catch (_err) { /* best effort */ }
+}
+
 async function writeCatalogCardsForGame(targetDb, game, cardsToProcess, config, stats, writeCache) {
   const enCards = [];
   const nonEnCards = [];
@@ -800,7 +821,7 @@ async function runCatalogSyncChunk(options = {}) {
   const setOffset = Math.max(0, Number(options.setOffset) || 0);
 
   if (!config.uri && !config.dryRun) {
-    throw new Error('Missing target URI. Set MONGODB_URI_DEV_CATALOG or MONGODB_URI_CATALOG.');
+    throw new Error('Missing target URI. Set MONGODB_URI_CATALOG (or the per-game MONGODB_URI_CATALOG_<GAME>).');
   }
 
   const collector = GAME_COLLECTORS[game];
@@ -848,13 +869,18 @@ async function runCatalogSyncChunk(options = {}) {
 
 async function run() {
   const config = parseArgs(process.argv);
-  if (!config.uri && !config.dryRun) {
-    console.error("\nError: missing target URI. Set MONGODB_URI_DEV_CATALOG (dev) or MONGODB_URI_CATALOG (prod), or pass --uri.\n");
+  const envLabel = config.prod ? "PRODUCTION" : "DEV";
+  const targetFor = (game) => resolveCatalogUri(game, { prod: config.prod, explicitUri: config.explicitUri });
+  const missing = config.games.filter((game) => GAME_COLLECTORS[game] && !targetFor(game));
+  if (missing.length && !config.dryRun) {
+    console.error(`\nError: no catalog URI for ${missing.join(", ")}. Set MONGODB_URI_CATALOG (or MONGODB_URI_CATALOG_<GAME>), or pass --uri.\n`);
     process.exit(1);
   }
 
-  console.log("\n── Sync Catalog ──────────────────────────────────────────");
-  console.log("  Target :", config.uri ? config.uri.replace(/:\/\/.*@/, "://***@") : "(dry-run)");
+  console.log(`\n── Sync Catalog (${envLabel}) ─────────────────────────────`);
+  for (const game of config.games) {
+    console.log(`  Target ${String(game).padEnd(9)}:`, config.dryRun ? "(dry-run)" : describeUri(targetFor(game)));
+  }
   console.log("  Games  :", config.games.join(", "));
   const setLimitLabel = Number.isFinite(config.maxSetsPerGame) && config.maxSetsPerGame > 0 ? config.maxSetsPerGame : "unlimited";
   const cardLimitLabel = Number.isFinite(config.maxCardsPerSet) && config.maxCardsPerSet > 0 ? config.maxCardsPerSet : "unlimited";
@@ -916,6 +942,12 @@ async function run() {
 
         if (config.dryRun) return;
         await writeCatalogCardsForGame(await targetDbFor(game), game, cardsToProcess, config, stats, writeCache);
+      } catch (err) {
+        // One failing game must not abort the others; it is reported and fails the run at the end.
+        console.error(`\n  [${game}] FAILED: ${err.message}`);
+        ensureGameStats(stats, game).failed = err.message;
+        stats.errors += 1;
+        if (!config.continueOnError) throw err;
       } finally {
         fetchedGames += 1;
         fetchProgress.render(fetchedGames);
@@ -927,6 +959,7 @@ async function run() {
   }
 
   printSummary(stats);
+  writeStepSummary(envLabel, stats);
 
   if (stats.errors > 0) {
     console.log("\n  Completed with errors.\n");
