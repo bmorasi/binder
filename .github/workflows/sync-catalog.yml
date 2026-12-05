@@ -27,6 +27,14 @@ jobs:
     env:
       MONGODB_URI_DEV_CATALOG: ${{ secrets.MONGODB_URI_DEV_CATALOG }}
       MONGODB_URI_CATALOG: ${{ secrets.MONGODB_URI_CATALOG }}
+      MONGODB_URI_CATALOG_MTG: ${{ secrets.MONGODB_URI_CATALOG_MTG }}
+      MONGODB_URI_CATALOG_POKEMON: ${{ secrets.MONGODB_URI_CATALOG_POKEMON }}
+      MONGODB_URI_CATALOG_LORCANA: ${{ secrets.MONGODB_URI_CATALOG_LORCANA }}
+      MONGODB_URI_CATALOG_ONEPIECE: ${{ secrets.MONGODB_URI_CATALOG_ONEPIECE }}
+      MONGODB_URI_CATALOG_RIFTBOUND: ${{ secrets.MONGODB_URI_CATALOG_RIFTBOUND }}
+      # Set the repository variable CATALOG_PER_GAME to 1 (Settings > Secrets and variables > Actions > Variables)
+      # at the same time as CATALOG_PER_GAME=1 on Render. Until then the shared catalog is used.
+      CATALOG_PER_GAME: ${{ vars.CATALOG_PER_GAME }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
