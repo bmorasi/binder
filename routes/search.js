@@ -184,7 +184,7 @@ function buildVariantOutputRow({
     marketPrice,
     marketPriceCurrency,
     marketPriceSource,
-    cardmarketUrl: "",
+    cardmarketUrl: buildCardmarketProductUrl(game, variant.providerVariantIds?.cardmarketId),
     isReprint: Boolean(printing.metadata?.isReprint),
     appearanceSetCode: String(printing.metadata?.appearanceSetCode || fallbackSetCode || ""),
     originSetCode: String(printing.metadata?.originSetCode || ""),
@@ -819,6 +819,14 @@ const CM_GAME_PATH = {
   mtg: "Magic", pokemon: "Pokemon", lorcana: "Lorcana", riftbound: "Riftbound", onepiece: "OnePiece",
 };
 
+// Exact page for one printing from the Cardmarket product id stored by the match script.
+const buildCardmarketProductUrl = (game, idProduct) => {
+  const gamePath = CM_GAME_PATH[game];
+  const id = String(idProduct || "").trim();
+  if (!gamePath || !/^\d+$/.test(id)) return "";
+  return `https://www.cardmarket.com/en/${gamePath}/Products?idProduct=${id}`;
+};
+
 const buildCardmarketUrl = (game, setName, cardName) => {
   const gamePath = CM_GAME_PATH[game];
   if (!gamePath || !setName || !cardName) return "";
@@ -1175,7 +1183,8 @@ async function searchCardsByGameFromCatalog(q, game = "MTG", requestedLanguage =
         marketPrice: null,
         marketPriceCurrency: "",
         marketPriceSource: "",
-        cardmarketUrl: buildCardmarketUrl(game, setDoc.setName || "", localizedName || englishName || ""),
+        cardmarketUrl: buildCardmarketProductUrl(game, variant.providerVariantIds?.cardmarketId)
+          || buildCardmarketUrl(game, setDoc.setName || "", localizedName || englishName || ""),
         printKey: String(printing.printingKey || ""),
       });
     }
