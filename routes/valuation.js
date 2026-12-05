@@ -9,7 +9,12 @@ const {
 const { findTcgplayerMarketPrice } = require("../lib/tcgplayer");
 const { toCatalogGameKey } = require("../lib/catalogKeys");
 const { getCatalogModels } = require("../lib/catalogStore");
-const { pickVariantPrice } = require("../lib/priceSource");
+const { pickVariantPrice, normalizePriceSource } = require("../lib/priceSource");
+
+// Older snapshots have no priceSource and count as "auto".
+function priceSourceFilter(source) {
+  return source === "auto" ? { priceSource: { $in: ["auto", null] } } : { priceSource: source };
+}
 
 const { resolveUserId } = require("../lib/auth");
 
@@ -255,10 +260,11 @@ router.post("/api/collection-value/snapshot", async (req, res) => {
     const { totalUSD = 0, totalEUR = 0, perGame = {}, cardCount = 0, pricedCount = 0 } = req.body;
     const listType = ["collection", "wishlist", "list"].includes(req.body.listType) ? req.body.listType : "collection";
     const listId   = String(req.body.listId || "").trim();
+    const priceSource = normalizePriceSource(req.body.priceSource);
 
     const todayStart = new Date();
     todayStart.setUTCHours(0, 0, 0, 0);
-    const scopeFilter = { userId, listType, listId, createdAt: { $gte: todayStart } };
+    const scopeFilter = { userId, listType, listId, createdAt: { $gte: todayStart }, ...priceSourceFilter(priceSource) };
     const exists = await CollectionSnapshot.findOne(scopeFilter).lean();
     if (exists) {
       await CollectionSnapshot.updateOne(
@@ -269,7 +275,7 @@ router.post("/api/collection-value/snapshot", async (req, res) => {
     }
 
     const snapshot = await CollectionSnapshot.create({
-      userId, listType, listId,
+      userId, listType, listId, priceSource,
       totalUSD: Number(totalUSD) || 0,
       totalEUR: Number(totalEUR) || 0,
       perGame:  typeof perGame === "object" ? perGame : {},
@@ -290,7 +296,7 @@ router.get("/api/collection-value/history", async (req, res) => {
 
     const reqListId = String(req.query.listId || "").trim();
     const listType  = reqListId ? "list" : (req.query.listType === "wishlist" ? "wishlist" : "collection");
-    const filter    = { userId, listType, listId: reqListId };
+    const filter    = { userId, listType, listId: reqListId, ...priceSourceFilter(normalizePriceSource(req.query.priceSource)) };
 
     const snapshots = await CollectionSnapshot
       .find(filter)

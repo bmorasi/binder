@@ -173,6 +173,7 @@ async function authedFetch(url, options = {}) {
   const token = await getAccessToken();
   const headers = new Headers(options.headers || {});
   if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
+  if (window.__priceSource && window.__priceSource !== 'auto') headers.set('X-Price-Source', window.__priceSource);
   return fetch(url, { ...options, headers });
 }
 

@@ -42,6 +42,7 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
   const [expanded, setExpanded] = React.useState(false);
   const canvasRef = React.useRef(null);
   const chartRef  = React.useRef(null);
+  const requestRef = React.useRef(0);
 
   // Effective params used in API calls
   const effectiveListId   = listId || '';
@@ -49,7 +50,10 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
 
   // -- Refresh: fetch live prices, save snapshot, reload history ----------------
   const handleRefresh = React.useCallback(async () => {
-    if (!CLIENT_ID || loading) return;
+    if (!CLIENT_ID) return;
+    // Only the newest request may update state, so switching list or price source mid-load never shows stale data.
+    const requestId = ++requestRef.current;
+    const isStale = () => requestId !== requestRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -60,6 +64,7 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
       const r = await authedFetch(`/api/collection-value?${valueParams}`);
       if (!r.ok) throw new Error(`Server error ${r.status}`);
       const result = await r.json();
+      if (isStale()) return;
       setData(result);
 
       // Auto-save snapshot
@@ -77,24 +82,26 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
             perGame:     result.perGame,
             cardCount:   result.cardCount,
             pricedCount: result.pricedCount,
+            priceSource,
           }),
         });
-        const histParams = new URLSearchParams({ userId: CLIENT_ID });
+        const histParams = new URLSearchParams({ userId: CLIENT_ID, priceSource });
         if (effectiveListId) histParams.set('listId', effectiveListId);
         else                 histParams.set('listType', effectiveListType);
         const hr = await authedFetch(`/api/collection-value/history?${histParams}`);
         if (hr.ok) {
           const rows = await hr.json();
+          if (isStale()) return;
           setHistory(Array.isArray(rows) ? rows : []);
         }
       } catch {}
       setSaving(false);
 
-      setExpanded(true);
+      if (!isStale()) setExpanded(true);
     } catch (err) {
-      setError(err.message || 'Failed to fetch collection value');
+      if (!isStale()) setError(err.message || 'Failed to fetch collection value');
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   }, [effectiveListId, effectiveListType, priceSource]);
 
@@ -115,22 +122,15 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
     if (!canvasRef.current || !expanded || history.length < 1) return;
     if (typeof Chart === 'undefined') return;
 
-    // Prepend a synthetic "day 0" point (the day before the first snapshot, value 0)
-    const firstDate = new Date(history[0].createdAt);
-    firstDate.setDate(firstDate.getDate() - 1);
-    const day0Label = firstDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-
-    const labels = [day0Label, ...history.map(s => {
-      const d = new Date(s.createdAt);
-      return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    })];
+    const labels = history.map(s => new Date(s.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }));
     // Convert history snapshots to the display currency
     const toChartValue = s => {
-      const { value } = toDisplay(Number(s.totalUSD) || 0, Number(s.totalEUR) || 0, currency, exchangeRates);
-      return Math.round(value * 100) / 100;
+      const { value, dec } = toDisplay(Number(s.totalUSD) || 0, Number(s.totalEUR) || 0, currency, exchangeRates);
+      const f = Math.pow(10, dec);
+      return Math.round(value * f) / f;
     };
-    const { sym } = toDisplay(0, 0, currency, exchangeRates);
-    const values = [0, ...history.map(toChartValue)];
+    const { sym, dec: decimals } = toDisplay(0, 0, currency, exchangeRates);
+    const values = history.map(toChartValue);
 
     const ctx = canvasRef.current.getContext('2d');
     chartRef.current = new Chart(ctx, {
@@ -155,7 +155,7 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
         plugins: {
           legend: { display: false },
           tooltip: {
-            callbacks: { label: ctx => ` ${sym}${ctx.parsed.y.toFixed(2)}` },
+            callbacks: { label: ctx => ` ${sym}${ctx.parsed.y.toFixed(decimals)}` },
           },
         },
         scales: {
@@ -167,7 +167,7 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
             ticks: {
               color: '#c0c8d8',
               font: { size: 12 },
-              callback: v => `${sym}${v}`,
+              callback: v => `${sym}${Number(v).toFixed(decimals)}`,
             },
             grid: { color: 'rgba(255,255,255,0.07)' },
           },
@@ -235,7 +235,7 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
       padding: '16px',
       marginBottom: '16px',
     }}>
-      {/* Tab toggle � overview only */}
+      {/* Tab toggle: overview only */}
       {!listId && (
         <div style={{ display: 'flex', gap: '6px', marginBottom: '12px' }}>
           <button style={tabBtnStyle(listType === 'collection')} onClick={() => setListType('collection')}>
@@ -259,7 +259,7 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
             </div>
           ) : loading ? (
             <div style={{ fontSize: '14px', color: 'var(--text2, #8892a4)' }}>
-              Calculating\u2026
+              Calculating…
             </div>
           ) : (
             <div style={{ fontSize: '14px', color: 'var(--text2, #8892a4)' }}>
