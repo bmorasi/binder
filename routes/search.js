@@ -1820,8 +1820,13 @@ router.post("/api/scan-text", async (req, res) => {
     ));
     results.sort((a, b) => b.bestConfidence - a.bestConfidence);
     const best = results[0];
+    // Accept when confident, or when the top match's name is exactly what was read (the player
+    // then picks the printing from the candidate list). Anything else falls back to the paid reader.
+    const norm = (v) => String(v || "").toLowerCase().replace(/\s+-\s+.*$/, "").replace(/[^a-z0-9]+/g, " ").trim();
+    const exactName = !!best.extracted.name && best.matches.length > 0 && norm(best.matches[0].name) === norm(best.extracted.name);
+    const accepted = best.bestConfidence >= 0.75 || (exactName && best.extracted.name.length >= 4);
     res.json({
-      source: "ocr", detections: [best],
+      source: "ocr", accepted, detections: [best],
       game: best.extracted.game || game || "all",
       queryUsed: best.effectiveQueries[0] || "", queries: best.effectiveQueries,
       matches: best.matches, bestConfidence: best.bestConfidence, bestConfidencePct: best.bestConfidencePct,

@@ -65,6 +65,7 @@
   "devDependencies": {
     "@babel/standalone": "^8.1.5",
     "@eslint/js": "^9.39.5",
+    "@techstark/opencv-js": "^5.0.0-release.1",
     "cross-env": "^10.1.0",
     "eslint": "^9.39.5",
     "globals": "^17.15.0",
