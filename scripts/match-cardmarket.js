@@ -56,10 +56,10 @@ async function main() {
       variants: variantsByPrinting.get(p.printingKey) || [],
     })).filter((e) => e.variants.length);
 
-    const matchFn = (opts) => (STRATEGY[game] === 'number' ? matchByNumber(entries, products, opts) : matchByNameAndSet(entries, products));
+    const matchFn = (opts) => (STRATEGY[game] === 'number' ? matchByNumber(entries, products, opts) : matchByNameAndSet(entries, products, opts));
     const strict = matchFn({ lenient: false });
     const result = lenient ? matchFn({ lenient: true }) : strict;
-    if (!lenient && STRATEGY[game] === 'number') {
+    if (!lenient) {
       console.log(`[${game}] --lenient would add ${matchFn({ lenient: true }).matches.length - strict.matches.length} more variants (base art only)`);
     }
     const totalVariants = entries.reduce((n, e) => n + e.variants.length, 0);

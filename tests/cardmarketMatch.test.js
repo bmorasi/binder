@@ -93,3 +93,10 @@ test('matchByNameAndSet pools alt-art and signature rows under the plain name', 
   const { matches } = m.matchByNameAndSet(cards, products);
   assert.deepStrictEqual(Object.fromEntries(matches.map((x) => [x.variantKey, x.idProduct])), { base: '10', alt: '20', sig: '30' });
 });
+
+test('matchByNameAndSet lenient pairs the base card with the lowest listing id', () => {
+  const products = [{ idProduct: 9, idExpansion: 1, name: 'Ahri' }, { idProduct: 4, idExpansion: 1, name: 'Ahri' }];
+  const cards = [{ setKey: 's', number: '1', name: 'Ahri', variants: [{ variantKey: 'a' }] }];
+  assert.strictEqual(m.matchByNameAndSet(cards, products).matches.length, 0);
+  assert.deepStrictEqual(m.matchByNameAndSet(cards, products, { lenient: true }).matches, [{ variantKey: 'a', idProduct: '4' }]);
+});
