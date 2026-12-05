@@ -1,5 +1,4 @@
 const express = require("express");
-const mongoose = require("mongoose");
 
 const { runCatalogSyncChunk } = require("../scripts/sync-catalog");
 const { runPriceSyncChunk } = require("../scripts/sync-prices");
@@ -16,14 +15,6 @@ function parsePositiveInt(value, fallback) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
   return Math.max(1, Math.floor(parsed));
-}
-
-function resolveCatalogUri(prod, explicit = "") {
-  const direct = String(explicit || "").trim();
-  if (direct) return direct;
-  return prod
-    ? String(process.env.MONGODB_URI_CATALOG || "").trim()
-    : String(process.env.MONGODB_URI_DEV_CATALOG || process.env.MONGODB_URI_CATALOG || "").trim();
 }
 
 function getUtcCycleKey(kind) {
@@ -67,15 +58,12 @@ function requireCronAuth(req, res, next) {
   return next();
 }
 
-async function withCatalogStateCollection(prod, explicitUri, worker) {
-  const uri = resolveCatalogUri(prod, explicitUri);
-  if (!uri) throw new Error("Missing catalog MongoDB URI");
-  const conn = await mongoose.createConnection(uri).asPromise();
-  try {
-    return await worker(conn.db.collection("cron_job_state"), uri);
-  } finally {
-    await conn.close();
-  }
+// Job progress lives in the core database (always present), not in any catalog cluster, so the
+// cron endpoints keep working however the catalogs are split. `explicitUri` (optional) is passed
+// through to the sync, which otherwise resolves each game's own catalog URI.
+async function withCatalogStateCollection(_prod, explicitUri, worker) {
+  const { coreConn } = require("../lib/db");
+  return worker(coreConn.collection("cron_job_state"), String(explicitUri || "").trim());
 }
 
 async function loadJobState(collection, jobKey, cycleKey, defaults = {}) {
