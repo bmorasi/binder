@@ -1474,7 +1474,7 @@ async function searchCardsByGame(q, game = "MTG", requestedLanguage = "EN") {
         const data  = await r.json();
         const cards = Array.isArray(data) ? data : data.cards || [];
         results = cards.slice(0, 20).map(c => normalizeCardItem({
-          id: String(c.Set_Num || c.id || ""), Name: c.Name,
+          id: String(c.Card_ID || c.id || ""), Name: c.Name,
           Set_Name: c.Set_Name, Set_ID: c.Set_ID,
           prices: c.prices, price: c.price, Image: c.Image,
           Type: c.Type, Rarity: c.Rarity,
