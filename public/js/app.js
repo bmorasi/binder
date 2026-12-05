@@ -121,6 +121,7 @@ function App() {
   const [shareOpen, setShareOpen] = useState(false);
   const [profileShareOpen, setProfileShareOpen] = useState(false);
   const [createListOpen, setCreateListOpen] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [previewCard, setPreviewCard] = useState(null);
   const [previewVariants, setPreviewVariants] = useState([]);
   const openPreview = (card, variants) => { setPreviewCard(card); setPreviewVariants(Array.isArray(variants) ? variants : []); };
@@ -504,6 +505,7 @@ function App() {
     API.getUserSettings()
       .then((payload) => {
         if (cancelled) return;
+        setIsAdmin(payload?.isAdmin === true);
         const settings = payload?.settings && typeof payload.settings === 'object' ? payload.settings : {};
         shouldSeedRemoteSettings = Object.keys(settings).length === 0;
 
@@ -1253,6 +1255,7 @@ function App() {
 
       {tab === 'settings' && (
         <SettingsTab
+          isAdmin={isAdmin}
           nickname={nickname}
           onSaveNickname={handleRenameNickname}
           profilePicture={profilePicture}

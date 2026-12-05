@@ -22,6 +22,11 @@ const call = (method, path, headers = {}, body) => fetch(base + path, {
   method, headers: { "Content-Type": "application/json", ...headers }, body: body ? JSON.stringify(body) : undefined,
 });
 
+// No database in tests: stub the user lookup used for the isAdmin flag.
+const { User } = require("../lib/db");
+const adminFlags = new Map();
+User.findOne = (filter) => ({ lean: async () => ({ userId: filter.userId, isAdmin: adminFlags.get(filter.userId) === true }) });
+
 test.before(async () => {
   server = http.createServer(createApp());
   await new Promise((r) => server.listen(0, r));
@@ -65,6 +70,7 @@ test("admin endpoints are closed without the admin key", async () => {
     ["POST", "/api/admin/posts/abc/remove"],
     ["POST", "/api/admin/users/u1/suspend"],
     ["POST", "/api/admin/users/u1/unsuspend"],
+    ["PUT", "/api/admin/users/u1/admin"],
     ["DELETE", "/api/admin/conventions/abc"],
   ]) {
     assert.equal((await call(m, p)).status, 403, `${m} ${p} no key`);
@@ -84,4 +90,21 @@ test("admin endpoints are disabled entirely when ADMIN_KEY is unset", async () =
   } finally {
     process.env.ADMIN_KEY = saved;
   }
+});
+
+test("an anonymous session is never an admin, even with a valid token", async () => {
+  const anon = await token("anon-2", { is_anonymous: true });
+  for (const [m, p] of [["GET", "/api/admin/reports"], ["PUT", "/api/admin/users/u1/admin"], ["PUT", "/api/admin/users/u1/plan"]]) {
+    assert.equal((await call(m, p, { Authorization: `Bearer ${anon}` }, m === "GET" ? undefined : { isAdmin: true, plan: "premium" })).status, 403, `${m} ${p}`);
+  }
+});
+
+test("a signed-in account with isAdmin passes the admin gate without the key", async () => {
+  const { isAdminRequest, forgetAdmin } = require("../lib/moderation");
+  adminFlags.set("boss-1", true);
+  forgetAdmin("boss-1"); forgetAdmin("user-9");
+  assert.equal(await isAdminRequest({ headers: {}, principal: { userId: "boss-1", isAnonymous: false } }), true);
+  assert.equal(await isAdminRequest({ headers: {}, principal: { userId: "user-9", isAnonymous: false } }), false);
+  assert.equal(await isAdminRequest({ headers: {}, principal: { userId: "boss-1", isAnonymous: true } }), false);
+  assert.equal(await isAdminRequest({ headers: {} }), false);
 });

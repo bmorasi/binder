@@ -153,7 +153,7 @@ router.get("/api/app-updates", async (req, res) => {
 
 router.post("/api/app-updates", async (req, res) => {
   try {
-    if (!isAdminRequest(req)) return res.status(403).json({ error: "Forbidden" });
+    if (!(await isAdminRequest(req))) return res.status(403).json({ error: "Forbidden" });
     const version  = String(req.body?.version  || "").trim();
     const title    = String(req.body?.title    || "").trim();
     const body     = String(req.body?.body     || "").trim();

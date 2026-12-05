@@ -1,4 +1,4 @@
-function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePicture, theme, setTheme, themeOptions, customTheme, setCustomTheme, themePresets, onOpenProfileShare, onRedoTutorial, currency, setCurrency, priceSource = 'auto', setPriceSource, exchangeRates }) {
+function SettingsTab({ isAdmin = false, nickname, onSaveNickname, profilePicture, onSaveProfilePicture, theme, setTheme, themeOptions, customTheme, setCustomTheme, themePresets, onOpenProfileShare, onRedoTutorial, currency, setCurrency, priceSource = 'auto', setPriceSource, exchangeRates }) {
   const brand = window.APP_BRAND || {};
   const appName = brand.appName;
   const [draft, setDraft] = useState(nickname);
@@ -275,6 +275,26 @@ function SettingsTab({ nickname, onSaveNickname, profilePicture, onSaveProfilePi
           </div>
         </div>
       </section>
+
+      {isAdmin && (
+        <section style={{ marginBottom: 32 }}>
+          <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 14 }}>
+            Admin
+          </h2>
+          <p style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 10 }}>This account has admin rights. Open the moderation tools without the admin key.</p>
+          <button
+            type="button"
+            className="add-btn"
+            onClick={async () => {
+              const token = await getAccessToken();
+              // The token travels in the URL fragment, which is never sent to a server or logged.
+              window.open(`/admin.html#token=${encodeURIComponent(token)}`, '_blank', 'noopener');
+            }}
+          >
+            Open admin tools
+          </button>
+        </section>
+      )}
 
       <section style={{ marginBottom: 32 }}>
         <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 14 }}>
