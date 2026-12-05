@@ -332,6 +332,34 @@ function normalizeCardPriceData(card) {
   return out.sources.length ? out : null;
 }
 
+// Cardmarket figures to show. Normal cards have trend and 1/7/30-day averages. Rare or new
+// cards often have none of those, only foil sales or a lowest listing, so fall back to those
+// (and finally the stored market value) instead of showing an empty panel.
+function priceTrendCardmarketPoints(vData) {
+  const pick = (...vals) => vals.find(v => typeof v === 'number' && v > 0) ?? null;
+  const main = [
+    { label: '30d avg', stat: '30d Avg', val: pick(vData.avg30, vData.cardmarketAvg30) },
+    { label: '7d avg',  stat: '7d Avg',  val: pick(vData.avg7,  vData.cardmarketAvg7)  },
+    { label: '1d avg',  stat: '1d Avg',  val: pick(vData.avg1,  vData.cardmarketAvg1)  },
+    { label: 'Today',   stat: 'Trend',   val: pick(vData.trend, vData.cardmarketTrend) },
+  ].filter(p => p.val != null);
+  if (main.length) return main;
+  const foil = [
+    { label: 'Foil 30d', stat: 'Foil 30d Avg', val: pick(vData.cardmarketAvg30Foil) },
+    { label: 'Foil 7d',  stat: 'Foil 7d Avg',  val: pick(vData.cardmarketAvg7Foil)  },
+    { label: 'Foil avg', stat: 'Foil Avg',     val: pick(vData.cardmarketAvgFoil)   },
+    { label: 'Foil trend', stat: 'Foil Trend', val: pick(vData.cardmarketTrendFoil) },
+  ].filter(p => p.val != null);
+  const low = [
+    { label: 'Lowest', stat: 'Lowest listing', val: pick(vData.cardmarketLow) },
+    { label: 'Foil low', stat: 'Lowest foil', val: pick(vData.cardmarketLowFoil) },
+  ].filter(p => p.val != null);
+  const out = [...foil, ...low];
+  if (out.length) return out;
+  const market = pick(vData.market);
+  return market != null ? [{ label: 'Market', stat: 'Market', val: market }] : [];
+}
+
 // ── Helpers (uncharted but necessary) ───────────────────────────────────────
 function priceTrendBuildChartData(source, vData) {
   if (source === 'history') {
@@ -352,12 +380,7 @@ function priceTrendBuildChartData(source, vData) {
     };
   }
   if (source === 'cardmarket') {
-    const pts = [
-      { label: '30d avg', val: vData.avg30 ?? vData.cardmarketAvg30 },
-      { label: '7d avg',  val: vData.avg7  ?? vData.cardmarketAvg7  },
-      { label: '1d avg',  val: vData.avg1  ?? vData.cardmarketAvg1  },
-      { label: 'Today',   val: vData.trend ?? vData.cardmarketTrend },
-    ].filter(p => p.val != null);
+    const pts = priceTrendCardmarketPoints(vData);
     return { labels: pts.map(p => p.label), values: pts.map(p => p.val), currency: '€' };
   }
   if ((source === 'tcgdex' || source === 'cardmarket') && priceTrendHasCardmarketAggregates(vData)) {
@@ -422,14 +445,12 @@ function priceTrendBuildStats(source, vData, options = {}) {
   };
   const stats = [];
   if (source === 'cardmarket') {
-    const _trend = vData.trend ?? vData.cardmarketTrend;
-    const _avg1  = vData.avg1  ?? vData.cardmarketAvg1;
-    const _avg7  = vData.avg7  ?? vData.cardmarketAvg7;
-    const _avg30 = vData.avg30 ?? vData.cardmarketAvg30;
-    if (_trend != null) stats.push({ label: 'Trend',   value: formatValue(_trend) });
-    if (_avg1  != null) stats.push({ label: '1d Avg',  value: formatValue(_avg1)  });
-    if (_avg7  != null) stats.push({ label: '7d Avg',  value: formatValue(_avg7)  });
-    if (_avg30 != null) stats.push({ label: '30d Avg', value: formatValue(_avg30) });
+    const byLabel = Object.fromEntries(priceTrendCardmarketPoints(vData).map(p => [p.stat, p.val]));
+    // Keep the established order for normal cards: Trend, 1d, 7d, 30d.
+    const order = ['Trend', '1d Avg', '7d Avg', '30d Avg'];
+    const keys = Object.keys(byLabel);
+    const ordered = keys.some(k => order.includes(k)) ? order.filter(k => k in byLabel) : keys;
+    ordered.forEach(k => stats.push({ label: k, value: formatValue(byLabel[k]) }));
   } else if ((source === 'tcgdex' || source === 'cardmarket') && priceTrendHasCardmarketAggregates(vData)) {
     if (vData.cardmarketTrend != null) stats.push({ label: 'Trend', value: formatValue(vData.cardmarketTrend) });
     if (vData.cardmarketAvg1 != null) stats.push({ label: '1d Avg', value: formatValue(vData.cardmarketAvg1) });
