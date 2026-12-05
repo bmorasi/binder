@@ -184,21 +184,32 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   // collection cards saved without suffix ("sv3pt5-245"), and checks language too.
   function findCollectionEntry(ac) {
     if (!ac) return null;
+    // The same card can be owned in several stacks (condition/language/foil). When `ac` is itself a
+    // collection entry, that exact entry wins; otherwise prefer a stack in the open list.
+    if (ac._id) {
+      const exact = allCards.find(c => String(c._id) === String(ac._id));
+      if (exact) return exact;
+    }
+    const pickBest = (matches) => {
+      if (!matches.length) return null;
+      const listId = String(ac.listId || defaultListId || '');
+      return matches.find(c => listId && String(c.listId || '') === listId) || matches[0];
+    };
     const acCardId = String(ac.cardId || '').trim();
     if (acCardId) {
-      const byCardId = allCards.find(c => String(c.cardId || '').trim() === acCardId);
+      const byCardId = pickBest(allCards.filter(c => String(c.cardId || '').trim() === acCardId));
       if (byCardId) return byCardId;
     }
     const acVariantScoped = variantAwareApiId(ac.apiId);
     const acLang = String(ac.language || 'EN').toUpperCase();
-    return allCards.find(c => {
+    return pickBest(allCards.filter(c => {
       if (acVariantScoped && c.apiId) {
         const cVariantScoped = variantAwareApiId(c.apiId);
         const cLang = String(c.language || 'EN').toUpperCase();
         return cVariantScoped === acVariantScoped && cLang === acLang;
       }
       return ac.name === c.name && (ac.set || ac.setCode) && (ac.set === c.set || ac.setCode === c.setCode) && ac.game === c.game;
-    }) || null;
+    }));
   }
 
   function resolveCardState(ac) {
@@ -232,7 +243,8 @@ function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists =
   // Reset all form state when the card prop changes (new card opened)
   useEffect(() => {
     const startIdx = Math.max(0, variantIndex);
-    const ac = allVariants[startIdx] || card;
+    // Keep the exact card that was opened (a specific stack), not a pool duplicate of it.
+    const ac = (allVariants[startIdx] && cardPoolKey(allVariants[startIdx]) !== currentPoolKey) ? allVariants[startIdx] : card;
     const s = resolveCardState(ac);
     setActiveIdx(startIdx);
     setSelectedListId(s.listId);
