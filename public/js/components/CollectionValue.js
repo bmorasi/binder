@@ -164,6 +164,7 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
             grid:  { color: 'rgba(255,255,255,0.07)' },
           },
           y: {
+            beginAtZero: true,
             ticks: {
               color: '#c0c8d8',
               font: { size: 12 },
@@ -354,8 +355,15 @@ function CollectionValue({ listId = null, listName = null, isWishlist = false, c
 
       {/* Historical chart */}
       {expanded && history.length >= 1 && (
-        <div style={{ marginTop: '16px', height: '180px', position: 'relative' }}>
-          <canvas ref={canvasRef} />
+        <div style={{ marginTop: '16px' }}>
+          <div style={{ height: '180px', position: 'relative' }}>
+            <canvas ref={canvasRef} />
+          </div>
+          <div style={{ fontSize: '11px', color: 'var(--text2, #8892a4)', marginTop: '6px' }}>
+            {history.length === 1
+              ? `Tracking started ${new Date(history[0].createdAt).toLocaleDateString()}. The line appears after the next daily snapshot.`
+              : `Tracking since ${new Date(history[0].createdAt).toLocaleDateString()}. One point per day.`}
+          </div>
         </div>
       )}
     </div>
