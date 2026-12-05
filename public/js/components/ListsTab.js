@@ -152,7 +152,7 @@ function ListsTab({
       ) : (
         <>
           <div className="toolbar" style={{ alignItems: 'center' }}>
-            <button className="add-btn" type="button" onClick={() => setActiveList('')}>← Back to lists</button>
+            <button className="add-btn add-btn--ghost" type="button" onClick={() => setActiveList('')}>← Back to lists</button>
             <div className="search-view-title">{selectedListName} {activeListIsWishlist ? '(Wishlist)' : '(Collection)'}</div>
             {listTotal > 0 && <div className="list-total" title="Estimated market value of this list">≈ {formatDisplayCurrency(listTotal, currency)}</div>}
           </div>
@@ -170,7 +170,7 @@ function ListsTab({
             <button className="add-btn" onClick={() => setModal({ initial: null })}>+ Add card</button>
             <div className="list-settings-wrap" style={{ marginLeft: 'auto' }} onClick={e => e.stopPropagation()}>
               <button
-                className="add-btn"
+                className="add-btn add-btn--ghost"
                 type="button"
                 onClick={() => setListSettingsOpen(o => !o)}
               >
@@ -217,7 +217,7 @@ function ListsTab({
             {(games.length > 0 || cardTypes.length > 0) && (
               <div className="list-settings-wrap" onClick={e => e.stopPropagation()}>
                 <button
-                  className="add-btn"
+                  className="add-btn add-btn--ghost"
                   type="button"
                   onClick={() => setFiltersOpen(o => !o)}
                 >

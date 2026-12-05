@@ -1379,3 +1379,35 @@ select.sort-select{background:var(--bg2);border:1px solid var(--border);color:va
 .price-change{font-weight:600;white-space:nowrap}
 .price-change.up{color:#4caf82}
 .price-change.down{color:#e05c5c}
+
+/* ── UI polish pass ─────────────────────────────────────────────────────────
+   Findings from rendering the app at 375px and 1440px (see PR description). */
+
+/* Tabs: label and badge on one line, equal height, comfortable touch target. */
+.tab{flex-direction:row;justify-content:center;align-items:center;gap:6px;min-height:44px;padding:8px 6px}
+.tab-badge{margin-top:0}
+.tab:focus-visible,.add-btn:focus-visible,.icon-btn:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+
+/* Stats: there are three stat cards, so use three columns at every width. */
+.stats-bar{grid-template-columns:repeat(3,1fr)}
+@media(max-width:500px){.stats-bar{grid-template-columns:repeat(3,1fr);gap:6px}.stat-card{padding:10px 6px}.stat-num{font-size:20px}}
+
+/* Card grid: size cards by available width instead of a fixed three columns. */
+.card-grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
+@media(max-width:600px){.card-grid{grid-template-columns:repeat(2,1fr)}.card-set{font-size:11px}}
+@media(max-width:400px){.card-grid{grid-template-columns:repeat(2,1fr)}}
+.tag{font-size:10px}
+
+/* Secondary buttons: one gold primary action per toolbar, the rest outlined. */
+.add-btn--ghost{background:transparent;color:var(--gold2);border:1px solid var(--border2)}
+.add-btn--ghost:hover{background:var(--bg4);color:var(--gold2)}
+
+/* Card actions stay reachable by keyboard, not only on mouse hover. */
+.card-item:focus-within .card-actions{opacity:1}
+@media(max-width:480px){
+  .tab{position:relative;font-size:12.5px;padding:8px 2px}
+  .tab-badge{position:absolute;top:2px;right:2px;font-size:9px;min-width:15px;line-height:14px;padding:0 4px}
+}
+/* Quantity stepper: the value takes the free space so the buttons sit at the edges. */
+.card-body .qty-stepper{justify-content:space-between}
+.card-body .qty-stepper .qty-value{flex:1;text-align:center}
