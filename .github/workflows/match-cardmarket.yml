@@ -5,8 +5,9 @@ on:
       game:
         description: Game to match
         required: true
+        default: all
         type: choice
-        options: [onepiece, lorcana, riftbound]
+        options: [all, onepiece, lorcana, riftbound]
       write:
         description: Store the ids (otherwise a dry run that only reports)
         required: true
@@ -17,10 +18,34 @@ on:
         required: false
         default: false
         type: boolean
+permissions:
+  contents: read
+
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          INPUT_GAME: ${{ github.event.inputs.game }}
+        run: |
+          if [ "$INPUT_GAME" = "all" ]; then GAMES="onepiece lorcana riftbound"; else GAMES="$INPUT_GAME"; fi
+          python3 - $GAMES >> "$GITHUB_OUTPUT" <<'PY'
+          import json, sys
+          print("matrix=" + json.dumps({"include": [{"game": g} for g in sys.argv[1:]]}))
+          PY
+
   match:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    name: match (${{ matrix.game }})
     env:
       MONGODB_URI_CATALOG: ${{ secrets.MONGODB_URI_CATALOG }}
       MONGODB_URI_CATALOG_MTG: ${{ secrets.MONGODB_URI_CATALOG_MTG }}
@@ -39,8 +64,12 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Match
+        env:
+          GAME: ${{ matrix.game }}
+          LENIENT: ${{ github.event.inputs.lenient }}
+          WRITE: ${{ github.event.inputs.write }}
         run: |
-          ARGS="--game=${{ github.event.inputs.game }} --prod"
-          if [ "${{ github.event.inputs.lenient }}" = "true" ]; then ARGS="$ARGS --lenient"; fi
-          if [ "${{ github.event.inputs.write }}" = "true" ]; then ARGS="$ARGS --write"; fi
+          ARGS="--game=$GAME --prod"
+          if [ "$LENIENT" = "true" ]; then ARGS="$ARGS --lenient"; fi
+          if [ "$WRITE" = "true" ]; then ARGS="$ARGS --write"; fi
           node scripts/match-cardmarket.js $ARGS

@@ -3,11 +3,12 @@ name: Sync Prices
 on:
   workflow_dispatch:
     inputs:
-      games:
-        description: Comma-separated games list
+      game:
+        description: Game to sync
         required: true
-        default: mtg,pokemon,onepiece,lorcana,riftbound
-        type: string
+        default: all
+        type: choice
+        options: [all, mtg, pokemon, onepiece, lorcana, riftbound]
   schedule:
     - cron: "30 5 * * *"
 
@@ -24,10 +25,10 @@ jobs:
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
-          INPUT_GAMES: ${{ github.event.inputs.games }}
+          INPUT_GAME: ${{ github.event.inputs.game }}
         run: |
           ALL="mtg,pokemon,onepiece,lorcana,riftbound"
-          if [ "$EVENT" = "schedule" ]; then GAMES="$ALL"; else GAMES="$INPUT_GAMES"; fi
+          if [ "$EVENT" = "schedule" ]; then GAMES="$ALL"; elif [ "$INPUT_GAME" = "all" ]; then GAMES="$ALL"; else GAMES="$INPUT_GAME"; fi
           python3 - "$GAMES" >> "$GITHUB_OUTPUT" <<'PY'
           import json, sys
           games = [g.strip().lower() for g in sys.argv[1].split(',') if g.strip()]
