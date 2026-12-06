@@ -1270,6 +1270,37 @@ async function collectOnePiece(maxSets, maxCards, config = {}) {
   return { sets, cards };
 }
 
+// Riftcodex gives several prints the same collector number: a legend's Overnumbered and
+// Signature prints (302 and 302*), a card and its alternate art (88 and 88a), a rune and
+// a card (r04 and 004), special and token prints (sp2, t03). Its riftbound_id
+// ("ogn-302*-298", "ven-088a-166", "ven-r04") tells them apart, so the printed number
+// comes from there: "302*", "88a", "R4", "SP2", "T3".
+// Promo sets (OPP, PR, JDG) reprint cards from several sets under the numbers they have
+// there, so 13 can be three different cards; their number keeps the home set's total:
+// "opp-013-221" is "13/221".
+const RIFTBOUND_PROMO_SETS = new Set(['opp', 'pr', 'jdg']);
+
+function riftboundNumber(c = {}) {
+  const [prefix = '', code = '', total = ''] = String(c.riftbound_id || '').split('-');
+  const m = code.match(/^([a-z]*)(\d+)([a-z*]*)$/i);
+  if (!m) return c.collector_number != null ? String(c.collector_number) : code;
+  const number = `${m[1].toUpperCase()}${Number(m[2])}${m[3].toLowerCase()}`;
+  return RIFTBOUND_PROMO_SETS.has(prefix.toLowerCase()) && /^\d+$/.test(total) ? `${number}/${Number(total)}` : number;
+}
+
+// Riftcodex sometimes names an alternate-art or special print like its base card. Each
+// print is its own card here, so the name carries its version: "Jayce (Alternate Art)".
+function riftboundName(c = {}) {
+  const name = String(c.name || '').trim();
+  if (/\([^)]*\)\s*$/.test(name)) return name;
+  const meta = c.metadata || {};
+  const code = String(c.riftbound_id || '').split('-')[1] || '';
+  if (meta.signature || code.endsWith('*')) return `${name} (Signature)`;
+  if (meta.overnumbered) return `${name} (Overnumbered)`;
+  if (meta.alternate_art || /\da$/i.test(code)) return `${name} (Alternate Art)`;
+  return name;
+}
+
 async function collectRiftbound(maxSets, maxCards, config = {}) {
   const setsData = await fetchJson('https://api.riftcodex.com/sets');
   const setOffset = Math.max(0, Number(config.setOffset) || 0);
@@ -1319,7 +1350,7 @@ async function collectRiftbound(maxSets, maxCards, config = {}) {
 
           cards.push(normalizeCard({
             id: c.id,
-            name: c.name,
+            name: riftboundName(c),
             set: c.set?.label,
             setCode: c.set?.set_id,
             market_price: c.market_price,
@@ -1333,6 +1364,7 @@ async function collectRiftbound(maxSets, maxCards, config = {}) {
             energy: c.attributes?.energy != null ? c.attributes.energy : undefined,
             might: c.attributes?.might != null ? c.attributes.might : undefined,
             power: c.attributes?.power != null ? c.attributes.power : undefined,
+            number: riftboundNumber(c),
             collector_number: c.collector_number,
             description,
             releaseDate: c.published_on,
@@ -1461,7 +1493,7 @@ async function run() {
 module.exports = {
   DEFAULT_GAMES, DEFAULT_MAX_SETS_PER_GAME, DEFAULT_MAX_CARDS_PER_SET,
   GAME_COLLECTORS, parseArgs, normalizeCard,
-  collectMtg, collectPokemon, collectLorcana, collectOnePiece, collectRiftbound,
+  collectMtg, collectPokemon, collectLorcana, collectOnePiece, collectRiftbound, riftboundNumber, riftboundName,
   fetchJson, firstNonEmpty,
 };
 
