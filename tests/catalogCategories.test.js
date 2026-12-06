@@ -36,7 +36,14 @@ test('Lorcana enchanted is overnumbered; plain cards are base', () => {
 });
 
 test('unknown labels land in other and sort last; base sorts first', () => {
-  assert.strictEqual(op('mystery-thing'), 'other');
+  assert.strictEqual(classifyVariant({ game: 'mtg', artVersion: 'mystery-thing' }), 'other');
+  assert.strictEqual(op('bentham'), 'base');
+  assert.strictEqual(op('reprint'), 'reprint');
+  assert.strictEqual(op('r1'), 'reprint');
+  assert.strictEqual(op('galdino-reprint'), 'reprint');
+  assert.strictEqual(op('reprint-p7'), 'alternate-art');
+  assert.strictEqual(op('pirate-foil'), 'alternate-art');
+  assert.strictEqual(op('textured-foil-p3'), 'special');
   assert.ok(categoryOrder('base') < categoryOrder('alternate-art'));
   assert.ok(categoryOrder('signature') < categoryOrder('other'));
   assert.strictEqual(categoryOrder('nonsense'), 90);
