@@ -456,6 +456,15 @@ function App() {
     selectedSearchSetObj,
     searchSetQuery,
     setSearchSetQuery,
+    setTypeFilter,
+    setSetTypeFilter,
+    availableSetTypes,
+    cardRarityFilter,
+    setCardRarityFilter,
+    cardTypeFilter,
+    setCardTypeFilter,
+    cardRarityOptions,
+    cardTypeOptions,
     cardsSort,
     setCardsSort,
     cardsSortDir,
@@ -1136,6 +1145,15 @@ function App() {
           selectedSearchSetObj={selectedSearchSetObj}
           searchSetQuery={searchSetQuery}
           setSearchSetQuery={setSearchSetQuery}
+          setTypeFilter={setTypeFilter}
+          setSetTypeFilter={setSetTypeFilter}
+          availableSetTypes={availableSetTypes}
+          cardRarityFilter={cardRarityFilter}
+          setCardRarityFilter={setCardRarityFilter}
+          cardTypeFilter={cardTypeFilter}
+          setCardTypeFilter={setCardTypeFilter}
+          cardRarityOptions={cardRarityOptions}
+          cardTypeOptions={cardTypeOptions}
           cardsSort={cardsSort}
           setCardsSort={setCardsSort}
           cardsSortDir={cardsSortDir}

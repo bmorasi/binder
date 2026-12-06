@@ -1,3 +1,12 @@
+// Set types in the order the filter shows them, with their button labels.
+const SET_TYPE_ORDER = ['main', 'starter', 'special', 'promo', 'other'];
+const SET_TYPE_LABELS = { all: 'All', main: 'Main Sets', starter: 'Starter Decks', special: 'Special', promo: 'Promos', other: 'Other' };
+
+// The rarity name a card is filtered by: the catalog's clean label, else the raw value.
+function cardRarityName(card = {}) {
+  return String(card?.rarityLabel || card?.rarity || '').trim();
+}
+
 function useSearchState({ cards, isWishlistCard, isActive = false }) {
   const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -25,6 +34,11 @@ function useSearchState({ cards, isWishlistCard, isActive = false }) {
   const [searchLoadingCards, setSearchLoadingCards] = useState(false);
   const [searchSwitchingGame, setSearchSwitchingGame] = useState(false);
   const [searchSetQuery, setSearchSetQuery] = useState('');
+  // Set type from the catalog (main, starter, special, promo, other); One Piece keeps its own toggle.
+  const [setTypeFilter, setSetTypeFilter] = useState('all');
+  // Rarity and main card type filters inside an open set ('' = all).
+  const [cardRarityFilter, setCardRarityFilter] = useState('');
+  const [cardTypeFilter, setCardTypeFilter] = useState('');
   const searchSetsRequestRef = useRef(0);
   const searchCardsRequestRef = useRef(0);
 
@@ -136,10 +150,17 @@ function useSearchState({ cards, isWishlistCard, isActive = false }) {
     setSearchSetsPage(1);
     setSearchLoadingCards(false);
     setSearchSetFilter('');
+    setSetTypeFilter('all');
     if (searchGame !== 'One Piece') {
       setOnePieceSetCategory('sets');
     }
   }, [searchGame, searchSetLanguage]);
+
+  // A newly opened set starts with no rarity or type filter, like its card filter text.
+  useEffect(() => {
+    setCardRarityFilter('');
+    setCardTypeFilter('');
+  }, [selectedSearchSet]);
 
   // Load sets when game/language changes only - filter is handled client-side
   // Guard: only fetch when the Search tab is actually visible to avoid
@@ -212,6 +233,8 @@ function useSearchState({ cards, isWishlistCard, isActive = false }) {
       if (searchGame === 'One Piece') {
         const setCategory = getOnePieceSetCategory(set);
         if (setCategory !== onePieceSetCategory) return false;
+      } else if (setTypeFilter !== 'all' && (set.setType || 'other') !== setTypeFilter) {
+        return false;
       }
       const q = searchSetFilter.toLowerCase();
       return !q
@@ -219,8 +242,15 @@ function useSearchState({ cards, isWishlistCard, isActive = false }) {
         || String(set.englishName || '').toLowerCase().includes(q)
         || String(set.code || '').toLowerCase().includes(q);
     }),
-    [searchSets, searchSetFilter, searchGame, onePieceSetCategory]
+    [searchSets, searchSetFilter, searchGame, onePieceSetCategory, setTypeFilter]
   );
+
+  // Set types present in this game's sets, in a fixed order. Empty when the sets carry none.
+  const availableSetTypes = useMemo(() => {
+    if (searchGame === 'One Piece' || !searchSets.some(set => set.setType)) return [];
+    const present = new Set(searchSets.map(set => set.setType || 'other'));
+    return SET_TYPE_ORDER.filter(type => present.has(type));
+  }, [searchSets, searchGame]);
 
   const sortedSearchSets = useMemo(() => {
     const sorted = [...filteredSearchSets];
@@ -258,7 +288,7 @@ function useSearchState({ cards, isWishlistCard, isActive = false }) {
   // Reset set-page when filters change
   useEffect(() => {
     setSearchSetsPage(1);
-  }, [searchSetFilter, searchGame, searchSetLanguage, searchSetsSort, onePieceSetCategory]);
+  }, [searchSetFilter, searchGame, searchSetLanguage, searchSetsSort, onePieceSetCategory, setTypeFilter]);
 
   const searchSetsAreCurrent =
     searchSetsSource.game === searchGame && searchSetsSource.lang === searchSetLanguage;
@@ -296,13 +326,32 @@ function useSearchState({ cards, isWishlistCard, isActive = false }) {
   // ⭐ The key fix: filteredSearchCards keeps the same reference unless data or query changes
   const filteredSearchCards = useMemo(() => {
     const q = searchSetQuery.toLowerCase();
-    if (!q) return searchSetCards;          // no filter → return stable reference
+    if (!q && !cardRarityFilter && !cardTypeFilter) return searchSetCards; // no filter → stable reference
     return searchSetCards.filter(card => {
+      if (cardRarityFilter && cardRarityName(card) !== cardRarityFilter) return false;
+      if (cardTypeFilter && String(card?.primaryType || '') !== cardTypeFilter) return false;
+      if (!q) return true;
       const name = String(card?.name || '').toLowerCase();
       const set = String(card?.set || '').toLowerCase();
       return name.includes(q) || set.includes(q);
     });
-  }, [searchSetCards, searchSetQuery]);
+  }, [searchSetCards, searchSetQuery, cardRarityFilter, cardTypeFilter]);
+
+  // Filter choices come from the cards in the open set: rarities by rank, types by name.
+  const cardRarityOptions = useMemo(() => {
+    const byName = new Map();
+    for (const card of searchSetCards) {
+      const name = cardRarityName(card);
+      if (!name || byName.has(name)) continue;
+      byName.set(name, Number(card.rarityRank) || rarityRank(searchGame, card.rarity) * 10);
+    }
+    return [...byName.entries()].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])).map(([name]) => name);
+  }, [searchSetCards, searchGame]);
+
+  const cardTypeOptions = useMemo(() => {
+    const types = new Set(searchSetCards.map(card => String(card?.primaryType || '')).filter(Boolean));
+    return [...types].sort((a, b) => a.localeCompare(b));
+  }, [searchSetCards]);
 
   const SEARCH_SETS_PER_PAGE = 24;
   const totalSearchSetPages = Math.max(1, Math.ceil(sortedSearchSets.length / SEARCH_SETS_PER_PAGE));
@@ -329,6 +378,15 @@ function useSearchState({ cards, isWishlistCard, isActive = false }) {
     selectedSearchSetObj,
     searchSetQuery,
     setSearchSetQuery,
+    setTypeFilter,
+    setSetTypeFilter,
+    availableSetTypes,
+    cardRarityFilter,
+    setCardRarityFilter,
+    cardTypeFilter,
+    setCardTypeFilter,
+    cardRarityOptions,
+    cardTypeOptions,
     cardsSort,
     setCardsSort,
     cardsSortDir,

@@ -1,3 +1,14 @@
+// Catalog version categories shown in the details list; base prints show no row.
+const VERSION_CATEGORY_LABELS = {
+  reprint: 'Reprint',
+  'alternate-art': 'Alternate art',
+  overnumbered: 'Overnumbered',
+  signature: 'Signature',
+  promo: 'Promo',
+  special: 'Special',
+  don: 'DON!! card',
+};
+
 function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists = [], defaultListId = '', onAddCard, onRemoveCard, onCreateList, onRequestCreateList, currency = 'usd', exchangeRates = null }) {
   if (!card) return null;
 
@@ -612,7 +623,8 @@ function chooseBestEnrichedCard(target, results) {
     { label: 'Set', value: displayCard.set },
     { label: 'Set Code', value: displayCard.setCode },
     { label: 'Number', value: displayCard.number },
-    { label: 'Rarity', value: displayCard.rarity },
+    { label: 'Rarity', value: displayCard.rarityLabel || displayCard.rarity },
+    { label: 'Version', value: VERSION_CATEGORY_LABELS[displayCard.versionCategory] || '' },
     { label: 'Type', value: displayCard.typeLine },
     { label: 'Color', value: (() => {
       if (Array.isArray(displayCard.domains) && displayCard.domains.length) return displayCard.domains.join(' / ');
