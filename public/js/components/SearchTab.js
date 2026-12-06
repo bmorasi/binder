@@ -142,6 +142,15 @@ function SearchTab({
   selectedSearchSetObj,
   searchSetQuery,
   setSearchSetQuery,
+  setTypeFilter,
+  setSetTypeFilter,
+  availableSetTypes = [],
+  cardRarityFilter,
+  setCardRarityFilter,
+  cardTypeFilter,
+  setCardTypeFilter,
+  cardRarityOptions = [],
+  cardTypeOptions = [],
   cardsSort,
   setCardsSort,
   cardsSortDir,
@@ -1205,6 +1214,23 @@ function SearchTab({
                       </button>
                     </div>
                   </label>
+                ) : availableSetTypes.length > 1 ? (
+                  <label className="search-inline-filter search-inline-filter-wide">
+                    <span>Set Type</span>
+                    <div className="search-set-type-toggle" role="group" aria-label="Set type filter">
+                      {['all', ...availableSetTypes].map(type => (
+                        <button
+                          key={`set-type-${type}`}
+                          type="button"
+                          className={`search-set-type-btn${setTypeFilter === type ? ' is-active' : ''}`}
+                          aria-pressed={setTypeFilter === type}
+                          onClick={() => setSetTypeFilter(type)}
+                        >
+                          {SET_TYPE_LABELS[type] || type}
+                        </button>
+                      ))}
+                    </div>
+                  </label>
                 ) : null}
               </>
             ) : null}
@@ -1511,6 +1537,26 @@ function SearchTab({
                 ) : null}
               </div>
             </label>
+
+            {cardRarityOptions.length > 1 ? (
+              <label className="search-inline-filter">
+                <span>Rarity</span>
+                <select value={cardRarityFilter} onChange={e => setCardRarityFilter(e.target.value)}>
+                  <option value="">All rarities</option>
+                  {cardRarityOptions.map(name => <option key={`rarity-${name}`} value={name}>{name}</option>)}
+                </select>
+              </label>
+            ) : null}
+
+            {cardTypeOptions.length > 1 ? (
+              <label className="search-inline-filter">
+                <span>Type</span>
+                <select value={cardTypeFilter} onChange={e => setCardTypeFilter(e.target.value)}>
+                  <option value="">All types</option>
+                  {cardTypeOptions.map(name => <option key={`type-${name}`} value={name}>{name}</option>)}
+                </select>
+              </label>
+            ) : null}
 
             <label className="search-inline-filter">
               <span>Sort</span>
