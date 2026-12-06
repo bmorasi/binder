@@ -21,6 +21,14 @@ function summary(md) {
   try { require('fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + '\n'); } catch (_err) { /* best effort */ }
 }
 
+// Scryfall set code (upper case) -> set_type, e.g. DSK -> expansion, DSC -> commander.
+async function fetchScryfallSetTypes() {
+  const res = await fetch('https://api.scryfall.com/sets', { headers: { 'User-Agent': 'BinderSync/1.0', Accept: 'application/json' } });
+  if (!res.ok) throw new Error(`Scryfall sets: HTTP ${res.status}`);
+  const data = (await res.json()).data || [];
+  return new Map(data.map((s) => [String(s.code || '').toUpperCase(), String(s.set_type || '')]));
+}
+
 async function runGame(game, { prod, write }) {
   const uri = resolveCatalogUri(game, { prod });
   if (!uri) throw new Error(`Missing catalog Mongo URI for ${game}`);
@@ -30,7 +38,7 @@ async function runGame(game, { prod, write }) {
     const [printings, variants, cards] = await Promise.all([
       db.collection('catalog_printings').find({ game }, { projection: { printingKey: 1, oracleKey: 1, number: 1, metadata: 1, providerPrintIds: 1 } }).toArray(),
       db.collection('catalog_variants').find({ game }, { projection: { variantKey: 1, printingKey: 1, artVersion: 1, rarity: 1, category: 1, displayOrder: 1, rarityLabel: 1, rarityRank: 1 } }).toArray(),
-      db.collection('catalog_cards').find({ game }, { projection: { oracleKey: 1, canonicalName: 1, names: 1, rarityHint: 1, cardType: 1, primaryType: 1 } }).toArray(),
+      db.collection('catalog_cards').find({ game }, { projection: { oracleKey: 1, canonicalName: 1, names: 1, rarityHint: 1, cardType: 1, primaryType: 1, cardCategory: 1 } }).toArray(),
     ]);
     const nameByOracle = new Map(cards.map((c) => [c.oracleKey, c.canonicalName || c.names?.en || '']));
     const printingByKey = new Map(printings.map((p) => [p.printingKey, p]));
@@ -81,7 +89,7 @@ async function runGame(game, { prod, write }) {
     const typeMap = new Map();
     const cardOps = [];
     for (const c of cards) {
-      const primaryType = primaryCardType(game, c.cardType);
+      const primaryType = primaryCardType(game, c.cardType, { category: c.cardCategory, name: c.canonicalName || c.names?.en || '' });
       const tk = `${c.cardType || '(none)'} -> ${primaryType || '(none)'}`;
       typeMap.set(tk, (typeMap.get(tk) || 0) + 1);
       if ((c.primaryType || '') !== primaryType) cardOps.push({ updateOne: { filter: { game, oracleKey: c.oracleKey }, update: { $set: { primaryType } } } });
@@ -96,22 +104,21 @@ async function runGame(game, { prod, write }) {
       `### ${game}: card types (${cardOps.length} cards to update)`, '', '| Cards | Raw -> primary type |', '| --- | --- |', ...typeRows.slice(0, 100).map(([k, n]) => `| ${n} | ${k.replace(/\|/g, '/')} |`), '',
     ].join('\n'));
 
-    // Set types. MTG uses Scryfall's set_type, which only the catalog sync has: keep what it stored.
+    // Set types. MTG uses Scryfall's own set_type (the same value the catalog sync stores).
+    const scryfallTypes = game === 'mtg' ? await fetchScryfallSetTypes() : new Map();
     const sets = await db.collection('catalog_sets').find({ game }, { projection: { setKey: 1, setCode: 1, setName: 1, setType: 1 } }).toArray();
     const setCounts = Object.fromEntries(SET_TYPES.map((t) => [t, 0]));
     const setRows = [];
     const setOps = [];
     for (const set of sets) {
-      // MTG set types come from Scryfall's set_type, which only the catalog sync has.
-      if (game === 'mtg') { setCounts[set.setType || 'other'] = (setCounts[set.setType || 'other'] || 0) + 1; continue; }
-      const setType = classifySet({ game, setCode: set.setCode, setName: set.setName });
+      const setType = classifySet({ game, setCode: set.setCode, setName: set.setName, sourceType: scryfallTypes.get(String(set.setCode || '').toUpperCase()) || '' });
       setCounts[setType] = (setCounts[setType] || 0) + 1;
       setRows.push(`| ${setType} | ${String(set.setCode || '').replace(/\|/g, '/')} | ${String(set.setName || '').replace(/\|/g, '/')} |`);
       if (set.setType !== setType) setOps.push({ updateOne: { filter: { game, setKey: set.setKey }, update: { $set: { setType } } } });
     }
     console.log(`[${game}] ${sets.length} sets:`, JSON.stringify(setCounts));
     for (const type of SET_TYPES.filter((t) => t !== 'main')) {
-      const names = sets.filter((x) => (game === 'mtg' ? x.setType : classifySet({ game, setCode: x.setCode, setName: x.setName })) === type).map((x) => `${x.setCode} ${x.setName}`);
+      const names = sets.filter((x) => classifySet({ game, setCode: x.setCode, setName: x.setName, sourceType: scryfallTypes.get(String(x.setCode || '').toUpperCase()) || '' }) === type).map((x) => `${x.setCode} ${x.setName}`);
       if (names.length) console.log(`  ${type}: ${names.slice(0, 40).join(' | ')}${names.length > 40 ? ` ... +${names.length - 40}` : ''}`);
     }
     summary([

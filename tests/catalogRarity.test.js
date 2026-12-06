@@ -43,6 +43,14 @@ test('primaryCardType picks the main type per game', () => {
   assert.strictEqual(primaryCardType('mtg', 'Basic Land — Forest'), 'Land');
   assert.strictEqual(primaryCardType('pokemon', 'Trainer'), 'Trainer');
   assert.strictEqual(primaryCardType('pokemon', 'Pokemon'), 'Pokémon');
+  assert.strictEqual(primaryCardType('pokemon', 'Water'), 'Pokémon');
+  assert.strictEqual(primaryCardType('pokemon', 'Grass / Darkness'), 'Pokémon');
+  assert.strictEqual(primaryCardType('pokemon', '', { name: 'Basic Fire Energy' }), 'Energy');
+  assert.strictEqual(primaryCardType('pokemon', '', { name: "Professor's Research" }), 'Trainer');
+  assert.strictEqual(primaryCardType('pokemon', 'Water', { category: 'Trainer' }), 'Trainer');
+  assert.strictEqual(primaryCardType('mtg', 'Card // Card'), '');
+  assert.strictEqual(primaryCardType('mtg', 'Summon Dragon'), 'Creature');
+  assert.strictEqual(primaryCardType('mtg', 'Ongoing Scheme'), 'Scheme');
   assert.strictEqual(primaryCardType('lorcana', 'Action - Song'), 'Action');
   assert.strictEqual(primaryCardType('onepiece', 'LEADER'), 'Leader');
   assert.strictEqual(primaryCardType('riftbound', 'Champion Unit'), 'Unit');
