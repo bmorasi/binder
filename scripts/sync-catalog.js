@@ -620,6 +620,8 @@ async function buildUpsertOperations(rawCard, writeCache = null) {
             normalizedName: cardDoc.normalizedName,
             rarityHint: cardDoc.rarityHint,
             cardType: cardDoc.cardType,
+            primaryType: cardDoc.primaryType,
+            cardCategory: cardDoc.cardCategory,
             providerIds: cardDoc.providerIds,
             aliases: cardDoc.aliases,
             searchTokens: cardDoc.searchTokens,
