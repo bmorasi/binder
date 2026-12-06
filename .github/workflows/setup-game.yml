@@ -18,6 +18,11 @@ on:
         required: true
         default: true
         type: boolean
+      remove_stale:
+        description: After the catalog sync, delete printings and versions the source no longer has
+        required: true
+        default: false
+        type: boolean
       write:
         description: Store Cardmarket ids and sync prices (off = dry run of the matching only)
         required: true
@@ -54,13 +59,17 @@ jobs:
 
       - name: Sync catalog
         if: ${{ github.event.inputs.catalog == 'true' }}
+        env:
+          REMOVE_STALE: ${{ github.event.inputs.remove_stale }}
         run: |
           case "$GAME" in
             lorcana) NAME="Lorcana" ;;
             onepiece) NAME="One Piece" ;;
             riftbound) NAME="Riftbound" ;;
           esac
-          node scripts/sync-catalog.js --prod --games="$NAME" --max-sets-per-game=0 --max-cards-per-set=0
+          EXTRA=""
+          if [ "$REMOVE_STALE" = "true" ]; then EXTRA="--remove-stale"; fi
+          node scripts/sync-catalog.js --prod --games="$NAME" --max-sets-per-game=0 --max-cards-per-set=0 $EXTRA
 
       - name: Match Cardmarket ids
         if: ${{ !cancelled() }}

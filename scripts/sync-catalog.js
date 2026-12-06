@@ -17,7 +17,7 @@ const {
   DEFAULT_MAX_CARDS_PER_SET,
   GAME_COLLECTORS,
 } = require("./build-public-tcg-dataset");
-const { buildCatalogKeysFromLegacyCard } = require("../lib/catalogKeys");
+const { buildCatalogKeysFromLegacyCard, normalizeCatalogGame } = require("../lib/catalogKeys");
 
 function formatProgressBar(current, total, width = 28) {
   const safeTotal = Math.max(1, Number(total) || 1);
@@ -125,6 +125,7 @@ function parseArgs(argv) {
     setFetchConcurrency: getConcurrency(envSetFetchConcurrency, 6),
     localeConcurrency: getConcurrency(envLocaleConcurrency, 3),
     continueOnError: !argv.includes("--fail-fast"),
+    removeStale: argv.includes("--remove-stale"),
     uri: envUri || process.env.MONGODB_URI_CATALOG || "",
     explicitUri: envUri,
     prod: isProd,
@@ -892,6 +893,37 @@ async function runCatalogSyncChunk(options = {}) {
   }
 }
 
+// --remove-stale: after a clean full sync of a game, delete its printings and variants the
+// source no longer has (keys that changed or prints that were dropped), then cards left
+// with no printing. Skipped when the run had errors or wrote far fewer printings than the
+// database holds, so a partial fetch never empties the catalog.
+async function removeStaleRows(db, game, cards, gameStats) {
+  const gameKey = normalizeCatalogGame(game);
+  if (gameStats.errors > 0) {
+    console.warn(`  -> [${game}] remove-stale skipped: the sync had ${gameStats.errors} errors`);
+    return;
+  }
+  const printingKeys = new Set();
+  const variantKeys = new Set();
+  for (const card of cards) {
+    const keys = buildCatalogKeysFromLegacyCard(normalizeCatalogCard(card));
+    printingKeys.add(keys.printingKey);
+    variantKeys.add(keys.variantKey);
+  }
+  const printings = db.collection("catalog_printings");
+  const variants = db.collection("catalog_variants");
+  const existing = await printings.countDocuments({ game: gameKey });
+  if (printingKeys.size < existing * 0.8) {
+    console.warn(`  -> [${game}] remove-stale skipped: wrote ${printingKeys.size} printings, the database has ${existing}`);
+    return;
+  }
+  const v = await variants.deleteMany({ game: gameKey, variantKey: { $nin: [...variantKeys] } });
+  const p = await printings.deleteMany({ game: gameKey, printingKey: { $nin: [...printingKeys] } });
+  const kept = await printings.distinct("oracleKey", { game: gameKey });
+  const c = await db.collection("catalog_cards").deleteMany({ game: gameKey, oracleKey: { $nin: kept } });
+  console.log(`  -> [${game}] removed stale rows: ${v.deletedCount} variants, ${p.deletedCount} printings, ${c.deletedCount} cards`);
+}
+
 async function run() {
   const config = parseArgs(process.argv);
   const envLabel = config.prod ? "PRODUCTION" : "DEV";
@@ -966,7 +998,9 @@ async function run() {
         }
 
         if (config.dryRun) return;
-        await writeCatalogCardsForGame(await targetDbFor(game), game, cardsToProcess, config, stats, writeCache);
+        const targetDb = await targetDbFor(game);
+        await writeCatalogCardsForGame(targetDb, game, cardsToProcess, config, stats, writeCache);
+        if (config.removeStale) await removeStaleRows(targetDb, game, cardsToProcess, gameStats);
       } catch (err) {
         // One failing game must not abort the others; it is reported and fails the run at the end.
         console.error(`\n  [${game}] FAILED: ${err.message}`);
