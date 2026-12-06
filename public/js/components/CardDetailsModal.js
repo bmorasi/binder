@@ -1,12 +1,12 @@
 // Catalog version categories shown in the details list; base prints show no row.
 const VERSION_CATEGORY_LABELS = {
   reprint: 'Reprint',
-  'alternate-art': 'Alternate art',
+  'alternate-art': 'Alternate Art',
   overnumbered: 'Overnumbered',
   signature: 'Signature',
   promo: 'Promo',
   special: 'Special',
-  don: 'DON!! card',
+  don: 'DON!!',
 };
 
 function CardDetailsModal({ card, variants = [], allCards = [], onClose, lists = [], defaultListId = '', onAddCard, onRemoveCard, onCreateList, onRequestCreateList, currency = 'usd', exchangeRates = null }) {

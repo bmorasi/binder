@@ -131,6 +131,17 @@ function pickPreferredCatalogVariant(variants = [], requestedLanguage = "EN") {
 }
 
 /** Build a single output row for one catalog variant. */
+// Catalog display fields shared by every card row: clean rarity, its rank, main card type
+// and version category (see lib/catalogRarity.js, lib/catalogCategories.js).
+function catalogDisplayFields(variant = {}, card = {}) {
+  return {
+    rarityLabel: String(variant.rarityLabel || ""),
+    rarityRank: Number(variant.rarityRank) || 0,
+    primaryType: String(card.primaryType || ""),
+    versionCategory: String(variant.category || ""),
+  };
+}
+
 function buildVariantOutputRow({
   variant, printing, card, game, gameKey, language,
   computedPrintKey, fallbackSetName, fallbackSetCode,
@@ -177,10 +188,7 @@ function buildVariantOutputRow({
     color: String(card.color || ""),
     typeLine: String(printing.metadata?.typeLine || card.cardType || ""),
     rarity: variantRarity(variant, card),
-    rarityLabel: String(variant.rarityLabel || ""),
-    rarityRank: Number(variant.rarityRank) || 0,
-    primaryType: String(card.primaryType || ""),
-    versionCategory: String(variant.category || ""),
+    ...catalogDisplayFields(variant, card),
     number: String(printing.number || ""),
     description: String(localizedEffect || ""),
     cost: card.cost != null ? card.cost : (card.gameplayAttributes?.energy != null ? card.gameplayAttributes.energy : null),
@@ -1044,6 +1052,7 @@ async function searchCardsByGameFromCatalog(q, game = "MTG", requestedLanguage =
           imageUrl,
           typeLine: printing.metadata?.typeLine || card.cardType || "",
           rarity: variantRarity(variant, card),
+          ...catalogDisplayFields(variant, card),
           number: printing.number || "",
           description: getLocalizedText(card.effects, languageLower) || getLocalizedText(card.effects, "en") || "",
           marketPrice: null,
@@ -1095,6 +1104,7 @@ async function searchCardsByGameFromCatalog(q, game = "MTG", requestedLanguage =
           imageUrl,
           typeLine: printing.metadata?.typeLine || card.cardType || '',
           rarity: variantRarity(variant, card),
+          ...catalogDisplayFields(variant, card),
           number: printing.number || '',
           description: getLocalizedText(card.effects, languageLower) || getLocalizedText(card.effects, 'en') || '',
           marketPrice: null,
@@ -1186,6 +1196,7 @@ async function searchCardsByGameFromCatalog(q, game = "MTG", requestedLanguage =
         imageUrl,
         typeLine: String(printing.metadata?.typeLine || card.cardType || ""),
         rarity: variantRarity(variant, card),
+        ...catalogDisplayFields(variant, card),
         number: String(printing.number || ""),
         description: String(localizedEffect || ""),
         marketPrice: null,
