@@ -1284,7 +1284,9 @@ function riftboundNumber(c = {}) {
   const [prefix = '', code = '', total = ''] = String(c.riftbound_id || '').split('-');
   const m = code.match(/^([a-z]*)(\d+)([a-z*]*)$/i);
   if (!m) return c.collector_number != null ? String(c.collector_number) : code;
-  const number = `${m[1].toUpperCase()}${Number(m[2])}${m[3].toLowerCase()}`;
+  // A Metal (plated) print shares its riftbound_id with the plain promo: "opp-255-298".
+  const metal = /\(metal\)\s*$/i.test(String(c.name || '')) ? 'm' : '';
+  const number = `${m[1].toUpperCase()}${Number(m[2])}${m[3].toLowerCase()}${metal}`;
   return RIFTBOUND_PROMO_SETS.has(prefix.toLowerCase()) && /^\d+$/.test(total) ? `${number}/${Number(total)}` : number;
 }
 
@@ -1301,6 +1303,15 @@ function riftboundName(c = {}) {
   return name;
 }
 
+// Which of two records for one print to keep: the one naming its champion, then the
+// one with an image, then the longer name.
+function preferRiftboundPrint(a = {}, b = {}) {
+  const score = (c) => [/ - /.test(c.name || '') ? 1 : 0, c.media?.image_url ? 1 : 0, String(c.name || '').length];
+  const [x, y] = [score(a), score(b)];
+  for (let i = 0; i < x.length; i += 1) if (x[i] !== y[i]) return x[i] > y[i];
+  return false;
+}
+
 async function collectRiftbound(maxSets, maxCards, config = {}) {
   const setsData = await fetchJson('https://api.riftcodex.com/sets');
   const setOffset = Math.max(0, Number(config.setOffset) || 0);
@@ -1314,6 +1325,9 @@ async function collectRiftbound(maxSets, maxCards, config = {}) {
     try {
       let added = 0;
       let page = 1;
+      // Riftcodex can list one print twice, once without its champion ("Rogue Assassin"
+      // and "Akali - Rogue Assassin"). One card per number; the fuller name wins.
+      const byNumber = new Map();
       let hasMore = true;
       
       // Paginate through all cards for this set
@@ -1348,7 +1362,7 @@ async function collectRiftbound(maxSets, maxCards, config = {}) {
             description = c.rules_text || c.description || '';
           }
 
-          cards.push(normalizeCard({
+          const card = normalizeCard({
             id: c.id,
             name: riftboundName(c),
             set: c.set?.label,
@@ -1368,8 +1382,10 @@ async function collectRiftbound(maxSets, maxCards, config = {}) {
             collector_number: c.collector_number,
             description,
             releaseDate: c.published_on,
-          }, 'Riftbound', 'riftcodex', 'EN', { setCode: set.code, setName: set.name }));
-          added += 1;
+          }, 'Riftbound', 'riftcodex', 'EN', { setCode: set.code, setName: set.name });
+          const key = riftboundNumber(c);
+          const prev = byNumber.get(key);
+          if (!prev || preferRiftboundPrint(c, prev.raw)) byNumber.set(key, { raw: c, card });
         }
         
         // Check if there are more pages
@@ -1379,6 +1395,7 @@ async function collectRiftbound(maxSets, maxCards, config = {}) {
           page += 1;
         }
       }
+      for (const { card } of byNumber.values()) { cards.push(card); added += 1; }
       console.log(`[Riftbound] Added ${added} cards from ${set.code || set.name}; running total ${cards.length}`);
     } catch (err) {
       console.warn(`[Riftbound] Skipping ${set.code || set.name}: ${err.message}`);
@@ -1493,7 +1510,7 @@ async function run() {
 module.exports = {
   DEFAULT_GAMES, DEFAULT_MAX_SETS_PER_GAME, DEFAULT_MAX_CARDS_PER_SET,
   GAME_COLLECTORS, parseArgs, normalizeCard,
-  collectMtg, collectPokemon, collectLorcana, collectOnePiece, collectRiftbound, riftboundNumber, riftboundName,
+  collectMtg, collectPokemon, collectLorcana, collectOnePiece, collectRiftbound, riftboundNumber, riftboundName, preferRiftboundPrint,
   fetchJson, firstNonEmpty,
 };
 
