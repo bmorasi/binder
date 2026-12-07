@@ -1303,10 +1303,18 @@ function riftboundName(c = {}) {
   return name;
 }
 
-// Which of two records for one print to keep: the one naming its champion, then the
-// one with an image, then the longer name.
+// Which of two records for one print to keep. Riftcodex lists 131 Vendetta prints twice:
+// an early placeholder (no TCGplayer id, older, sometimes without the champion's name:
+// "Rogue Assassin") and the final record ("Akali - Rogue Assassin"). Same image, same
+// print, not two versions. Keep the final one: TCGplayer id first, then the newer update,
+// then the name that names its champion, then the image.
 function preferRiftboundPrint(a = {}, b = {}) {
-  const score = (c) => [/ - /.test(c.name || '') ? 1 : 0, c.media?.image_url ? 1 : 0, String(c.name || '').length];
+  const score = (c) => [
+    c.tcgplayer_id ? 1 : 0,
+    Date.parse(c.metadata?.updated_on || '') || 0,
+    / - /.test(c.name || '') ? 1 : 0,
+    c.media?.image_url ? 1 : 0,
+  ];
   const [x, y] = [score(a), score(b)];
   for (let i = 0; i < x.length; i += 1) if (x[i] !== y[i]) return x[i] > y[i];
   return false;

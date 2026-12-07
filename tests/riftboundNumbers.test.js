@@ -46,3 +46,10 @@ test('of two records for one print, the one naming its champion is kept', () => 
   assert.strictEqual(preferRiftboundPrint(full, short), true);
   assert.strictEqual(preferRiftboundPrint(short, full), false);
 });
+
+test('the final record beats the placeholder even when the names match', () => {
+  const placeholder = { name: 'Sky Cruiser', tcgplayer_id: null, metadata: { updated_on: '2026-07-11T00:15:36Z' } };
+  const final = { name: 'Sky Cruiser', tcgplayer_id: '706109', metadata: { updated_on: '2026-07-17T20:38:06Z' } };
+  assert.strictEqual(preferRiftboundPrint(placeholder, final), false);
+  assert.strictEqual(preferRiftboundPrint(final, placeholder), true);
+});
